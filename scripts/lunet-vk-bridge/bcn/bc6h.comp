@@ -1,0 +1,446 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * Clean-room GPU Compute BC6H (UFLOAT & SFLOAT) texture decoder
+ * per the Khronos Data Format / ARB_texture_compression_bptc Specification.
+ *
+ * Decodes 1 4x4 block per invocation and stores RGBA16F texels (A = 1.0).
+ *
+ * modeFlags:
+ *   0 = BC6H_UFLOAT_BLOCK
+ *   1 = BC6H_SFLOAT_BLOCK
+ */
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer SrcBuf {
+    uint words[];
+} srcBuf;
+
+layout(set = 0, binding = 1, rgba16f) writeonly uniform image2D uOutImg;
+
+layout(push_constant) uniform PushConstants {
+    uint srcByteOffset;
+    uint rowStrideBlocks;
+    int  dstOffX;
+    int  dstOffY;
+    uint widthTexels;
+    uint heightTexels;
+    uint modeFlags;
+} pc;
+
+/* First 32 entries of Khronos Table.P2 (1 bit per texel, bit i = subset of texel i). */
+const uint kPart2[32] = uint[32](
+    0xCCCCu, 0x8888u, 0xEEEEu, 0xECC8u, 0xC880u, 0xFEECu, 0xFEC8u, 0xEC80u,
+    0xC800u, 0xFFECu, 0xFE80u, 0xE800u, 0xFFE8u, 0xFF00u, 0xFFF0u, 0xF000u,
+    0xF710u, 0x008Eu, 0x7100u, 0x08CEu, 0x008Cu, 0x7310u, 0x3100u, 0x8CCEu,
+    0x088Cu, 0x3110u, 0x6666u, 0x366Cu, 0x17E8u, 0x0FF0u, 0x718Eu, 0x399Cu
+);
+
+/* First 32 entries of Khronos Table.A2 (subset 1 anchor index for 2-subset partitions). */
+const uint kAnchor2[32] = uint[32](
+    15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u,
+    15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u,
+    15u,  2u,  8u,  2u,  2u,  8u,  8u, 15u,
+     2u,  8u,  2u,  2u,  8u,  8u,  2u,  2u
+);
+
+const int kWeights3[8] = int[8](0, 9, 18, 27, 37, 46, 55, 64);
+const int kWeights4[16] = int[16](
+    0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64
+);
+
+uint getWord(uvec4 blk, uint idx) {
+    return (idx == 0u) ? blk.x : ((idx == 1u) ? blk.y : ((idx == 2u) ? blk.z : blk.w));
+}
+
+uint getBits(uvec4 blk, uint bitPos, uint numBits) {
+    uint wordIdx = bitPos >> 5u;
+    uint bitOff  = bitPos & 31u;
+    uint mask    = (1u << numBits) - 1u;
+    uint lo      = getWord(blk, wordIdx) >> bitOff;
+    if (bitOff + numBits <= 32u) {
+        return lo & mask;
+    }
+    uint hi = getWord(blk, wordIdx + 1u) << (32u - bitOff);
+    return (lo | hi) & mask;
+}
+
+uint revBits(uint val, uint numBits) {
+    return bitfieldReverse(val) >> (32u - numBits);
+}
+
+int signExt(int val, int bits) {
+    int shift = 32 - bits;
+    return (val << shift) >> shift;
+}
+
+ivec3 signExt3(ivec3 v, ivec3 bits) {
+    return ivec3(
+        signExt(v.x, bits.x),
+        signExt(v.y, bits.y),
+        signExt(v.z, bits.z)
+    );
+}
+
+int unquantizeComp(int x, int epb, bool isSigned) {
+    if (!isSigned) {
+        if (epb >= 15) {
+            return x;
+        }
+        if (x == 0) {
+            return 0;
+        }
+        if (x == ((1 << epb) - 1)) {
+            return 0xFFFF;
+        }
+        return ((x << 15) + 0x4000) >> (epb - 1);
+    } else {
+        if (epb >= 16) {
+            return x;
+        }
+        bool neg = (x < 0);
+        if (neg) {
+            x = -x;
+        }
+        int unq;
+        if (x == 0) {
+            unq = 0;
+        } else if (x >= ((1 << (epb - 1)) - 1)) {
+            unq = 0x7FFF;
+        } else {
+            unq = ((x << 15) + 0x4000) >> (epb - 1);
+        }
+        return neg ? -unq : unq;
+    }
+}
+
+ivec3 unquantize3(ivec3 v, int epb, bool isSigned) {
+    return ivec3(
+        unquantizeComp(v.x, epb, isSigned),
+        unquantizeComp(v.y, epb, isSigned),
+        unquantizeComp(v.z, epb, isSigned)
+    );
+}
+
+float finishUnquantizeComp(int comp, bool isSigned) {
+    uint h16;
+    if (!isSigned) {
+        int scaled = (comp * 31) >> 6;
+        if (scaled < 0) {
+            scaled = 0;
+        } else if (scaled > 0x7BFF) {
+            scaled = 0x7BFF;
+        }
+        h16 = uint(scaled);
+    } else {
+        int scaled = (comp < 0) ? -(((-comp) * 31) >> 5) : ((comp * 31) >> 5);
+        uint s = 0u;
+        if (scaled < 0) {
+            s = 0x8000u;
+            scaled = -scaled;
+        }
+        if (scaled > 0x7BFF) {
+            scaled = 0x7BFF;
+        }
+        h16 = s | uint(scaled);
+    }
+    return unpackHalf2x16(h16).x;
+}
+
+void writeSolidBlack(uint bx, uint by) {
+    uint baseX = bx * 4u;
+    uint baseY = by * 4u;
+    for (uint dy = 0u; dy < 4u; dy++) {
+        uint ly = baseY + dy;
+        if (ly >= pc.heightTexels) {
+            break;
+        }
+        int dstY = pc.dstOffY + int(ly);
+        for (uint dx = 0u; dx < 4u; dx++) {
+            uint lx = baseX + dx;
+            if (lx >= pc.widthTexels) {
+                break;
+            }
+            imageStore(uOutImg, ivec2(pc.dstOffX + int(lx), dstY), vec4(0.0, 0.0, 0.0, 1.0));
+        }
+    }
+}
+
+void main() {
+    uint bx = gl_GlobalInvocationID.x;
+    uint by = gl_GlobalInvocationID.y;
+    uint blocksX = (pc.widthTexels + 3u) >> 2u;
+    uint blocksY = (pc.heightTexels + 3u) >> 2u;
+    if (bx >= blocksX || by >= blocksY) {
+        return;
+    }
+
+    uint baseWord = (pc.srcByteOffset >> 2u) + (by * pc.rowStrideBlocks + bx) * 4u;
+    uvec4 blk = uvec4(
+        srcBuf.words[baseWord + 0u],
+        srcBuf.words[baseWord + 1u],
+        srcBuf.words[baseWord + 2u],
+        srcBuf.words[baseWord + 3u]
+    );
+
+    bool isSigned = (pc.modeFlags != 0u);
+    uint mode2 = blk.x & 3u;
+    uint mode = (mode2 < 2u) ? mode2 : (blk.x & 31u);
+
+    int epb = 0;
+    ivec3 db = ivec3(0);
+    bool transformed = true;
+    bool twoSubsets = true;
+    ivec3 e0 = ivec3(0);
+    ivec3 e1 = ivec3(0);
+    ivec3 e2 = ivec3(0);
+    ivec3 e3 = ivec3(0);
+
+    if (mode == 0u) {
+        epb = 10; db = ivec3(5, 5, 5);
+        e0 = ivec3(getBits(blk, 5u, 10u), getBits(blk, 15u, 10u), getBits(blk, 25u, 10u));
+        e1 = ivec3(getBits(blk, 35u, 5u), getBits(blk, 45u, 5u),  getBits(blk, 55u, 5u));
+        e2 = ivec3(
+            getBits(blk, 65u, 5u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 2u, 1u) << 4u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 3u, 1u) << 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 5u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 40u, 1u) << 4u),
+            getBits(blk, 50u, 1u) | (getBits(blk, 60u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u) | (getBits(blk, 4u, 1u) << 4u));
+    } else if (mode == 1u) {
+        epb = 7; db = ivec3(6, 6, 6);
+        e0 = ivec3(getBits(blk, 5u, 7u), getBits(blk, 15u, 7u), getBits(blk, 25u, 7u));
+        e1 = ivec3(getBits(blk, 35u, 6u), getBits(blk, 45u, 6u), getBits(blk, 55u, 6u));
+        e2 = ivec3(
+            getBits(blk, 65u, 6u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 24u, 1u) << 4u) | (getBits(blk, 2u, 1u) << 5u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 14u, 1u) << 4u) | (getBits(blk, 22u, 1u) << 5u));
+        e3 = ivec3(
+            getBits(blk, 71u, 6u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 3u, 1u) << 4u) | (getBits(blk, 4u, 1u) << 5u),
+            getBits(blk, 12u, 1u) | (getBits(blk, 13u, 1u) << 1u) | (getBits(blk, 23u, 1u) << 2u) |
+            (getBits(blk, 32u, 1u) << 3u) | (getBits(blk, 34u, 1u) << 4u) | (getBits(blk, 33u, 1u) << 5u));
+    } else if (mode == 2u) {
+        epb = 11; db = ivec3(5, 4, 4);
+        e0 = ivec3(
+            getBits(blk, 5u, 10u)  | (getBits(blk, 40u, 1u) << 10u),
+            getBits(blk, 15u, 10u) | (getBits(blk, 49u, 1u) << 10u),
+            getBits(blk, 25u, 10u) | (getBits(blk, 59u, 1u) << 10u));
+        e1 = ivec3(getBits(blk, 35u, 5u), getBits(blk, 45u, 4u), getBits(blk, 55u, 4u));
+        e2 = ivec3(getBits(blk, 65u, 5u), getBits(blk, 41u, 4u), getBits(blk, 61u, 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 5u),
+            getBits(blk, 51u, 4u),
+            getBits(blk, 50u, 1u) | (getBits(blk, 60u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u));
+    } else if (mode == 6u) {
+        epb = 11; db = ivec3(4, 5, 4);
+        e0 = ivec3(
+            getBits(blk, 5u, 10u)  | (getBits(blk, 39u, 1u) << 10u),
+            getBits(blk, 15u, 10u) | (getBits(blk, 50u, 1u) << 10u),
+            getBits(blk, 25u, 10u) | (getBits(blk, 59u, 1u) << 10u));
+        e1 = ivec3(getBits(blk, 35u, 4u), getBits(blk, 45u, 5u), getBits(blk, 55u, 4u));
+        e2 = ivec3(
+            getBits(blk, 65u, 4u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 75u, 1u) << 4u),
+            getBits(blk, 61u, 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 4u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 40u, 1u) << 4u),
+            getBits(blk, 69u, 1u) | (getBits(blk, 60u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u));
+    } else if (mode == 10u) {
+        epb = 11; db = ivec3(4, 4, 5);
+        e0 = ivec3(
+            getBits(blk, 5u, 10u)  | (getBits(blk, 39u, 1u) << 10u),
+            getBits(blk, 15u, 10u) | (getBits(blk, 49u, 1u) << 10u),
+            getBits(blk, 25u, 10u) | (getBits(blk, 60u, 1u) << 10u));
+        e1 = ivec3(getBits(blk, 35u, 4u), getBits(blk, 45u, 4u), getBits(blk, 55u, 5u));
+        e2 = ivec3(
+            getBits(blk, 65u, 4u),
+            getBits(blk, 41u, 4u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 40u, 1u) << 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 4u),
+            getBits(blk, 51u, 4u),
+            getBits(blk, 50u, 1u) | (getBits(blk, 69u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u) | (getBits(blk, 75u, 1u) << 4u));
+    } else if (mode == 14u) {
+        epb = 9; db = ivec3(5, 5, 5);
+        e0 = ivec3(getBits(blk, 5u, 9u), getBits(blk, 15u, 9u), getBits(blk, 25u, 9u));
+        e1 = ivec3(getBits(blk, 35u, 5u), getBits(blk, 45u, 5u), getBits(blk, 55u, 5u));
+        e2 = ivec3(
+            getBits(blk, 65u, 5u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 24u, 1u) << 4u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 14u, 1u) << 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 5u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 40u, 1u) << 4u),
+            getBits(blk, 50u, 1u) | (getBits(blk, 60u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u) | (getBits(blk, 34u, 1u) << 4u));
+    } else if (mode == 18u) {
+        epb = 8; db = ivec3(6, 5, 5);
+        e0 = ivec3(getBits(blk, 5u, 8u), getBits(blk, 15u, 8u), getBits(blk, 25u, 8u));
+        e1 = ivec3(getBits(blk, 35u, 6u), getBits(blk, 45u, 5u), getBits(blk, 55u, 5u));
+        e2 = ivec3(
+            getBits(blk, 65u, 6u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 24u, 1u) << 4u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 14u, 1u) << 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 6u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 13u, 1u) << 4u),
+            getBits(blk, 50u, 1u) | (getBits(blk, 60u, 1u) << 1u) | (getBits(blk, 23u, 1u) << 2u) |
+            (getBits(blk, 33u, 1u) << 3u) | (getBits(blk, 34u, 1u) << 4u));
+    } else if (mode == 22u) {
+        epb = 8; db = ivec3(5, 6, 5);
+        e0 = ivec3(getBits(blk, 5u, 8u), getBits(blk, 15u, 8u), getBits(blk, 25u, 8u));
+        e1 = ivec3(getBits(blk, 35u, 5u), getBits(blk, 45u, 6u), getBits(blk, 55u, 5u));
+        e2 = ivec3(
+            getBits(blk, 65u, 5u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 24u, 1u) << 4u) | (getBits(blk, 23u, 1u) << 5u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 14u, 1u) << 4u));
+        e3 = ivec3(
+            getBits(blk, 71u, 5u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 40u, 1u) << 4u) | (getBits(blk, 33u, 1u) << 5u),
+            getBits(blk, 13u, 1u) | (getBits(blk, 60u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u) | (getBits(blk, 34u, 1u) << 4u));
+    } else if (mode == 26u) {
+        epb = 8; db = ivec3(5, 5, 6);
+        e0 = ivec3(getBits(blk, 5u, 8u), getBits(blk, 15u, 8u), getBits(blk, 25u, 8u));
+        e1 = ivec3(getBits(blk, 35u, 5u), getBits(blk, 45u, 5u), getBits(blk, 55u, 6u));
+        e2 = ivec3(
+            getBits(blk, 65u, 5u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 24u, 1u) << 4u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 14u, 1u) << 4u) | (getBits(blk, 23u, 1u) << 5u));
+        e3 = ivec3(
+            getBits(blk, 71u, 5u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 40u, 1u) << 4u),
+            getBits(blk, 50u, 1u) | (getBits(blk, 13u, 1u) << 1u) | (getBits(blk, 70u, 1u) << 2u) |
+            (getBits(blk, 76u, 1u) << 3u) | (getBits(blk, 34u, 1u) << 4u) | (getBits(blk, 33u, 1u) << 5u));
+    } else if (mode == 30u) {
+        epb = 6; db = ivec3(6, 6, 6); transformed = false;
+        e0 = ivec3(getBits(blk, 5u, 6u), getBits(blk, 15u, 6u), getBits(blk, 25u, 6u));
+        e1 = ivec3(getBits(blk, 35u, 6u), getBits(blk, 45u, 6u), getBits(blk, 55u, 6u));
+        e2 = ivec3(
+            getBits(blk, 65u, 6u),
+            getBits(blk, 41u, 4u) | (getBits(blk, 24u, 1u) << 4u) | (getBits(blk, 21u, 1u) << 5u),
+            getBits(blk, 61u, 4u) | (getBits(blk, 14u, 1u) << 4u) | (getBits(blk, 22u, 1u) << 5u));
+        e3 = ivec3(
+            getBits(blk, 71u, 6u),
+            getBits(blk, 51u, 4u) | (getBits(blk, 11u, 1u) << 4u) | (getBits(blk, 31u, 1u) << 5u),
+            getBits(blk, 12u, 1u) | (getBits(blk, 13u, 1u) << 1u) | (getBits(blk, 23u, 1u) << 2u) |
+            (getBits(blk, 32u, 1u) << 3u) | (getBits(blk, 34u, 1u) << 4u) | (getBits(blk, 33u, 1u) << 5u));
+    } else if (mode == 3u) {
+        epb = 10; db = ivec3(10, 10, 10); transformed = false; twoSubsets = false;
+        e0 = ivec3(getBits(blk, 5u, 10u), getBits(blk, 15u, 10u), getBits(blk, 25u, 10u));
+        e1 = ivec3(getBits(blk, 35u, 10u), getBits(blk, 45u, 10u), getBits(blk, 55u, 10u));
+    } else if (mode == 7u) {
+        epb = 11; db = ivec3(9, 9, 9); twoSubsets = false;
+        e0 = ivec3(
+            getBits(blk, 5u, 10u)  | (getBits(blk, 44u, 1u) << 10u),
+            getBits(blk, 15u, 10u) | (getBits(blk, 54u, 1u) << 10u),
+            getBits(blk, 25u, 10u) | (getBits(blk, 64u, 1u) << 10u));
+        e1 = ivec3(getBits(blk, 35u, 9u), getBits(blk, 45u, 9u), getBits(blk, 55u, 9u));
+    } else if (mode == 11u) {
+        epb = 12; db = ivec3(8, 8, 8); twoSubsets = false;
+        e0 = ivec3(
+            getBits(blk, 5u, 10u)  | (revBits(getBits(blk, 43u, 2u), 2u) << 10u),
+            getBits(blk, 15u, 10u) | (revBits(getBits(blk, 53u, 2u), 2u) << 10u),
+            getBits(blk, 25u, 10u) | (revBits(getBits(blk, 63u, 2u), 2u) << 10u));
+        e1 = ivec3(getBits(blk, 35u, 8u), getBits(blk, 45u, 8u), getBits(blk, 55u, 8u));
+    } else if (mode == 15u) {
+        epb = 16; db = ivec3(4, 4, 4); twoSubsets = false;
+        e0 = ivec3(
+            getBits(blk, 5u, 10u)  | (revBits(getBits(blk, 39u, 6u), 6u) << 10u),
+            getBits(blk, 15u, 10u) | (revBits(getBits(blk, 49u, 6u), 6u) << 10u),
+            getBits(blk, 25u, 10u) | (revBits(getBits(blk, 59u, 6u), 6u) << 10u));
+        e1 = ivec3(getBits(blk, 35u, 4u), getBits(blk, 45u, 4u), getBits(blk, 55u, 4u));
+    } else {
+        /* Reserved modes (19, 23, 27, 31) decode to (0, 0, 0, 1). */
+        writeSolidBlack(bx, by);
+        return;
+    }
+
+    /* Sign-extend base endpoint (if signed) and deltas / secondary endpoints. */
+    if (isSigned) {
+        e0 = signExt3(e0, ivec3(epb));
+    }
+    if (isSigned || transformed) {
+        e1 = signExt3(e1, db);
+        if (twoSubsets) {
+            e2 = signExt3(e2, db);
+            e3 = signExt3(e3, db);
+        }
+    }
+
+    /* Inverse delta transform, wrapped at epb bits (and re-sign-extended if signed). */
+    if (transformed) {
+        int epMask = (1 << epb) - 1;
+        e1 = (e0 + e1) & epMask;
+        if (isSigned) {
+            e1 = signExt3(e1, ivec3(epb));
+        }
+        if (twoSubsets) {
+            e2 = (e0 + e2) & epMask;
+            e3 = (e0 + e3) & epMask;
+            if (isSigned) {
+                e2 = signExt3(e2, ivec3(epb));
+                e3 = signExt3(e3, ivec3(epb));
+            }
+        }
+    }
+
+    /* Unquantize endpoints prior to palette interpolation. */
+    e0 = unquantize3(e0, epb, isSigned);
+    e1 = unquantize3(e1, epb, isSigned);
+    if (twoSubsets) {
+        e2 = unquantize3(e2, epb, isSigned);
+        e3 = unquantize3(e3, epb, isSigned);
+    }
+
+    uint partMask = 0u;
+    uint anchor2 = 0u;
+    uint bitCursor = 65u;
+    uint idxBits = 4u;
+    if (twoSubsets) {
+        uint partId = getBits(blk, 77u, 5u);
+        partMask = kPart2[partId];
+        anchor2 = kAnchor2[partId];
+        bitCursor = 82u;
+        idxBits = 3u;
+    }
+
+    uint baseX = bx * 4u;
+    uint baseY = by * 4u;
+    for (uint texIdx = 0u; texIdx < 16u; texIdx++) {
+        bool isAnchor = (texIdx == 0u) || (twoSubsets && texIdx == anchor2);
+        uint nBits = isAnchor ? (idxBits - 1u) : idxBits;
+        uint wIdx = getBits(blk, bitCursor, nBits);
+        bitCursor += nBits;
+
+        uint dx = texIdx & 3u;
+        uint dy = texIdx >> 2u;
+        uint lx = baseX + dx;
+        uint ly = baseY + dy;
+        if (lx >= pc.widthTexels || ly >= pc.heightTexels) {
+            continue;
+        }
+
+        int w = twoSubsets ? kWeights3[wIdx] : kWeights4[wIdx];
+        uint subset = twoSubsets ? ((partMask >> texIdx) & 1u) : 0u;
+        ivec3 a = (subset == 0u) ? e0 : e2;
+        ivec3 b = (subset == 0u) ? e1 : e3;
+        ivec3 interp = ((64 - w) * a + w * b + 32) >> 6;
+
+        vec4 outColor = vec4(
+            finishUnquantizeComp(interp.x, isSigned),
+            finishUnquantizeComp(interp.y, isSigned),
+            finishUnquantizeComp(interp.z, isSigned),
+            1.0
+        );
+        imageStore(uOutImg, ivec2(pc.dstOffX + int(lx), pc.dstOffY + int(ly)), outColor);
+    }
+}

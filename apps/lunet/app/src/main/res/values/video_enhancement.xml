@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_hdr_passthrough">HDR 视频必须使用原生 Surface 直通</string>
+    <string name="video_egl_display_failed">无法打开 EGL 显示</string>
+    <string name="video_egl_init_failed">无法初始化 EGL</string>
+    <string name="video_gles_sdr_unsupported">设备不支持 GLES 3 SDR 呈现</string>
+    <string name="video_gles_context_failed">无法创建 GLES 上下文</string>
+    <string name="video_surface_connection_failed">无法连接视频 Surface</string>
+    <string name="video_gles_activation_failed">无法激活 GLES 呈现</string>
+    <string name="video_srgb_unsupported">窗口不支持明确的单次 sRGB 编码</string>
+    <string name="video_srgb_metadata_failed">无法设置增强输出的 sRGB 色彩信息</string>
+    <string name="video_swap_interval_failed">无法设置 GLES 提交节奏</string>
+    <string name="video_coordinate_precision_missing">设备缺少锐化所需的高精度纹理坐标</string>
+    <string name="video_output_destroyed">增强输出 Surface 已销毁</string>
+    <string name="video_color_unavailable">当前系统无法读取逐帧色彩信息</string>
+    <string name="video_output_no_area">增强输出 Surface 没有可呈现区域</string>
+    <string name="video_timestamp_failed">无法保留增强帧呈现时间戳</string>
+    <string name="video_submit_failed">增强帧提交失败</string>
+    <string name="video_surface_release_failed">增强 Surface 释放失败</string>
+    <string name="video_context_release_failed">增强上下文释放失败</string>
+    <string name="video_display_release_failed">EGL 显示释放失败</string>
+    <string name="video_shader_link_failed">增强着色器链接失败：%1$s</string>
+    <string name="video_shader_compile_failed">增强着色器编译失败：%1$s</string>
+    <string name="video_gles_enhancement_failed">GLES 视频增强失败</string>
+    <string name="video_cleanup_failed">增强路径初始化后释放失败</string>
+    <string name="video_sharpen">空间锐化</string>
+    <string name="video_sharpen_hint">放大 SDR 画面时增强细节，帧率不变。需要 Android 13 或更高版本及设备支持。HDR 画面保持原样。所有电脑共用，下次连接生效。</string>
+    <string name="video_sharpen_mode">清晰增强</string>
+    <string name="video_fsr1_mode">FSR1 空间超分（EASU + RCAS）</string>
+    <string name="video_sharpen_failed">本机空间锐化失败：%1$s</string>
+    <string name="video_android_requirement">空间锐化需要 Android 13 的逐帧色彩信息；当前系统使用原生显示</string>
+    <string name="video_gamut_unsupported">空间锐化不支持当前色域或未知色彩信息：%1$s</string>
+    <string name="video_transfer_unsupported">空间锐化不支持当前传递函数：%1$s</string>
+    <string name="video_native_output">本机空间锐化：关闭 · 原生 Surface</string>
+    <string name="video_hdr_output">本机空间锐化：HDR 原生直通</string>
+    <string name="video_disabled">本机空间锐化已关闭，本次连接使用原生 Surface：%1$s</string>
+    <string name="video_enabled">本机空间锐化：逐帧 SDR 色彩 → sRGB 单帧锐化 · 解码 Surface 回调与窗口提交分别统计</string>
+    <string name="video_sharpen_unavailable">本机空间锐化不可用，已使用原生 Surface：%1$s</string>
+    <string name="video_recovery_limit">增强恢复只能执行一次</string>
+    <string name="video_decoder_release_failed">恢复时解码器释放失败</string>
+</resources>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_duplicate_files">Multiple files in the offline folder have the same name.</string>
+    <string name="update_missing_file">The offline folder is missing %1$s. Select the full release folder.</string>
+    <string name="update_unreadable_file">Can’t read the offline file.</string>
+    <string name="update_invalid_manifest">Invalid update file format.</string>
+    <string name="update_missing_field">Missing update field.</string>
+    <string name="update_invalid_number">Invalid number in the update file.</string>
+    <string name="update_invalid_urls">Invalid update URL format.</string>
+    <string name="update_no_verified_catalog">No update catalog could be verified.</string>
+    <string name="update_outdated_catalog">This source has an older version or conflicts with a verified version.</string>
+    <string name="update_catalog_conflict">Update stopped. Two sources provided different catalogs for the same version.</string>
+    <string name="update_version_conflict">The update catalog contains an older app version or conflicting packages.</string>
+    <string name="update_record_failed">Can’t save update history. Check free space.</string>
+    <string name="update_version_changed">Version information changed. Check for updates again.</string>
+    <string name="update_no_key">The app package is missing the public key for runtime components.</string>
+    <string name="update_invalid_source">Invalid catalog signature or download source.</string>
+    <string name="update_untrusted_component">This component source is not trusted by this build.</string>
+    <string name="update_untrusted_address">Untrusted update URL.</string>
+    <string name="update_unsupported_encoding">The download source returned an unsupported encoding.</string>
+    <string name="update_unavailable">The update source is temporarily unavailable.</string>
+    <string name="update_no_space">Free up some storage space first.</string>
+    <string name="update_digest_mismatch">The offline file does not match the digest in the catalog.</string>
+    <string name="update_sources_failed">No source provided a complete, verified file. Switch sources or try again later.</string>
+    <string name="update_incomplete_file">The offline file is incomplete.</string>
+    <string name="update_incomplete_download">The download ended early.</string>
+    <string name="update_too_large">The file exceeds its declared size.</string>
+    <string name="update_apk_unreadable">Can’t read the APK signature or version.</string>
+    <string name="update_apk_mismatch">The APK package name or version does not match the update catalog.</string>
+    <string name="update_apk_signature">The package signature differs from that of the installed app. Keep the installed app and contact the publisher.</string>
+    <string name="update_apk_unsupported">This device cannot install this version, or the package is a debug build.</string>
+    <string name="update_apk_abi">This package does not match the current CPU architecture.</string>
+    <string name="update_apk_changed">The file changed before installation. Download it again.</string>
+    <string name="update_apk_prompt_failed">Android couldn’t show the installation prompt. Exit the game and try again.</string>
+    <string name="update_apk_updated">Lunet has been updated.</string>
+    <string name="update_apk_cancelled">Installation cancelled. The current version has been kept.</string>
+    <string name="update_apk_no_space">Not enough space to install. Free up space and try again.</string>
+    <string name="update_apk_blocked">Device policy blocked the installation. Check Android settings.</string>
+    <string name="update_apk_failed">Android couldn’t complete the installation. Check device compatibility or download the package again.</string>
+</resources>

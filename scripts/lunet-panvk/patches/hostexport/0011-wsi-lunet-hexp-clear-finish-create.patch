@@ -1,0 +1,81 @@
+From: Lunet Maintainers
+Subject: [PATCH 11/11] wsi/lunet: clear finish_create and skip sw fence stall on host-export
+
+When WSI initializes a swapchain on a sw/buffer-blit path (e.g.
+PANVK_KBASE_DRI3=0 or MESA_VK_WSI_DEBUG=sw), wsi_configure_cpu_image /
+wsi_configure_buffer_image sets info->finish_create to
+wsi_finish_create_blit_context. reconfigure_image_info cleared
+chain->blit.type = WSI_SWAPCHAIN_NO_BLIT and replaced info->create_mem,
+but left info->finish_create pointing at wsi_finish_create_blit_context.
+In release builds, wsi_finish_create_blit_context fell through into
+WSI_SWAPCHAIN_IMAGE_BLIT with image->blit.image == VK_NULL_HANDLE,
+crashing in panvk_v10_CmdCopyImage2 (NULL + 0x10a9).
+
+Save and clear info->finish_create in reconfigure_image_info (and
+restore it in wsi_lunet_hexp_fallback_unbind), skip the synchronous
+wsi->sw WaitForFences stall during QueuePresentKHR when host-export
+already exports an async release SYNC_FD, and skip X11 fence/pixmap
+destruction in x11_image_finish for host-export images.
+
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.c b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+--- a/src/vulkan/wsi/wsi_common_lunet_host_export.c
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+@@ -31,6 +31,9 @@
+    VkResult (*saved_create_mem)(const struct wsi_swapchain *chain,
+                                 const struct wsi_image_info *info,
+                                 struct wsi_image *image);
++   VkResult (*saved_finish_create)(const struct wsi_swapchain *chain,
++                                   const struct wsi_image_info *info,
++                                   struct wsi_image *image);
+    VkImageTiling saved_tiling;
+    const void *saved_pnext;
+    enum wsi_swapchain_blit_type saved_blit;
+@@ -723,6 +726,7 @@
+    }
+ 
+    h->saved_create_mem = info->create_mem;
++   h->saved_finish_create = info->finish_create;
+    h->saved_tiling = info->create.tiling;
+    h->saved_pnext = info->create.pNext;
+    h->saved_blit = chain->blit.type;
+@@ -764,6 +768,7 @@
+    __vk_append_struct(&info->create, &h->explicit_mod);
+    __vk_append_struct(&info->create, &h->lunet_info);
+    info->create_mem = wsi_lunet_hexp_create_mem;
++   info->finish_create = NULL;
+    h->next_import = 0;
+    return true;
+ }
+@@ -1002,6 +1007,7 @@
+    chain->image_info.create.tiling = h->saved_tiling;
+    chain->image_info.create.pNext = (void *)h->saved_pnext;
+    chain->image_info.create_mem = h->saved_create_mem;
++   chain->image_info.finish_create = h->saved_finish_create;
+    chain->image_info.explicit_sync = h->saved_explicit_sync;
+    chain->blit.type = h->saved_blit;
+ 
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -2898,5 +2898,6 @@ wsi_common_queue_present
+-         wsi->WaitForFences(vk_device_to_handle(dev),
+-                            1, &swapchain->fences[image_index], true, ~0ull);
++         if (!swapchain->lunet_hexp)
++            wsi->WaitForFences(vk_device_to_handle(dev),
++                               1, &swapchain->fences[image_index], true, ~0ull);
+       }
+ 
+       const VkPresentRegionKHR *region = NULL;
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -2993,7 +2993,8 @@
+                  struct x11_image *image)
+ {
+    xcb_void_cookie_t cookie;
+-   if (!chain->base.wsi->sw || chain->has_mit_shm) {
++   if (!wsi_lunet_hexp_enabled(&chain->base) &&
++       (!chain->base.wsi->sw || chain->has_mit_shm)) {
+ #ifdef HAVE_X11_DRM
+       cookie = xcb_sync_destroy_fence(chain->conn, image->sync_fence);
+       xcb_discard_reply(chain->conn, cookie.sequence);

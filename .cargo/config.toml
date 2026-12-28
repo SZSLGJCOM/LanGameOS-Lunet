@@ -1,0 +1,21 @@
+[env.CMAKE_TOOLCHAIN_FILE_aarch64_linux_android]
+value = "tools/cmake/android/aarch64-linux-android.toolchain.cmake"
+relative = true
+
+[env.CMAKE_TOOLCHAIN_FILE_x86_64_linux_android]
+value = "tools/cmake/android/x86_64-linux-android.toolchain.cmake"
+relative = true
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = [
+    "-C",
+    "linker-flavor=ld.lld",
+    "-C",
+    "link-self-contained=yes",
+    "-C",
+    "target-feature=+crt-static",
+]
+
+[target.aarch64-unknown-linux-gnu]
+linker = "rust-lld"

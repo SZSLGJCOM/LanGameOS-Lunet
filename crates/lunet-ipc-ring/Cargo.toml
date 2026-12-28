@@ -1,0 +1,17 @@
+[package]
+name = "lunet-ipc-ring"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet cross-process SPSC byte ring over memfd shared memory"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+memmap2 = "0.9"
+
+[target."cfg(any(target_os = \"linux\", target_os = \"android\"))".dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "mm", "fs", "net", "thread"] }

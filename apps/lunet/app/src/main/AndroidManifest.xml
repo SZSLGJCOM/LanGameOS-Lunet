@@ -1,0 +1,86 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Special access is opened only on the supported handheld after an explicit user tap. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <queries>
+        <package android:name="com.odin.settings" />
+        <package android:name="com.rp.settings" />
+    </queries>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Only requested when the user taps scan in Add device; pairing still works without a camera. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <application android:name=".LunetApplication" android:label="LanGameOS Lunet" android:theme="@style/LunetTheme"
+        android:localeConfig="@xml/locales_config"
+        android:appCategory="game"
+        android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:largeHeap="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:banner="@drawable/tv_banner" android:icon="@mipmap/os_launcher" android:roundIcon="@mipmap/os_launcher">
+        <activity android:name=".LinuxSessionActivity" android:exported="${exportLinuxSession}"
+            android:process=":runtime"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <service android:name=".LinuxSessionService" android:exported="false"
+            android:process=":runtime"
+            android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".SaveSyncJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <provider android:name=".LocalRuntimeStateProvider"
+            android:authorities="${applicationId}.runtime-state"
+            android:exported="false" />
+        <activity android:name=".ArcadeActivity" android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:enableOnBackInvokedCallback="true"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|locale|layoutDirection" />
+        <receiver android:name=".InstallResultReceiver" android:exported="false" />
+        <activity android:name=".LicensesActivity" android:exported="false"
+            android:screenOrientation="behind" />
+        <activity android:name=".CrashReportActivity" android:exported="false"
+            android:process=":crash"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+        <activity android:name=".DiagnosticExportActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <provider android:name=".DiagnosticShareProvider" android:exported="false"
+            android:authorities="${applicationId}.diagnostics" android:grantUriPermissions="true" />
+        <!-- Invisible relay for game shortcuts (GameShortcuts): own empty task affinity, so the
+             launcher's task flags never reach the session's task; finishes in onCreate. -->
+        <activity android:name=".TitleShortcutActivity" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <activity android:name=".MainActivity" android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" android:scheme="content" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+

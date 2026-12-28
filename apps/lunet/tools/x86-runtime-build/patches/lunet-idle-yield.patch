@@ -1,0 +1,78 @@
+ntdll: Back off only sustained unsuccessful yields in the current thread.
+
+Lunet implementation for Wine 11.21 and Valve Wine 957ac7cfa4f5.
+Timing and opt-out follow Kurt Himebauch's DroidDeck-Proton 11-19.9
+ntdll-sleep-when-yields-stay-empty change (Droid-Deck/DroidDeck-Proton #92, #100).
+Retain both return values and the platform-specific scheduler path.
+
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -2421,6 +2421,50 @@
+ }
+
+
++#if defined(__linux__) && defined(HAVE_SCHED_YIELD) && defined(RUSAGE_THREAD)
++/* monotonic_counter() is in 100 ns units. A break, real hand-off or failed
++ * accounting restarts the spin budget. Time asleep is not a break. */
++static void lunet_idle_yield( BOOL empty )
++{
++    static __thread ULONGLONG first, previous;
++    static int delay_us = -1;
++    int us = __atomic_load_n( &delay_us, __ATOMIC_RELAXED );
++    ULONGLONG now;
++
++    if (us < 0)
++    {
++        const char *text = getenv( "WINE_IDLE_YIELD_SLEEP_US" );
++        char *end;
++        long value;
++
++        us = 50;
++        if (text && *text)
++        {
++            value = strtol( text, &end, 10 );
++            if (!*end && value >= 0 && value <= 1000) us = value;
++        }
++        __atomic_store_n( &delay_us, us, __ATOMIC_RELAXED );
++    }
++    if (!us) return;
++    if (!empty)
++    {
++        previous = 0;
++        return;
++    }
++
++    now = monotonic_counter();
++    if (!previous || now - previous > 200) first = now;
++    if (now - first >= 40000)
++    {
++        struct timespec ts = { 0, us * 1000 };
++        nanosleep( &ts, NULL );
++        now = monotonic_counter();
++    }
++    previous = now;
++}
++#endif
++
++
+ /******************************************************************
+  *		NtYieldExecution (NTDLL.@)
+  */
+@@ -2436,7 +2480,16 @@
+     sched_yield();
+ #ifdef RUSAGE_THREAD
+     if (!ret) ret = getrusage( RUSAGE_THREAD, &u2 );
+-    if (!ret && u1.ru_nvcsw == u2.ru_nvcsw && u1.ru_nivcsw == u2.ru_nivcsw) return STATUS_NO_YIELD_PERFORMED;
++    if (!ret && u1.ru_nvcsw == u2.ru_nvcsw && u1.ru_nivcsw == u2.ru_nivcsw)
++    {
++#ifdef __linux__
++        lunet_idle_yield( TRUE );
++#endif
++        return STATUS_NO_YIELD_PERFORMED;
++    }
++#ifdef __linux__
++    lunet_idle_yield( FALSE );
++#endif
+ #endif
+     return STATUS_SUCCESS;
+ #else

@@ -1,0 +1,34 @@
+<resources>
+    <color name="lunet_background">#080808</color>
+    <color name="lunet_panel">#121212</color>
+    <color name="lunet_foreground">#F3F3F3</color>
+    <color name="lunet_secondary">#C8C8C8</color>
+    <color name="lunet_accent">#E6E6E6</color>
+    <style name="LunetTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">@color/lunet_accent</item>
+        <item name="android:windowBackground">@color/lunet_background</item>
+        <item name="android:colorBackground">@color/lunet_background</item>
+        <item name="android:colorBackgroundFloating">@color/lunet_panel</item>
+        <item name="android:textColorPrimary">@color/lunet_foreground</item>
+        <item name="android:textColorSecondary">@color/lunet_secondary</item>
+        <item name="android:statusBarColor">@color/lunet_background</item>
+        <item name="android:navigationBarColor">@color/lunet_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:alertDialogTheme">@style/LunetDialogTheme</item>
+    </style>
+    <style name="LunetDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">@color/lunet_accent</item>
+        <item name="android:colorBackgroundFloating">@color/lunet_panel</item>
+        <item name="android:textColorPrimary">@color/lunet_foreground</item>
+        <item name="android:textColorSecondary">@color/lunet_secondary</item>
+    </style>
+    <!-- LunetSheet: docked to the right edge, slides in from it. -->
+    <style name="LunetSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/lunet_sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/lunet_sheet_exit</item>
+    </style>
+</resources>

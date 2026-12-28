@@ -1,0 +1,258 @@
+package com.langame.lunet
+
+import android.view.KeyEvent
+import android.view.MotionEvent
+import kotlin.math.hypot
+
+/** Each source owns a hold until its own up. Only the first down and last up cross JNI. */
+internal class InputHolds<T>(private val emit: (T, Boolean) -> Boolean) {
+    private val held = mutableMapOf<T, MutableSet<Int>>()
+
+    operator fun contains(target: T) = target in held
+
+    fun set(target: T, owner: Int, down: Boolean): Boolean {
+        val owners = held[target]
+        if (down) {
+            if (owners == null) {
+                if (!emit(target, true)) return false
+                held[target] = mutableSetOf(owner)
+            } else owners.add(owner)
+        } else if (owners != null && owners.remove(owner) && owners.isEmpty()) {
+            held.remove(target)
+            return emit(target, false)
+        }
+        return true
+    }
+
+    fun release() {
+        held.keys.forEach { emit(it, false) }
+        held.clear()
+    }
+}
+
+/** One Linux guest seat. Only a title's built-in mouse fallback also routes hardware input. */
+internal class LinuxPadOutput(
+    private val sendButton: (Int, Boolean) -> Boolean,
+    private val sendStick: (Int, Float, Int, Float) -> Unit,
+    private val sendTrigger: (Int, Float) -> Unit,
+    sendMapping: (PadBinding, Boolean) -> Boolean,
+    private val mouseVelocity: (Float, Float) -> Unit,
+    private val onLeftTrigger: (Boolean) -> Unit,
+) {
+    var profile = PadProfile()
+        private set
+    private var physicalMouse = false
+    private val mappings = InputHolds(sendMapping)
+    private val triggers = floatArrayOf(0f, 0f)
+    private var mappedLt = false
+    private var digitalLt = false
+    private var digitalRt = false
+    private val pad = InputHolds<Int> { code, down ->
+        val accepted = sendButton(code, down)
+        if ((accepted || !down) && (code == LT || code == RT)) {
+            val index = if (code == LT) 0 else 1
+            if (code == LT) digitalLt = down else digitalRt = down
+            if (!down && triggers[index] > 0f) sendTrigger(triggerAxis(index), triggers[index])
+            updateLt()
+        }
+        accepted
+    }
+    private val touch = FloatArray(4)
+    private class Device {
+        val keys = mutableMapOf<Int, Int>()
+        val axes = FloatArray(6)
+        var hat = 0
+    }
+
+    private val devices = mutableMapOf<Int, Device>()
+    private val hardware = FloatArray(4)
+    private val last = FloatArray(4)
+    private var gyroX = 0f
+    private var gyroY = 0f
+    private var hat = 0
+    private val hatTargets = IntArray(4)
+    private var wasd = 0
+
+    fun configure(next: PadProfile, usePhysicalMouse: Boolean = false) {
+        release()
+        profile = next
+        physicalMouse = usePhysicalMouse
+    }
+
+    fun button(code: Int, down: Boolean): Boolean {
+        val binding = profile.bindings[code] ?: return pad.set(code, TOUCH, down)
+        val sent = mappings.set(binding, code, down)
+        if (code == LT && (sent || !down)) {
+            mappedLt = down
+            updateLt()
+        }
+        return sent
+    }
+
+    fun physicalKey(original: Int, code: Int, down: Boolean, deviceId: Int = 0): Boolean {
+        if (down) {
+            // Preserve the accepted destination until up, including duplicate downs.
+            if (devices[deviceId]?.keys?.containsKey(original) == true) return true
+            if (!physicalButton(original, code, true)) return false
+            devices.getOrPut(deviceId, ::Device).keys[original] = code
+            return true
+        }
+        val previous = devices[deviceId]?.keys?.remove(original) ?: return false
+        return devices.values.any { it.keys[original] == previous } || physicalButton(original, previous, false)
+    }
+
+    private fun physicalButton(original: Int, code: Int, down: Boolean): Boolean {
+        val binding = if (physicalMouse) profile.bindings[code] else null
+        // Touch owns the positive key code. Releasing either source must leave the other held.
+        if (binding?.mouse != null) return mappings.set(binding, -original, down)
+        return pad.set(code, original, down)
+    }
+
+    fun releaseDevice(deviceId: Int, remap: Map<Int, Int>) {
+        val removed = devices.remove(deviceId) ?: return
+        for ((original, code) in removed.keys) {
+            if (devices.values.none { it.keys[original] == code }) physicalButton(original, code, false)
+        }
+        mergeDevices(remap)
+    }
+
+    fun stick(axisX: Int, x: Float, axisY: Int, y: Float) {
+        val left = axisX == MotionEvent.AXIS_X && axisY == MotionEvent.AXIS_Y
+        when {
+            left && profile.leftWasd -> {
+                val next = padDirections(x, y)
+                for (i in WASD.indices) {
+                    val bit = 1 shl i
+                    if ((wasd xor next) and bit == 0) continue
+                    val down = next and bit != 0
+                    if (mappings.set(PadBinding.keyboard(WASD[i]), WASD_OWNER, down) || !down) {
+                        wasd = wasd xor bit
+                    }
+                }
+            }
+            !left && profile.rightMouse && !physicalMouse -> mouseVelocity(x, y)
+            else -> {
+                val i = if (left) 0 else 2
+                touch[i] = x
+                touch[i + 1] = y
+                publish(i)
+            }
+        }
+    }
+
+    fun gyro(x: Float, y: Float) {
+        gyroX = x
+        gyroY = y
+        publish(2)
+    }
+
+    fun motion(
+        deviceId: Int, remap: Map<Int, Int>,
+        lx: Float = 0f, ly: Float = 0f, rx: Float = 0f, ry: Float = 0f,
+        hatX: Float = 0f, hatY: Float = 0f, lt: Float = 0f, rt: Float = 0f,
+    ) {
+        val device = devices.getOrPut(deviceId, ::Device)
+        device.axes[0] = lx
+        device.axes[1] = ly
+        device.axes[2] = rx
+        device.axes[3] = ry
+        device.axes[4] = lt
+        device.axes[5] = rt
+        device.hat = (if (hatY < -.5f) 1 else if (hatY > .5f) 2 else 0) or
+            (if (hatX < -.5f) 4 else if (hatX > .5f) 8 else 0)
+        mergeDevices(remap)
+    }
+
+    private fun mergeDevices(remap: Map<Int, Int>) {
+        hardware.fill(0f)
+        var nextHat = 0
+        var lt = 0f
+        var rt = 0f
+        for (device in devices.values) {
+            val axes = device.axes
+            for (i in 0..2 step 2) {
+                if (hypot(axes[i], axes[i + 1]) > hypot(hardware[i], hardware[i + 1])) {
+                    hardware[i] = axes[i]
+                    hardware[i + 1] = axes[i + 1]
+                }
+            }
+            lt = maxOf(lt, axes[4])
+            rt = maxOf(rt, axes[5])
+            nextHat = nextHat or device.hat
+        }
+        publish(0)
+        publish(2)
+        physicalHat(nextHat, remap)
+        physicalTriggers(lt, rt)
+    }
+
+    private fun publish(i: Int) {
+        val right = i == 2
+        val base = if (hypot(touch[i], touch[i + 1]) >= hypot(hardware[i], hardware[i + 1])) touch else hardware
+        val pointer = right && physicalMouse
+        if (pointer) mouseVelocity(base[i], base[i + 1])
+        // Keep any independently configured gyro on its own output.
+        val x = ((if (pointer) 0f else base[i]) + if (right) gyroX else 0f).coerceIn(-1f, 1f)
+        val y = ((if (pointer) 0f else base[i + 1]) + if (right) gyroY else 0f).coerceIn(-1f, 1f)
+        if (last[i] == x && last[i + 1] == y) return
+        last[i] = x
+        last[i + 1] = y
+        if (right) sendStick(MotionEvent.AXIS_Z, x, MotionEvent.AXIS_RZ, y)
+        else sendStick(MotionEvent.AXIS_X, x, MotionEvent.AXIS_Y, y)
+    }
+
+    private fun physicalHat(next: Int, remap: Map<Int, Int>) {
+        for (i in 0..3) {
+            val bit = 1 shl i
+            if ((hat xor next) and bit == 0) continue
+            val code = KeyEvent.KEYCODE_DPAD_UP + i
+            val down = next and bit != 0
+            val target = if (down) remap[code] ?: code else hatTargets[i]
+            if (pad.set(target, HAT_OWNER - i, down) || !down) {
+                hatTargets[i] = if (down) target else 0
+                hat = hat xor bit
+            }
+        }
+    }
+
+    private fun physicalTriggers(left: Float, right: Float) {
+        for (i in 0..1) {
+            val value = (if (i == 0) left else right).coerceIn(0f, 1f)
+            if (triggers[i] == value) continue
+            triggers[i] = value
+            if (!(if (i == 0) digitalLt else digitalRt)) sendTrigger(triggerAxis(i), value)
+            if (i == 0) updateLt()
+        }
+    }
+
+    private fun triggerAxis(i: Int) = if (i == 0) MotionEvent.AXIS_LTRIGGER else MotionEvent.AXIS_RTRIGGER
+    private fun updateLt() = onLeftTrigger(mappedLt || digitalLt || triggers[0] > .25f)
+
+    fun release() {
+        mouseVelocity(0f, 0f)
+        mappedLt = false
+        mappings.release()
+        physicalTriggers(0f, 0f)
+        pad.release()
+        wasd = 0
+        hat = 0
+        hatTargets.fill(0)
+        touch.fill(0f)
+        devices.clear()
+        hardware.fill(0f)
+        gyroX = 0f
+        gyroY = 0f
+        publish(0)
+        publish(2)
+        updateLt()
+    }
+
+    private companion object {
+        const val LT = KeyEvent.KEYCODE_BUTTON_L2
+        const val RT = KeyEvent.KEYCODE_BUTTON_R2
+        const val TOUCH = -1
+        const val WASD_OWNER = -2
+        const val HAT_OWNER = -3
+        val WASD = intArrayOf(KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D)
+    }
+}

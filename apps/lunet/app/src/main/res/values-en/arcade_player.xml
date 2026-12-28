@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_player_button">Action button %1$s</string>
+    <string name="arcade_player_coin">Coin</string>
+    <string name="arcade_player_start">Start</string>
+    <string name="arcade_player_pause">Pause game</string>
+    <string name="arcade_player_expand">Expand video behind touch controls</string>
+    <string name="arcade_player_fit">Shrink video to clear touch controls</string>
+    <string name="arcade_player_paused">Paused</string>
+    <string name="arcade_player_loading">Starting game…</string>
+    <string name="arcade_player_last_save">Last save: %1$s</string>
+    <string name="arcade_player_failed">Cannot start arcade game</string>
+    <string name="arcade_player_missing">This game was removed from the arcade library. Import it again.</string>
+    <string name="arcade_player_exit">Exit game</string>
+    <string name="arcade_player_exit_note">Unsaved progress will be lost</string>
+    <string name="arcade_player_back">Back to arcade</string>
+    <string name="arcade_player_help">A Select · B Resume</string>
+    <string name="arcade_player_layout">Touch layout</string>
+    <string name="arcade_player_size">Button size</string>
+    <string name="arcade_player_opacity">Opacity</string>
+    <string name="arcade_player_height">Vertical position</string>
+    <string name="arcade_player_higher">Higher</string>
+    <string name="arcade_player_center">Default</string>
+    <string name="arcade_player_lower">Lower</string>
+    <string name="arcade_player_reset">Restore defaults</string>
+    <string name="arcade_player_apply">Apply</string>
+    <string name="arcade_player_cancel">Cancel changes</string>
+    <string name="arcade_player_load_unavailable">Load state, no save yet</string>
+    <string name="arcade_player_save">Save state</string>
+    <string name="arcade_player_replace">Overwrite save</string>
+    <string name="arcade_player_load">Load state</string>
+    <string name="arcade_player_no_state">No save yet</string>
+    <string name="arcade_player_saving">Saving…</string>
+    <string name="arcade_player_loading_state">Loading…</string>
+    <string name="arcade_player_saved">Saved</string>
+    <string name="arcade_player_loaded">Save loaded</string>
+    <string name="arcade_player_check_game">Make sure all game files and firmware are present.</string>
+    <string name="arcade_player_check_lan">Check the LAN connection and create or join a room again.</string>
+    <string name="arcade_player_save_error">Could not save. Check available space and try again.</string>
+    <string name="arcade_player_load_error">Cannot load this save. Check that the game version matches.</string>
+    <string name="arcade_player_storage">Cannot create the saves folder. Check available space.</string>
+    <string name="arcade_player_no_audio">Game audio unavailable</string>
+</resources>

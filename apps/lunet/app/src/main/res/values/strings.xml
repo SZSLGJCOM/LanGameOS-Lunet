@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Label the action in its destination language so players can always switch back. -->
+    <string name="language_target">English</string>
+    <string name="language_switch">切换界面语言到 English</string>
+    <string name="language_preference">界面语言</string>
+    <string name="language_save_failed">无法保存界面语言，请稍后重试。</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_save">保存</string>
+    <string name="action_reset">恢复默认</string>
+    <string name="action_delete">删除</string>
+    <string name="action_back">返回</string>
+    <string name="action_retry">重试</string>
+    <string name="action_done">完成</string>
+    <string name="action_continue">继续</string>
+    <string name="action_custom">自定义</string>
+    <string name="label_and_description">%1$s，%2$s</string>
+    <string name="label_value">%1$s：%2$s</string>
+    <string name="label_detail">%1$s（%2$s）</string>
+    <string name="name_separator">、</string>
+    <string name="action_and_hint">%1$s。%2$s</string>
+    <string name="error_show_details">查看错误详情</string>
+    <string name="error_details">错误详情</string>
+    <string name="error_launch_help">请重新打开 Lunet 后重试。如果仍然无法打开，请检查运行组件。</string>
+</resources>

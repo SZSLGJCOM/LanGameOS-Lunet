@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT
+// Detect scene changes on the coarsest level. One 16x16 workgroup reduces
+// luma differences and normalized cross-correlation for the synthesis pass.
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevL4;
+layout(set = 0, binding = 1) uniform sampler2D uCurrL4;
+layout(std430, set = 0, binding = 2) buffer SceneCutBlock {
+    float mean_diff;
+    float high_diff_fraction;
+    float global_luma_jump;
+    float ncc;
+    uint is_cut;
+    uint frame_seq;
+    uint _pad0;
+    uint _pad1;
+} sc;
+
+layout(push_constant) uniform SceneCutPC {
+    uvec2 l4_size;
+    uint frame_seq;
+    uint _pad;
+} pc;
+
+shared float s_diff[256];
+shared float s_high[256];
+shared float s_p[256];
+shared float s_c[256];
+shared float s_pp[256];
+shared float s_cc[256];
+shared float s_pc[256];
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    uint total = max(pc.l4_size.x * pc.l4_size.y, 1u);
+    vec2 inv_sz = 1.0 / vec2(max(pc.l4_size, uvec2(1u)));
+
+    float sum_diff = 0.0;
+    float sum_high = 0.0;
+    float sum_p = 0.0;
+    float sum_c = 0.0;
+    float sum_pp = 0.0;
+    float sum_cc = 0.0;
+    float sum_pc = 0.0;
+
+    for (uint idx = tid; idx < total; idx += 256u) {
+        uvec2 coord = uvec2(idx % pc.l4_size.x, idx / pc.l4_size.x);
+        vec2 uv = (vec2(coord) + 0.5) * inv_sz;
+        float p = texture(uPrevL4, uv).r;
+        float c = texture(uCurrL4, uv).r;
+        float d = abs(c - p);
+        sum_diff += d;
+        sum_high += step(0.16, d);
+        sum_p += p;
+        sum_c += c;
+        sum_pp += p * p;
+        sum_cc += c * c;
+        sum_pc += p * c;
+    }
+
+    s_diff[tid] = sum_diff;
+    s_high[tid] = sum_high;
+    s_p[tid] = sum_p;
+    s_c[tid] = sum_c;
+    s_pp[tid] = sum_pp;
+    s_cc[tid] = sum_cc;
+    s_pc[tid] = sum_pc;
+    barrier();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) {
+            s_diff[tid] += s_diff[tid + stride];
+            s_high[tid] += s_high[tid + stride];
+            s_p[tid] += s_p[tid + stride];
+            s_c[tid] += s_c[tid + stride];
+            s_pp[tid] += s_pp[tid + stride];
+            s_cc[tid] += s_cc[tid + stride];
+            s_pc[tid] += s_pc[tid + stride];
+        }
+        barrier();
+    }
+
+    if (tid == 0u) {
+        float inv_n = 1.0 / float(total);
+        float mean_d = s_diff[0] * inv_n;
+        float high_f = s_high[0] * inv_n;
+        float mp = s_p[0] * inv_n;
+        float mc = s_c[0] * inv_n;
+        float luma_jump = abs(mc - mp);
+
+        float var_p = max(0.0, s_pp[0] * inv_n - mp * mp);
+        float var_c = max(0.0, s_cc[0] * inv_n - mc * mc);
+        float cov = s_pc[0] * inv_n - mp * mc;
+        float denom = sqrt(var_p * var_c);
+        float ncc = (denom > 1e-4) ? clamp(cov / denom, -1.0, 1.0) : ((luma_jump < 0.08) ? 1.0 : 0.0);
+
+        bool cut = (mean_d >= 0.32)
+            || (mean_d >= 0.20 && high_f >= 0.48 && ncc < 0.55)
+            || (luma_jump >= 0.28 && high_f >= 0.38)
+            || (ncc < 0.25 && mean_d >= 0.14);
+
+        sc.mean_diff = mean_d;
+        sc.high_diff_fraction = high_f;
+        sc.global_luma_jump = luma_jump;
+        sc.ncc = ncc;
+        sc.is_cut = cut ? 1u : 0u;
+        sc.frame_seq = pc.frame_seq;
+    }
+}

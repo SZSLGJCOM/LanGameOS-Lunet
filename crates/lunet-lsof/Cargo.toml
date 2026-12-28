@@ -1,0 +1,28 @@
+[package]
+name = "lunet-lsof"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet subset of lsof(8) for Steam GetIPCConnectionDetails inside the guest"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+name = "lunet_lsof"
+path = "src/lib.rs"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+sha2.workspace = true
+
+[target."cfg(target_os = \"linux\")".dependencies]
+libc = "0.2"
+
+[[bin]]
+name = "lunet-lsof"
+path = "src/main.rs"

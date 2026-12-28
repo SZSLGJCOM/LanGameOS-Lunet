@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+// Filter a 3x3 flow neighborhood with a weighted vector median and a joint bilateral pass.
+// Each 8x8 workgroup loads a one-texel border into shared memory.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uFlowIn;
+layout(set = 0, binding = 1) uniform sampler2D uGuide;
+layout(set = 0, binding = 2, rg16f) writeonly uniform image2D uFlowOut;
+
+layout(push_constant) uniform FlowFilterPC {
+    uvec2 size;
+    vec2 inv_size;
+} pc;
+
+shared vec2 s_flow[10][10];
+shared vec3 s_ycc[10][10];
+
+const ivec2 OFF9[9] = ivec2[9](
+    ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1),
+    ivec2(-1,  0), ivec2(0,  0), ivec2(1,  0),
+    ivec2(-1,  1), ivec2(0,  1), ivec2(1,  1)
+);
+
+const float SPATIAL_W[9] = float[9](
+    0.65, 1.0, 0.65,
+    1.0,  2.0, 1.0,
+    0.65, 1.0, 0.65
+);
+
+void main() {
+    ivec2 wg_origin = ivec2(gl_WorkGroupID.xy * uvec2(8u, 8u)) - ivec2(1, 1);
+    uint tid = gl_LocalInvocationIndex;
+
+    for (uint idx = tid; idx < 100u; idx += 64u) {
+        int sx = int(idx % 10u);
+        int sy = int(idx / 10u);
+        ivec2 p = clamp(wg_origin + ivec2(sx, sy), ivec2(0), ivec2(pc.size) - ivec2(1));
+        vec2 uv = (vec2(p) + 0.5) * pc.inv_size;
+        s_flow[sy][sx] = texture(uFlowIn, uv).rg;
+        s_ycc[sy][sx] = texture(uGuide, uv).rgb;
+    }
+    barrier();
+
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.size.x || gid.y >= pc.size.y) {
+        return;
+    }
+
+    int lx = int(gl_LocalInvocationID.x) + 1;
+    int ly = int(gl_LocalInvocationID.y) + 1;
+
+    vec2 f_c = s_flow[ly][lx];
+    vec3 c_center = s_ycc[ly][lx];
+
+    // Skip the median search when the neighborhood has uniform flow.
+    vec2 f_min = f_c;
+    vec2 f_max = f_c;
+    for (int k = 0; k < 9; ++k) {
+        ivec2 o = OFF9[k];
+        vec2 fk = s_flow[ly + o.y][lx + o.x];
+        f_min = min(f_min, fk);
+        f_max = max(f_max, fk);
+    }
+    vec2 span = f_max - f_min;
+    if (max(span.x, span.y) < 0.25) {
+        // Locally uniform flow: 5-tap color-guided bilateral directly (no outliers to median-filter).
+        vec2 sum_f = f_c * 2.0;
+        float sum_w = 2.0;
+        const ivec2 CROSS4[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+        for (int i = 0; i < 4; ++i) {
+            ivec2 o = CROSS4[i];
+            vec3 dc = s_ycc[ly + o.y][lx + o.x] - c_center;
+            float w = 1.0 / (1.0 + dot(dc, dc) * 240.0);
+            sum_f += s_flow[ly + o.y][lx + o.x] * w;
+            sum_w += w;
+        }
+        imageStore(uFlowOut, ivec2(gid), vec4(sum_f / sum_w, 0.0, 0.0));
+        return;
+    }
+
+    // Motion discontinuity / outlier edge: precompute YCbCr similarity weights ONCE (9 scalars).
+    float w_c[9];
+    float c_pen[9];
+    for (int i = 0; i < 9; ++i) {
+        ivec2 o = OFF9[i];
+        vec3 dc = s_ycc[ly + o.y][lx + o.x] - c_center;
+        float d2 = dot(dc, dc);
+        w_c[i] = 1.0 / (1.0 + d2 * 240.0);
+        c_pen[i] = 1.0 + (abs(dc.r) + abs(dc.g) + abs(dc.b)) * 12.0;
+    }
+
+    // Weight the L1 vector median by YCbCr distance.
+    vec2 v_med = f_c;
+    float best_med_dist = 1e20;
+    for (int i = 0; i < 9; ++i) {
+        ivec2 oi = OFF9[i];
+        vec2 fi = s_flow[ly + oi.y][lx + oi.x];
+        float dist_sum = 0.0;
+        for (int j = 0; j < 9; ++j) {
+            ivec2 oj = OFF9[j];
+            vec2 df = abs(fi - s_flow[ly + oj.y][lx + oj.x]);
+            dist_sum += (df.x + df.y) * (0.15 + w_c[j]);
+        }
+        dist_sum *= c_pen[i];
+        if (dist_sum < best_med_dist) {
+            best_med_dist = dist_sum;
+            v_med = fi;
+        }
+    }
+
+    // Use a Cauchy kernel to limit smoothing across edges.
+    float inv_flow_var = 1.0 / (0.20 * dot(v_med, v_med) + 1.25);
+    vec2 sum_f = vec2(0.0);
+    float sum_w = 0.0;
+    for (int i = 0; i < 9; ++i) {
+        ivec2 o = OFF9[i];
+        vec2 fi = s_flow[ly + o.y][lx + o.x];
+        vec2 df = fi - v_med;
+        float w_flow = 1.0 / (1.0 + dot(df, df) * inv_flow_var);
+        float w = SPATIAL_W[i] * w_c[i] * w_flow;
+        sum_f += fi * w;
+        sum_w += w;
+    }
+
+    vec2 out_flow = (sum_w > 1e-5) ? (sum_f / sum_w) : v_med;
+    imageStore(uFlowOut, ivec2(gid), vec4(out_flow, 0.0, 0.0));
+}

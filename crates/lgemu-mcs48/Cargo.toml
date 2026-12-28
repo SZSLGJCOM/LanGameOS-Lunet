@@ -1,0 +1,18 @@
+[package]
+name = "lgemu-mcs48"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Shared Intel MCS-48 (8048 family) microcontroller core and 8243 port expander for LanGame emulator boards"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+langameos-codec = { path = "../langameos-codec" }
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

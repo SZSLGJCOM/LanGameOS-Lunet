@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="saves_transfer_busy">游戏或存档传输正在运行，结束后再试</string>
+    <string name="saves_transfer_mismatch">存档来源或游戏不匹配</string>
+    <string name="saves_transfer_scope">只支持导入 Wine 用户目录下的游戏存档</string>
+    <string name="saves_transfer_one_folder">每个存档包只能包含一个选定的存档目录</string>
+    <string name="saves_archive_too_many_files">存档文件过多</string>
+    <string name="saves_archive_invalid_path">存档路径过长或含不支持的字符，已停止备份</string>
+    <string name="saves_archive_read_failed">存档目录读取失败，已停止备份</string>
+    <string name="saves_archive_unsafe_path">存档路径不安全</string>
+    <string name="saves_archive_invalid_manifest">存档清单无效或超过 2 GiB</string>
+    <string name="saves_archive_export_changed">待导出的文件已变化</string>
+    <string name="saves_archive_not_supported">不是 Lunet 存档包</string>
+    <string name="saves_archive_manifest_too_large">清单太大</string>
+    <string name="saves_archive_staging_not_empty">存档临时目录不为空</string>
+    <string name="saves_archive_unrecognized">清单无法识别</string>
+    <string name="saves_archive_too_large">存档包超过 2 GiB</string>
+    <string name="saves_archive_extra">存档包里有多余的内容</string>
+    <string name="saves_archive_duplicates">存档包里有清单外或重复的文件</string>
+    <string name="saves_archive_unsafe_entry">存档包里有不安全的路径</string>
+    <string name="saves_archive_integrity">文件校验不通过：%1$s</string>
+    <plurals name="saves_archive_incomplete">
+        <item quantity="other">存档包不完整，缺少 %1$d 个文件</item>
+    </plurals>
+    <string name="saves_archive_session_live">Linux 会话正在运行，请先结束会话再导入存档</string>
+    <string name="saves_archive_wrong_game">这份存档属于另一款游戏</string>
+    <string name="saves_archive_bad_manifest">清单无效</string>
+    <string name="saves_archive_missing_root">找不到存档要放的位置</string>
+    <string name="saves_archive_import_changed">待导入文件发生变化，请重新选择存档包</string>
+    <string name="saves_archive_interrupted">上次存档恢复中断，请重新打开存档管理</string>
+    <string name="saves_archive_backup_not_empty">备份目录无效或非空</string>
+    <string name="saves_archive_backup_exists">备份目录已存在</string>
+    <string name="saves_archive_backup_limit">原存档超过 2 GiB，已取消导入</string>
+    <string name="saves_archive_original_manifest_size">原存档清单过大，已停止恢复</string>
+    <string name="saves_archive_restore_manifest_size">存档清单过大，已停止恢复</string>
+    <string name="saves_archive_incomplete_restore">存档恢复未完成，原文件备份在 %1$s</string>
+    <string name="saves_archive_invalid_destination">目标位置无效</string>
+    <string name="saves_archive_invalid_record_path">存档恢复记录位置无效</string>
+    <string name="saves_archive_record_size">存档恢复记录过大</string>
+    <string name="saves_archive_invalid_backup_path">存档备份位置无效</string>
+    <string name="saves_archive_missing_backup">找不到上次恢复的原存档备份</string>
+    <string name="saves_archive_damaged_record">中断的存档恢复记录已损坏</string>
+    <string name="saves_archive_original_manifest_path">原存档清单位置无效</string>
+    <string name="saves_archive_original_manifest_damaged">原存档清单损坏</string>
+    <string name="saves_archive_record_mismatch">存档恢复记录与游戏环境或原存档不匹配</string>
+    <string name="saves_archive_changed_backup">原存档备份已变化，未自动恢复</string>
+    <string name="saves_archive_local_changed">中断后本机存档已变化，请先核对存档和备份</string>
+    <string name="saves_archive_duplicate_record">已存在同名存档记录</string>
+    <string name="saves_archive_invalid_folder">存档目录位置无效</string>
+    <string name="saves_archive_link">目标位置有链接，已停止</string>
+    <string name="saves_archive_conflict">存档文件与现有目录冲突</string>
+    <string name="saves_archive_blocked_parent">存档目录被现有文件占用，已停止恢复</string>
+</resources>

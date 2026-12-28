@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_guest_lang_title">Linux 会话语言</string>
+    <string name="home_guest_lang_follow_system">跟随系统</string>
+    <string name="home_guest_lang_current">当前</string>
+    <string name="home_guest_lang_unknown">还不知道（启动一次会话后就能看到）</string>
+    <string name="home_guest_lang_next_session">改了以后，正在运行的会话不受影响，下次启动会话才会用上。</string>
+    <string name="home_guest_lang_scope">Linux 会话和里面的 Steam 都会用这个语言（你在 Steam 里自己改过语言的除外）。如果系统里没装这个语言，会话会改用英文界面。</string>
+    <string name="home_guest_lang_source">这条来自上次启动会话时留下的记录。</string>
+    <string name="home_guest_lang_actual_prefix">上次会话实际用的：</string>
+    <string name="home_guest_lang_as_chosen">（按设置生效）</string>
+    <string name="home_guest_lang_fell_back_no_request">（改用了默认：启动时没收到语言设置）</string>
+    <string name="home_guest_lang_fell_back_missing_prefix">（改用了默认：系统里没装</string>
+    <string name="home_guest_lang_fell_back_missing_suffix">对应的语言）</string>
+    <string name="home_guest_lang_recorded_at">记录时间：</string>
+    <string name="home_setup_manage_storage">管理存储空间</string>
+    <string name="home_setup_manage_storage_desc">清理后返回会重新检查空间，并保留下载选择。</string>
+    <string name="home_setup_back_to_setup">返回安装</string>
+    <string name="home_setup_checking_space">正在重新检查运行文件和可用空间…</string>
+    <string name="home_setup_continue_ready">确认并继续</string>
+    <string name="home_setup_install_shortfall">空间不够，还差 %1$s，这次不会开始下载。先到「管理存储空间」清理一下，再点「返回安装」，返回后会重新检查；也可以清理后点「重新检查空间」。</string>
+    <string name="home_storage_setup_safe_only">安装还在等你。先清理下面这些内容，再返回安装；其他存储操作请先退出安装后再处理。</string>
+</resources>

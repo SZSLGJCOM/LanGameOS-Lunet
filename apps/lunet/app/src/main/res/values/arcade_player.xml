@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_player_button">动作键 %1$s</string>
+    <string name="arcade_player_coin">投币</string>
+    <string name="arcade_player_start">开始</string>
+    <string name="arcade_player_pause">暂停游戏</string>
+    <string name="arcade_player_expand">放大画面，按键叠加在画面上</string>
+    <string name="arcade_player_fit">缩小画面，避开触控按键</string>
+    <string name="arcade_player_paused">已暂停</string>
+    <string name="arcade_player_loading">正在启动游戏…</string>
+    <string name="arcade_player_last_save">上次保存 %1$s</string>
+    <string name="arcade_player_failed">街机游戏无法运行</string>
+    <string name="arcade_player_missing">游戏已从街机库移除，请重新导入。</string>
+    <string name="arcade_player_exit">退出游戏</string>
+    <string name="arcade_player_exit_note">未保存的进度将丢失</string>
+    <string name="arcade_player_back">回到街机库</string>
+    <string name="arcade_player_help">A 确认 · B 回到游戏</string>
+    <string name="arcade_player_layout">触控布局</string>
+    <string name="arcade_player_size">按键大小</string>
+    <string name="arcade_player_opacity">不透明度</string>
+    <string name="arcade_player_height">垂直位置</string>
+    <string name="arcade_player_higher">偏上</string>
+    <string name="arcade_player_center">默认</string>
+    <string name="arcade_player_lower">偏下</string>
+    <string name="arcade_player_reset">恢复默认</string>
+    <string name="arcade_player_apply">应用</string>
+    <string name="arcade_player_cancel">取消调整</string>
+    <string name="arcade_player_load_unavailable">读取进度，还没有存档</string>
+    <string name="arcade_player_save">保存进度</string>
+    <string name="arcade_player_replace">覆盖存档</string>
+    <string name="arcade_player_load">读取进度</string>
+    <string name="arcade_player_no_state">还没有存档</string>
+    <string name="arcade_player_saving">正在保存进度…</string>
+    <string name="arcade_player_loading_state">正在读取进度…</string>
+    <string name="arcade_player_saved">进度已保存</string>
+    <string name="arcade_player_loaded">已恢复存档</string>
+    <string name="arcade_player_check_game">请检查游戏文件和配套固件是否完整。</string>
+    <string name="arcade_player_check_lan">请检查局域网连接，再重新创建或加入房间。</string>
+    <string name="arcade_player_save_error">无法保存进度，请检查可用空间后重试。</string>
+    <string name="arcade_player_load_error">无法读取进度，请检查存档与游戏版本是否匹配。</string>
+    <string name="arcade_player_storage">无法创建存档目录，请检查可用空间。</string>
+    <string name="arcade_player_no_audio">暂时无法播放游戏声音</string>
+</resources>

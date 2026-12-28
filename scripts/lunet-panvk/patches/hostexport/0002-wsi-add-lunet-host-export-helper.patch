@@ -1,0 +1,1225 @@
+From: Grok Bot
+Subject: [PATCH 2/6] wsi: add shared lunet host-export swapchain helper
+
+Bind after wsi_swapchain_init; import host AHB; fallback in the same
+vkCreateSwapchainKHR. LUNET_HOST_EXPORT=0 never enables.
+
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.h b/src/vulkan/wsi/wsi_common_lunet_host_export.h
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.h
+@@ -0,0 +1,95 @@
++/* SPDX-License-Identifier: MIT
++ *
++ * Shared WSI helper for lunet-hexp-swapchain-v1 host-export.
++ * Lives beside existing wayland/x11 WSI; it does not replace them.
++ *
++ * After wsi_swapchain_init, the platform backend calls
++ * wsi_lunet_hexp_try_bind_swapchain(). On success, images are imported
++ * from the host AHB pool (explicit modifier +
++ * VkLunetHostExportImageCreateInfo) and the backend must:
++ *   - not create a wl_buffer / DRI3 pixmap from the host AHB
++ *   - acquire via wsi_lunet_hexp_acquire()
++ *   - after the existing submit, call wsi_lunet_hexp_queue_present()
++ *     (exports a release SYNC_FD and sends present), then do only a
++ *     lightweight wl_surface commit for the frame callback (Wayland)
++ * On any failure, the helper tears itself down and the backend continues
++ * with the already-configured existing WSI path in the same
++ * vkCreateSwapchainKHR. LUNET_HOST_EXPORT=0/false/off never enables.
++ * After caps_missing, error, bye, protocol error, disconnect,
++ * no_socket or env_disabled, a process-level sticky flag makes
++ * later swapchains skip connect and use existing WSI. The sticky
++ * reason is printed once; later swapchains log one short skip line.
++ * LUNET_HOST_EXPORT_RETRY=1 disables process sticky (debug only).
++ * This phase is JSON only; lhd1v2 is not enabled.
++ */
++#ifndef WSI_COMMON_LUNET_HOST_EXPORT_H
++#define WSI_COMMON_LUNET_HOST_EXPORT_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <vulkan/vulkan.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Vendor pNext on VkImageCreateInfo. sType is a Lunet-reserved value,
++ * not a Khronos assignment. panvk_image must force strict import and
++ * apply header_align/body_offset from this struct; missing fields must
++ * never reach pan_mod and must never silently become 128. */
++#define VK_STRUCTURE_TYPE_LUNET_HOST_EXPORT_IMAGE_CREATE_INFO ((VkStructureType)2000001001)
++
++typedef struct VkLunetHostExportImageCreateInfo {
++   VkStructureType sType;
++   const void *pNext;
++   uint32_t header_align;
++   uint64_t body_offset;
++   uint64_t alloc_size;
++} VkLunetHostExportImageCreateInfo;
++
++struct wsi_swapchain;
++struct VkPresentRegionKHR;
++
++/* Walk pNext for the vendor struct. Safe to call from panvk. */
++const VkLunetHostExportImageCreateInfo *
++vk_find_lunet_host_export_image(const void *pNext);
++
++bool wsi_lunet_hexp_env_allows(void);
++
++/* After wsi_swapchain_init, before images are created. Never fails the
++ * swapchain: on any error it leaves chain->lunet_hexp NULL so the
++ * existing WSI path stays in place. */
++void
++wsi_lunet_hexp_try_bind_swapchain(struct wsi_swapchain *chain,
++                                  uint32_t width, uint32_t height,
++                                  VkFormat format, uint32_t image_count,
++                                  const char *surface_kind,
++                                  const uint32_t *x_window);
++
++/* Undo a successful bind and restore the original image_info, so the
++ * same vkCreateSwapchainKHR can retry the existing WSI path after an
++ * import failure. */
++void wsi_lunet_hexp_fallback_unbind(struct wsi_swapchain *chain);
++
++void wsi_lunet_hexp_finish(struct wsi_swapchain *chain);
++
++bool wsi_lunet_hexp_enabled(const struct wsi_swapchain *chain);
++
++/* Wait for a host acquire and map buffer_id to a swapchain image index.
++ * If the host attached an acquire sync_fd, this waits on it before
++ * returning so the image is safe to render into. */
++VkResult
++wsi_lunet_hexp_acquire(struct wsi_swapchain *chain, uint64_t timeout_ns,
++                       uint32_t *image_index);
++
++/* Export a release SYNC_FD from dma_buf_semaphore and send present.
++ * Caller retains no extra fd. damage may be NULL. */
++VkResult
++wsi_lunet_hexp_queue_present(struct wsi_swapchain *chain, uint32_t image_index,
++                             const struct VkPresentRegionKHR *damage);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* WSI_COMMON_LUNET_HOST_EXPORT_H */
+\ No newline at end of file
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.c b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+@@ -0,0 +1,916 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include "wsi_common_private.h"
++#include "wsi_common_lunet_host_export.h"
++#include "lunet_hexp_proto.h"
++#include "lunet_acquire.h"
++#include "wsi_lunet_hexp_sticky.h"
++
++#include "drm-uapi/drm_fourcc.h"
++#include "util/log.h"
++#include "util/os_file.h"
++#include "vk_util.h"
++
++#include <inttypes.h>
++#include <errno.h>
++#include <poll.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <stdarg.h>
++
++struct wsi_lunet_hexp {
++   struct lunet_hexp_session *session;
++   uint32_t next_import;
++   /* Saved image_info so fallback_unbind can restore the original WSI path. */
++   VkResult (*saved_create_mem)(const struct wsi_swapchain *chain,
++                                const struct wsi_image_info *info,
++                                struct wsi_image *image);
++   VkImageTiling saved_tiling;
++   const void *saved_pnext;
++   enum wsi_swapchain_blit_type saved_blit;
++   bool saved_explicit_sync;
++   bool created_dma_buf_semaphore;
++   /* pNext pieces owned by this object, pointed to from image_info.create. */
++   VkExternalMemoryImageCreateInfo ext_mem;
++   VkImageDrmFormatModifierExplicitCreateInfoEXT explicit_mod;
++   VkSubresourceLayout plane_layout;
++   VkLunetHostExportImageCreateInfo lunet_info;
++};
++
++
++static bool
++wsi_lunet_hexp_fill_info(struct wsi_lunet_hexp *h,
++                         const struct lunet_hexp_buffer *b0);
++static enum lunet_hexp_status
++wsi_lunet_hexp_wait_or_session(struct wsi_lunet_hexp *h, uint64_t deadline,
++                               uint32_t *index, uint32_t *buffer_id,
++                               int *acquire_fd);
++
++/* Connection / fallback tracer. Every line is prefixed with lunet-hexp.
++ * Always written to stderr. If Android logcat is reachable (liblog.so
++ * via dlopen), also sent there; otherwise appended to
++ * /run/lunet/lunet-hexp.log under the guest run directory. */
++#ifndef ANDROID_LOG_INFO
++#define ANDROID_LOG_INFO 4
++#endif
++
++#define LUNET_HEXP_LOG_TAG "lunet-hexp"
++#define LUNET_HEXP_FALLBACK_LOG "/run/lunet/lunet-hexp.log"
++
++static uint32_t
++hexp_rotr32(uint32_t x, uint32_t n)
++{
++   return (x >> n) | (x << (32 - n));
++}
++
++static void
++hexp_sha256_compress(uint32_t h[8], const uint8_t buf[64])
++{
++   static const uint32_t K[64] = {
++      0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
++      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
++      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
++      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
++      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
++      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
++      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
++      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
++   };
++   uint32_t w[64], a, b, c, d, e, f, g, hh, t1, t2, j;
++   for (j = 0; j < 16; j++) {
++      w[j] = ((uint32_t)buf[4 * j] << 24) | ((uint32_t)buf[4 * j + 1] << 16) |
++             ((uint32_t)buf[4 * j + 2] << 8) | (uint32_t)buf[4 * j + 3];
++   }
++   for (j = 16; j < 64; j++) {
++      uint32_t s0 = hexp_rotr32(w[j - 15], 7) ^ hexp_rotr32(w[j - 15], 18) ^ (w[j - 15] >> 3);
++      uint32_t s1 = hexp_rotr32(w[j - 2], 17) ^ hexp_rotr32(w[j - 2], 19) ^ (w[j - 2] >> 10);
++      w[j] = w[j - 16] + s0 + w[j - 7] + s1;
++   }
++   a = h[0]; b = h[1]; c = h[2]; d = h[3];
++   e = h[4]; f = h[5]; g = h[6]; hh = h[7];
++   for (j = 0; j < 64; j++) {
++      uint32_t S1 = hexp_rotr32(e, 6) ^ hexp_rotr32(e, 11) ^ hexp_rotr32(e, 25);
++      uint32_t ch = (e & f) ^ ((~e) & g);
++      t1 = hh + S1 + ch + K[j] + w[j];
++      uint32_t S0 = hexp_rotr32(a, 2) ^ hexp_rotr32(a, 13) ^ hexp_rotr32(a, 22);
++      uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
++      t2 = S0 + maj;
++      hh = g; g = f; f = e; e = d + t1;
++      d = c; c = b; b = a; a = t1 + t2;
++   }
++   h[0] += a; h[1] += b; h[2] += c; h[3] += d;
++   h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
++}
++
++static void
++hexp_sha256_file(const char *path, char hex[65])
++{
++   uint32_t h[8] = {
++      0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
++      0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19,
++   };
++   uint8_t io_buf[16384];
++   uint8_t rem[64];
++   uint64_t total = 0;
++   size_t rem_len = 0;
++   int fd, i;
++
++   snprintf(hex, 65, "unknown");
++   if (!path || !path[0])
++      return;
++   fd = open(path, O_RDONLY);
++   if (fd < 0)
++      return;
++
++   for (;;) {
++      ssize_t r = read(fd, io_buf, sizeof(io_buf));
++      if (r < 0) {
++         if (errno == EINTR)
++            continue;
++         close(fd);
++         return;
++      }
++      if (r == 0)
++         break;
++      total += (uint64_t)r;
++      const uint8_t *p = io_buf;
++      size_t left = (size_t)r;
++      if (rem_len > 0) {
++         size_t take = 64 - rem_len;
++         if (take > left)
++            take = left;
++         memcpy(rem + rem_len, p, take);
++         rem_len += take;
++         p += take;
++         left -= take;
++         if (rem_len == 64) {
++            hexp_sha256_compress(h, rem);
++            rem_len = 0;
++         }
++      }
++      while (left >= 64) {
++         hexp_sha256_compress(h, p);
++         p += 64;
++         left -= 64;
++      }
++      if (left > 0) {
++         memcpy(rem, p, left);
++         rem_len = left;
++      }
++   }
++   close(fd);
++   {
++      uint8_t pad[128];
++      size_t pad_len;
++      uint64_t bitlen = total * 8;
++      size_t off;
++      memset(pad, 0, sizeof(pad));
++      if (rem_len > 0)
++         memcpy(pad, rem, rem_len);
++      pad[rem_len] = 0x80;
++      pad_len = ((rem_len + 1) <= 56) ? 64 : 128;
++      for (i = 0; i < 8; i++)
++         pad[pad_len - 1 - i] = (uint8_t)(bitlen >> (8 * i));
++      for (off = 0; off < pad_len; off += 64)
++         hexp_sha256_compress(h, pad + off);
++   }
++   for (i = 0; i < 8; i++)
++      snprintf(hex + i * 8, 9, "%08x", h[i]);
++   hex[64] = 0;
++}
++
++static int
++hexp_try_logcat(const char *msg)
++{
++   static int inited;
++   static int (*write_fn)(int prio, const char *tag, const char *text);
++   if (!inited) {
++      void *lib;
++      inited = 1;
++      lib = dlopen("liblog.so", RTLD_NOW);
++      if (!lib)
++         lib = dlopen("/system/lib64/liblog.so", RTLD_NOW);
++      if (lib)
++         write_fn = (int (*)(int, const char *, const char *))
++            dlsym(lib, "__android_log_write");
++   }
++   if (!write_fn)
++      return 0;
++   write_fn(ANDROID_LOG_INFO, LUNET_HEXP_LOG_TAG, msg);
++   return 1;
++}
++
++static void
++hexp_write_run_log(const char *line)
++{
++   int fd = open(LUNET_HEXP_FALLBACK_LOG, O_WRONLY | O_CREAT | O_APPEND, 0644);
++   if (fd < 0)
++      return;
++   if (line)
++      (void)write(fd, line, strlen(line));
++   close(fd);
++}
++
++static void
++wsi_lunet_hexp_trace(const char *fmt, ...)
++{
++   char body[768];
++   char line[800];
++   va_list ap;
++   int logcat_ok;
++
++   va_start(ap, fmt);
++   vsnprintf(body, sizeof(body), fmt, ap);
++   va_end(ap);
++
++   snprintf(line, sizeof(line), "%s: %s\n", LUNET_HEXP_LOG_TAG, body);
++   fputs(line, stderr);
++   fflush(stderr);
++
++   logcat_ok = hexp_try_logcat(body);
++   if (!logcat_ok)
++      hexp_write_run_log(line);
++}
++
++static void
++wsi_lunet_hexp_icd_tag(char *sha_hex, size_t sha_sz, char *so_path, size_t so_sz)
++{
++   static char cached_sha[65];
++   static char cached_so[256];
++   static int cached;
++   Dl_info info;
++
++   if (sha_sz)
++      snprintf(sha_hex, sha_sz, "unknown");
++   if (so_sz)
++      snprintf(so_path, so_sz, "unknown");
++
++   if (!cached) {
++      snprintf(cached_sha, sizeof(cached_sha), "unknown");
++      snprintf(cached_so, sizeof(cached_so), "unknown");
++      memset(&info, 0, sizeof(info));
++      if (dladdr((void *)wsi_lunet_hexp_try_bind_swapchain, &info) &&
++          info.dli_fname && info.dli_fname[0]) {
++         snprintf(cached_so, sizeof(cached_so), "%s", info.dli_fname);
++         hexp_sha256_file(info.dli_fname, cached_sha);
++      }
++      cached = 1;
++   }
++   if (sha_sz)
++      snprintf(sha_hex, sha_sz, "%s", cached_sha);
++   if (so_sz)
++      snprintf(so_path, so_sz, "%s", cached_so);
++}
++
++static void
++wsi_lunet_hexp_log_enter(struct lunet_hexp_session *session, const char *socket_path)
++{
++   char sha[65];
++   char so[256];
++   int cerr;
++   const char *cres;
++   const char *errstr;
++
++   wsi_lunet_hexp_icd_tag(sha, sizeof(sha), so, sizeof(so));
++   cerr = lunet_hexp_session_connect_errno(session);
++   if (cerr < 0) {
++      cres = "not_attempted";
++      errstr = "n/a";
++   } else if (cerr == 0) {
++      cres = "ok";
++      errstr = "Success";
++   } else {
++      cres = "failed";
++      errstr = strerror(cerr);
++      if (!errstr)
++         errstr = "?";
++   }
++   wsi_lunet_hexp_trace(
++      "wsi enter icd=lunet-hexp-swapchain-v1 proto=1 sha256=%s so=%s socket=%s connect=%s errno=%d (%s)",
++      sha, so, socket_path ? socket_path : "(null)", cres, cerr, errstr);
++}
++
++static void
++wsi_lunet_hexp_log_fallback(const char *reason, const char *detail)
++{
++   wsi_lunet_hexp_trace("fallback reason=%s detail=%s",
++                        reason ? reason : "unknown",
++                        detail ? detail : "-");
++}
++
++static void
++wsi_lunet_hexp_log_skip_sticky(void)
++{
++   const char *r = wsi_lunet_hexp_process_sticky_reason();
++   wsi_lunet_hexp_trace("skip sticky reason=%s",
++                        r && r[0] ? r : "unknown");
++}
++
++/* Mark process sticky and print the full reason only the first time. */
++static bool
++wsi_lunet_hexp_note_sticky(const char *reason, const char *detail)
++{
++   if (wsi_lunet_hexp_process_mark_sticky(reason, detail)) {
++      wsi_lunet_hexp_log_fallback(reason, detail);
++      return true;
++   }
++   return false;
++}
++
++static const char *
++wsi_lunet_hexp_fallback_reason(enum lunet_hexp_status st, int connect_errno)
++{
++   switch (st) {
++   case LUNET_HEXP_DISABLED:
++      return "env_disabled";
++   case LUNET_HEXP_UNAVAILABLE:
++      /* connect never reached the host, or caps never arrived. */
++      if (connect_errno > 0)
++         return "no_socket";
++      return "caps_missing";
++   case LUNET_HEXP_PROTOCOL:
++      return "error";
++   case LUNET_HEXP_IO:
++      return "disconnect";
++   default:
++      return "error";
++   }
++}
++
++
++const VkLunetHostExportImageCreateInfo *
++vk_find_lunet_host_export_image(const void *pNext)
++{
++   const VkBaseInStructure *p = pNext;
++   while (p) {
++      if (p->sType == VK_STRUCTURE_TYPE_LUNET_HOST_EXPORT_IMAGE_CREATE_INFO)
++         return (const VkLunetHostExportImageCreateInfo *)p;
++      p = p->pNext;
++   }
++   return NULL;
++}
++
++bool
++wsi_lunet_hexp_env_allows(void)
++{
++   return lunet_hexp_env_enabled();
++}
++
++bool
++wsi_lunet_hexp_enabled(const struct wsi_swapchain *chain)
++{
++   return chain && chain->lunet_hexp;
++}
++
++static void
++hexp_mesa_log(void *ctx, enum lunet_hexp_log_level lvl, const char *msg)
++{
++   (void)ctx;
++   if (lvl == LUNET_HEXP_LOG_ERROR)
++      mesa_loge("lunet-hexp: %s", msg);
++   else if (lvl == LUNET_HEXP_LOG_WARN)
++      mesa_logw("lunet-hexp: %s", msg);
++   else
++      mesa_logi("lunet-hexp: %s", msg);
++}
++
++static void
++pnext_remove(VkBaseOutStructure *head, void *drop)
++{
++   VkBaseOutStructure **p = (VkBaseOutStructure **)&head->pNext;
++   while (*p) {
++      if (*p == (VkBaseOutStructure *)drop) {
++         *p = (*p)->pNext;
++         return;
++      }
++      p = &(*p)->pNext;
++   }
++}
++
++static bool
++vk_format_to_hexp_names(VkFormat format, char *vk_name, size_t vk_name_sz,
++                        char *fourcc, size_t fourcc_sz)
++{
++   const char *name = NULL;
++   uint32_t fcc = 0;
++
++   switch (format) {
++   case VK_FORMAT_R8G8B8A8_UNORM:
++      name = "VK_FORMAT_R8G8B8A8_UNORM";
++      fcc = DRM_FORMAT_ABGR8888;
++      break;
++   case VK_FORMAT_R8G8B8A8_SRGB:
++      name = "VK_FORMAT_R8G8B8A8_SRGB";
++      fcc = DRM_FORMAT_ABGR8888;
++      break;
++   case VK_FORMAT_B8G8R8A8_UNORM:
++      name = "VK_FORMAT_B8G8R8A8_UNORM";
++      fcc = DRM_FORMAT_ARGB8888;
++      break;
++   case VK_FORMAT_B8G8R8A8_SRGB:
++      name = "VK_FORMAT_B8G8R8A8_SRGB";
++      fcc = DRM_FORMAT_ARGB8888;
++      break;
++   default:
++      return false;
++   }
++
++   snprintf(vk_name, vk_name_sz, "%s", name);
++   fourcc[0] = (char)(fcc & 0xff);
++   fourcc[1] = (char)((fcc >> 8) & 0xff);
++   fourcc[2] = (char)((fcc >> 16) & 0xff);
++   fourcc[3] = (char)((fcc >> 24) & 0xff);
++   fourcc[4] = 0;
++   return true;
++}
++
++static VkResult
++hexp_ensure_dma_buf_semaphore(struct wsi_swapchain *chain,
++                              struct wsi_lunet_hexp *h)
++{
++   VkResult result;
++
++   if (chain->dma_buf_semaphore != VK_NULL_HANDLE)
++      return VK_SUCCESS;
++
++   const VkExportSemaphoreCreateInfo export_info = {
++      .sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
++      .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
++   };
++   const VkSemaphoreCreateInfo semaphore_info = {
++      .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
++      .pNext = &export_info,
++   };
++   result = chain->wsi->CreateSemaphore(chain->device, &semaphore_info,
++                                        &chain->alloc,
++                                        &chain->dma_buf_semaphore);
++   if (result == VK_SUCCESS)
++      h->created_dma_buf_semaphore = true;
++   return result;
++}
++
++static VkResult
++wsi_lunet_hexp_create_mem(const struct wsi_swapchain *chain,
++                          const struct wsi_image_info *info,
++                          struct wsi_image *image)
++{
++   struct wsi_lunet_hexp *h = chain->lunet_hexp;
++   const struct wsi_device *wsi = chain->wsi;
++   const struct lunet_hexp_buffer *buf;
++   VkMemoryRequirements reqs;
++   VkResult result;
++   int import_fd;
++
++   (void)info;
++   if (!h)
++      return VK_ERROR_UNKNOWN;
++   buf = lunet_hexp_pool_buffer(h->session, h->next_import);
++   if (!buf || buf->dmabuf_fd < 0)
++      return VK_ERROR_UNKNOWN;
++
++   wsi->GetImageMemoryRequirements(chain->device, image->image, &reqs);
++   if (buf->alloc_size && reqs.size > buf->alloc_size) {
++      mesa_loge("lunet-hexp: image memory reqs %" PRIu64
++                " exceed alloc_size %" PRIu64,
++                (uint64_t)reqs.size, buf->alloc_size);
++      return VK_ERROR_INVALID_EXTERNAL_HANDLE;
++   }
++
++   import_fd = os_dupfd_cloexec(buf->dmabuf_fd);
++   if (import_fd < 0)
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++
++   const VkImportMemoryFdInfoKHR import_info = {
++      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
++      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++      .fd = import_fd,
++   };
++   const VkMemoryDedicatedAllocateInfo dedicated = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO,
++      .pNext = &import_info,
++      .image = image->image,
++   };
++   const VkMemoryAllocateInfo memory_info = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++      .pNext = &dedicated,
++      .allocationSize = buf->alloc_size ? buf->alloc_size : reqs.size,
++      .memoryTypeIndex =
++         wsi_select_device_memory_type(wsi, reqs.memoryTypeBits),
++   };
++   result = wsi->AllocateMemory(chain->device, &memory_info,
++                                &chain->alloc, &image->memory);
++   if (result != VK_SUCCESS) {
++      /* AllocateMemory consumed import_fd only on success. */
++      close(import_fd);
++      return result;
++   }
++
++   image->dma_buf_fd = os_dupfd_cloexec(buf->dmabuf_fd);
++   image->drm_modifier = buf->modifier;
++   image->num_planes = buf->num_planes ? buf->num_planes : 1;
++   image->sizes[0] = buf->sizes[0] ? buf->sizes[0] : (uint32_t)buf->alloc_size;
++   image->offsets[0] = buf->offsets[0];
++   image->row_pitches[0] = buf->strides[0];
++   h->next_import++;
++   return VK_SUCCESS;
++}
++
++static bool
++reconfigure_image_info(struct wsi_swapchain *chain, struct wsi_lunet_hexp *h)
++{
++   const struct lunet_hexp_buffer *b0;
++   struct wsi_image_info *info = &chain->image_info;
++
++   b0 = lunet_hexp_pool_buffer(h->session, 0);
++   if (!b0 || !b0->has_header_align || !b0->has_body_offset ||
++       b0->header_align == 0 || b0->body_offset == 0) {
++      mesa_loge("lunet-hexp: pool metadata missing header_align/body_offset "
++                "(refusing silent 128)");
++      return false;
++   }
++
++   h->saved_create_mem = info->create_mem;
++   h->saved_tiling = info->create.tiling;
++   h->saved_pnext = info->create.pNext;
++   h->saved_blit = chain->blit.type;
++   h->saved_explicit_sync = info->explicit_sync;
++
++   /* Do not use window-system explicit sync; we need dma_buf_semaphore
++    * signaled at present so we can export a release SYNC_FD. */
++   info->explicit_sync = false;
++   chain->blit.type = WSI_SWAPCHAIN_NO_BLIT;
++
++   /* Drop the modifier list if configure_image attached one; we will use
++    * an explicit modifier instead. */
++   pnext_remove((VkBaseOutStructure *)&info->create, &info->drm_mod_list);
++   pnext_remove((VkBaseOutStructure *)&info->create, &info->ext_mem);
++
++   h->ext_mem = (VkExternalMemoryImageCreateInfo){
++      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO,
++      .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++   };
++   h->plane_layout = (VkSubresourceLayout){
++      .offset = 0,
++      .size = b0->sizes[0] ? b0->sizes[0] : b0->alloc_size,
++      .rowPitch = b0->strides[0],
++      .arrayPitch = 0,
++      .depthPitch = 0,
++   };
++   h->explicit_mod = (VkImageDrmFormatModifierExplicitCreateInfoEXT){
++      .sType =
++         VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT,
++      .drmFormatModifier = b0->modifier,
++      .drmFormatModifierPlaneCount = 1,
++      .pPlaneLayouts = &h->plane_layout,
++   };
++   wsi_lunet_hexp_fill_info(h, b0);
++
++   info->create.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
++   info->create.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
++   __vk_append_struct(&info->create, &h->ext_mem);
++   __vk_append_struct(&info->create, &h->explicit_mod);
++   __vk_append_struct(&info->create, &h->lunet_info);
++   info->create_mem = wsi_lunet_hexp_create_mem;
++   h->next_import = 0;
++   return true;
++}
++
++static bool
++wsi_lunet_hexp_fill_info(struct wsi_lunet_hexp *h,
++                         const struct lunet_hexp_buffer *b0)
++{
++   h->lunet_info = (VkLunetHostExportImageCreateInfo){
++      .sType = VK_STRUCTURE_TYPE_LUNET_HOST_EXPORT_IMAGE_CREATE_INFO,
++      .header_align = b0->header_align,
++      .body_offset = b0->body_offset,
++      .alloc_size = b0->alloc_size,
++   };
++   return true;
++}
++
++void
++wsi_lunet_hexp_try_bind_swapchain(struct wsi_swapchain *chain,
++                                  uint32_t width, uint32_t height,
++                                  VkFormat format, uint32_t image_count,
++                                  const char *surface_kind,
++                                  const uint32_t *x_window)
++{
++   struct wsi_lunet_hexp *h;
++   const struct lunet_hexp_caps *caps;
++   enum lunet_hexp_status st;
++   char vk_name[64], fourcc[8];
++   uint64_t usage;
++   const uint64_t *mods;
++   uint32_t n_mods;
++
++   const char *sock_path = lunet_hexp_socket_path();
++
++   if (!chain || chain->lunet_hexp)
++      return;
++   /* Process-level sticky: later swapchains skip connect entirely. */
++   if (wsi_lunet_hexp_process_is_sticky() &&
++       !wsi_lunet_hexp_retry_enabled()) {
++      wsi_lunet_hexp_log_skip_sticky();
++      return;
++   }
++   if (!lunet_hexp_env_enabled()) {
++      if (wsi_lunet_hexp_note_sticky("env_disabled", "LUNET_HOST_EXPORT")) {
++         mesa_logi("lunet-hexp: LUNET_HOST_EXPORT disables host-export; "
++                   "using existing WSI");
++         wsi_lunet_hexp_log_enter(NULL, sock_path);
++      }
++      return;
++   }
++   if (!vk_format_to_hexp_names(format, vk_name, sizeof(vk_name),
++                                fourcc, sizeof(fourcc))) {
++      if (wsi_lunet_hexp_note_sticky("error", "unsupported format")) {
++         mesa_logi("lunet-hexp: unsupported format %u — falling back",
++                   (unsigned)format);
++         wsi_lunet_hexp_log_enter(NULL, sock_path);
++      }
++      return;
++   }
++
++   h = vk_zalloc(&chain->alloc, sizeof(*h), 8,
++                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
++   if (!h)
++      return;
++   h->session = lunet_hexp_session_create(hexp_mesa_log, NULL);
++   if (!h->session) {
++      if (wsi_lunet_hexp_note_sticky("error", "nomem"))
++         wsi_lunet_hexp_log_enter(NULL, sock_path);
++      vk_free(&chain->alloc, h);
++      return;
++   }
++
++   st = wsi_lunet_hexp_handshake_or_sticky(h->session, surface_kind);
++   if (st != LUNET_HEXP_OK) {
++      const char *reason = wsi_lunet_hexp_reason_from_status(
++         st, lunet_hexp_session_connect_errno(h->session));
++      const char *detail = (st == LUNET_HEXP_DISABLED)
++         ? "LUNET_HOST_EXPORT" : lunet_hexp_status_str(st);
++      if (wsi_lunet_hexp_note_sticky(reason, detail)) {
++         wsi_lunet_hexp_log_enter(h->session, sock_path);
++         mesa_logi("lunet-hexp: handshake %s — falling back to existing WSI",
++                   lunet_hexp_status_str(st));
++      }
++      lunet_hexp_session_destroy(h->session);
++      vk_free(&chain->alloc, h);
++      return;
++   }
++
++   caps = lunet_hexp_session_caps(h->session);
++   usage = caps && caps->usage ? caps->usage : 0xb00ull;
++   mods = caps && caps->n_modifiers ? caps->modifiers : NULL;
++   n_mods = caps ? caps->n_modifiers : 0;
++
++   st = lunet_hexp_pool_request(h->session, width, height, fourcc, vk_name,
++                                usage, image_count, mods, n_mods,
++                                surface_kind, x_window);
++   if (st != LUNET_HEXP_OK) {
++      if (wsi_lunet_hexp_note_sticky(
++             wsi_lunet_hexp_reason_from_status(st, 0),
++             lunet_hexp_status_str(st))) {
++         wsi_lunet_hexp_log_enter(h->session, sock_path);
++         mesa_logi("lunet-hexp: pool_request %s — falling back",
++                   lunet_hexp_status_str(st));
++      }
++      lunet_hexp_send_error(h->session, "protocol",
++                            "pool_request failed, falling back to existing WSI",
++                            NULL, NULL);
++      lunet_hexp_bye(h->session, "client_fallback");
++      lunet_hexp_session_destroy(h->session);
++      vk_free(&chain->alloc, h);
++      return;
++   }
++
++   if (lunet_hexp_pool_count(h->session) != image_count) {
++      if (wsi_lunet_hexp_note_sticky("error", "pool count mismatch")) {
++         wsi_lunet_hexp_log_enter(h->session, sock_path);
++         mesa_logi("lunet-hexp: host offered %u buffers, swapchain wants %u — "
++                   "falling back",
++                   lunet_hexp_pool_count(h->session), image_count);
++      }
++      lunet_hexp_bye(h->session, "client_fallback");
++      lunet_hexp_session_destroy(h->session);
++      vk_free(&chain->alloc, h);
++      return;
++   }
++
++   if (hexp_ensure_dma_buf_semaphore(chain, h) != VK_SUCCESS) {
++      if (wsi_lunet_hexp_note_sticky("error", "no release sync_fd")) {
++         wsi_lunet_hexp_log_enter(h->session, sock_path);
++         mesa_loge("lunet-hexp: cannot export a release SYNC_FD — falling back");
++      }
++      lunet_hexp_bye(h->session, "client_fallback");
++      lunet_hexp_session_destroy(h->session);
++      vk_free(&chain->alloc, h);
++      return;
++   }
++
++   chain->lunet_hexp = h;
++   if (!reconfigure_image_info(chain, h)) {
++      wsi_lunet_hexp_fallback_unbind(chain);
++      return;
++   }
++
++   wsi_lunet_hexp_log_enter(h->session, sock_path);
++   mesa_logi("lunet-hexp: enabled on %s %ux%u count=%u align=%u body=%" PRIu64,
++             surface_kind ? surface_kind : "?", width, height, image_count,
++             h->lunet_info.header_align, h->lunet_info.body_offset);
++}
++
++void
++wsi_lunet_hexp_fallback_unbind(struct wsi_swapchain *chain)
++{
++   struct wsi_lunet_hexp *h;
++
++   if (!chain || !chain->lunet_hexp)
++      return;
++   h = chain->lunet_hexp;
++
++   /* Restore image_info to the post-init WSI configuration. */
++   pnext_remove((VkBaseOutStructure *)&chain->image_info.create,
++                &h->lunet_info);
++   pnext_remove((VkBaseOutStructure *)&chain->image_info.create,
++                &h->explicit_mod);
++   pnext_remove((VkBaseOutStructure *)&chain->image_info.create, &h->ext_mem);
++   chain->image_info.create.tiling = h->saved_tiling;
++   chain->image_info.create.pNext = (void *)h->saved_pnext;
++   chain->image_info.create_mem = h->saved_create_mem;
++   chain->image_info.explicit_sync = h->saved_explicit_sync;
++   chain->blit.type = h->saved_blit;
++
++   if (h->created_dma_buf_semaphore &&
++       chain->dma_buf_semaphore != VK_NULL_HANDLE) {
++      chain->wsi->DestroySemaphore(chain->device, chain->dma_buf_semaphore,
++                                   &chain->alloc);
++      chain->dma_buf_semaphore = VK_NULL_HANDLE;
++   }
++
++   if (h->session) {
++      lunet_hexp_send_error(h->session, "import",
++                            "import failed, falling back to existing WSI",
++                            NULL, NULL);
++      lunet_hexp_bye(h->session, "client_fallback");
++      lunet_hexp_session_destroy(h->session);
++   }
++   vk_free(&chain->alloc, h);
++   chain->lunet_hexp = NULL;
++   if (wsi_lunet_hexp_note_sticky("error", "import failed"))
++      mesa_logi("lunet-hexp: unbound, using existing WSI");
++}
++
++void
++wsi_lunet_hexp_finish(struct wsi_swapchain *chain)
++{
++   struct wsi_lunet_hexp *h;
++
++   if (!chain || !chain->lunet_hexp)
++      return;
++   h = chain->lunet_hexp;
++   chain->lunet_hexp = NULL;
++   if (h->session) {
++      lunet_hexp_bye(h->session, "swapchain_destroy");
++      lunet_hexp_session_destroy(h->session);
++   }
++   vk_free(&chain->alloc, h);
++}
++
++VkResult
++wsi_lunet_hexp_acquire(struct wsi_swapchain *chain, uint64_t timeout_ns,
++                       uint32_t *image_index)
++{
++   struct wsi_lunet_hexp *h;
++   enum lunet_hexp_status st;
++   uint32_t idx = 0, bid = 0;
++   int acq_fd = -1;
++
++   if (!chain || !chain->lunet_hexp || !image_index)
++      return VK_ERROR_UNKNOWN;
++   h = chain->lunet_hexp;
++   uint64_t deadline = lunet_deadline(timeout_ns);
++   st = wsi_lunet_hexp_wait_or_session(h, deadline, &idx, &bid, &acq_fd);
++   if (st == LUNET_HEXP_SIZE)
++      return VK_ERROR_OUT_OF_DATE_KHR;
++   if (st == LUNET_HEXP_TIMEOUT)
++      return timeout_ns == 0 ? VK_NOT_READY : VK_TIMEOUT;
++   if (st != LUNET_HEXP_OK) {
++      wsi_lunet_hexp_process_mark_sticky(
++         wsi_lunet_hexp_reason_from_status(st, 0),
++         lunet_hexp_status_str(st));
++      mesa_loge("lunet-hexp: acquire failed: %s", lunet_hexp_status_str(st));
++      return VK_ERROR_SURFACE_LOST_KHR;
++   }
++   if (acq_fd >= 0) {
++      st = lunet_hexp_wait_fence_until(h->session, acq_fd, deadline);
++      if (st == LUNET_HEXP_TIMEOUT) {
++         /* Not signaled yet: keep the buffer for the next acquire. Closing
++          * the fd here would drop the buffer from the ring for good. */
++         if (lunet_hexp_park_acquire(h->session, bid, acq_fd) != LUNET_HEXP_OK)
++            return VK_ERROR_SURFACE_LOST_KHR;
++         return timeout_ns == 0 ? VK_NOT_READY : VK_TIMEOUT;
++      }
++      close(acq_fd);
++      if (st == LUNET_HEXP_SIZE)
++         return VK_ERROR_OUT_OF_DATE_KHR;
++      if (st != LUNET_HEXP_OK)
++         return VK_ERROR_SURFACE_LOST_KHR;
++   }
++   if (idx >= chain->image_count)
++      return VK_ERROR_SURFACE_LOST_KHR;
++   *image_index = idx;
++   return VK_SUCCESS;
++}
++
++/* Thin wrapper to keep the session helper in this file. */
++static enum lunet_hexp_status
++wsi_lunet_hexp_wait_or_session(struct wsi_lunet_hexp *h, uint64_t deadline,
++                               uint32_t *index, uint32_t *buffer_id,
++                               int *acquire_fd)
++{
++   enum lunet_hexp_status st;
++   uint32_t bid = 0, i, n;
++   int fd = -1;
++
++   st = lunet_hexp_wait_acquire_until(h->session, deadline, &bid, &fd);
++   if (st != LUNET_HEXP_OK)
++      return st;
++   n = lunet_hexp_pool_count(h->session);
++   for (i = 0; i < n; i++) {
++      const struct lunet_hexp_buffer *b = lunet_hexp_pool_buffer(h->session, i);
++      if (b && b->buffer_id == bid) {
++         if (index)
++            *index = i;
++         if (buffer_id)
++            *buffer_id = bid;
++         if (acquire_fd)
++            *acquire_fd = fd;
++         return LUNET_HEXP_OK;
++      }
++   }
++   if (fd >= 0)
++      close(fd);
++   return LUNET_HEXP_PROTOCOL;
++}
++
++VkResult
++wsi_lunet_hexp_queue_present(struct wsi_swapchain *chain, uint32_t image_index,
++                             const struct VkPresentRegionKHR *damage)
++{
++   struct wsi_lunet_hexp *h;
++   const struct lunet_hexp_buffer *b;
++   struct lunet_hexp_damage recs[LUNET_HEXP_MAX_DAMAGE];
++   uint32_t nrec = 0;
++   int release_fd = -1;
++   VkResult result;
++   enum lunet_hexp_status st;
++
++   if (!chain || !chain->lunet_hexp)
++      return VK_ERROR_UNKNOWN;
++   h = chain->lunet_hexp;
++   b = lunet_hexp_pool_buffer(h->session, image_index);
++   if (!b || b->buffer_id == 0)
++      return VK_ERROR_UNKNOWN;
++   if (chain->dma_buf_semaphore == VK_NULL_HANDLE) {
++      mesa_loge("lunet-hexp: present missing dma_buf_semaphore");
++      return VK_ERROR_FEATURE_NOT_PRESENT;
++   }
++
++   const VkSemaphoreGetFdInfoKHR get_fd_info = {
++      .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
++      .semaphore = chain->dma_buf_semaphore,
++      .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
++   };
++   result = chain->wsi->GetSemaphoreFdKHR(chain->device, &get_fd_info,
++                                          &release_fd);
++   if (result != VK_SUCCESS || release_fd < 0) {
++      mesa_loge("lunet-hexp: GetSemaphoreFdKHR failed");
++      return result != VK_SUCCESS ? result : VK_ERROR_UNKNOWN;
++   }
++
++   if (damage && damage->pRectangles && damage->rectangleCount > 0) {
++      uint32_t i;
++      nrec = MIN2(damage->rectangleCount, LUNET_HEXP_MAX_DAMAGE);
++      for (i = 0; i < nrec; i++) {
++         recs[i].x = damage->pRectangles[i].offset.x;
++         recs[i].y = damage->pRectangles[i].offset.y;
++         recs[i].w = damage->pRectangles[i].extent.width;
++         recs[i].h = damage->pRectangles[i].extent.height;
++      }
++   }
++
++   st = lunet_hexp_present(h->session, b->buffer_id, release_fd,
++                           nrec ? recs : NULL, nrec);
++   close(release_fd);
++   if (st != LUNET_HEXP_OK) {
++      mesa_loge("lunet-hexp: present failed: %s", lunet_hexp_status_str(st));
++      return VK_ERROR_SURFACE_LOST_KHR;
++   }
++   return VK_SUCCESS;
++}
+\ No newline at end of file
+diff --git a/src/vulkan/wsi/wsi_lunet_hexp_sticky.h b/src/vulkan/wsi/wsi_lunet_hexp_sticky.h
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/wsi_lunet_hexp_sticky.h
+@@ -0,0 +1,50 @@
++/* SPDX-License-Identifier: MIT
++ *
++ * Process-level sticky fallback for lunet host-export.
++ * After caps_missing, error, bye, protocol error, disconnect, no_socket
++ * or env_disabled, later swapchains skip the connect and use existing WSI.
++ * LUNET_HOST_EXPORT_RETRY=1 turns this off for debugging (default off).
++ * Per-session single-connect and LUNET_HOST_EXPORT=0 are unchanged.
++ */
++#ifndef WSI_LUNET_HEXP_STICKY_H
++#define WSI_LUNET_HEXP_STICKY_H
++
++#include "lunet_hexp_proto.h"
++
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* Off unless the value is 1 / true / on / yes (any case). Unset is off. */
++bool wsi_lunet_hexp_retry_enabled(void);
++
++bool wsi_lunet_hexp_process_is_sticky(void);
++const char *wsi_lunet_hexp_process_sticky_reason(void);
++const char *wsi_lunet_hexp_process_sticky_detail(void);
++
++/* Mark host-export unavailable for the rest of the process, unless
++ * LUNET_HOST_EXPORT_RETRY=1. Returns true only the first time the
++ * process becomes sticky (the full fallback reason should be printed
++ * then, and only then). */
++bool wsi_lunet_hexp_process_mark_sticky(const char *reason,
++                                        const char *detail);
++
++void wsi_lunet_hexp_sticky_reset_for_tests(void);
++
++const char *wsi_lunet_hexp_reason_from_status(enum lunet_hexp_status st,
++                                              int connect_errno);
++
++/* Handshake one session, honoring process-level sticky. Does not
++ * connect when sticky (and RETRY is off). Marks sticky on failure
++ * unless RETRY is on. LUNET_HOST_EXPORT=0 never connects. */
++enum lunet_hexp_status
++wsi_lunet_hexp_handshake_or_sticky(struct lunet_hexp_session *s,
++                                   const char *surface_kind);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* WSI_LUNET_HEXP_STICKY_H */
+\ No newline at end of file
+diff --git a/src/vulkan/wsi/wsi_lunet_hexp_sticky.c b/src/vulkan/wsi/wsi_lunet_hexp_sticky.c
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/wsi_lunet_hexp_sticky.c
+@@ -0,0 +1,135 @@
++/* SPDX-License-Identifier: MIT */
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include "wsi_lunet_hexp_sticky.h"
++
++#include <ctype.h>
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++
++static pthread_mutex_t sticky_mu = PTHREAD_MUTEX_INITIALIZER;
++static int sticky_on;
++static char sticky_reason[64];
++static char sticky_detail[96];
++
++static int
++truthy_debug_flag(const char *v)
++{
++   if (!v || !v[0])
++      return 0;
++   if (strcmp(v, "1") == 0)
++      return 1;
++   if (strcasecmp(v, "true") == 0 || strcasecmp(v, "on") == 0 ||
++       strcasecmp(v, "yes") == 0)
++      return 1;
++   return 0;
++}
++
++bool
++wsi_lunet_hexp_retry_enabled(void)
++{
++   return truthy_debug_flag(getenv("LUNET_HOST_EXPORT_RETRY"));
++}
++
++bool
++wsi_lunet_hexp_process_is_sticky(void)
++{
++   bool on;
++
++   pthread_mutex_lock(&sticky_mu);
++   on = sticky_on != 0;
++   pthread_mutex_unlock(&sticky_mu);
++   return on;
++}
++
++const char *
++wsi_lunet_hexp_process_sticky_reason(void)
++{
++   const char *r;
++
++   pthread_mutex_lock(&sticky_mu);
++   r = sticky_on ? sticky_reason : "";
++   pthread_mutex_unlock(&sticky_mu);
++   return r;
++}
++
++const char *
++wsi_lunet_hexp_process_sticky_detail(void)
++{
++   const char *d;
++
++   pthread_mutex_lock(&sticky_mu);
++   d = sticky_on ? sticky_detail : "";
++   pthread_mutex_unlock(&sticky_mu);
++   return d;
++}
++
++bool
++wsi_lunet_hexp_process_mark_sticky(const char *reason, const char *detail)
++{
++   bool first = false;
++
++   if (wsi_lunet_hexp_retry_enabled())
++      return false;
++
++   pthread_mutex_lock(&sticky_mu);
++   if (!sticky_on) {
++      sticky_on = 1;
++      snprintf(sticky_reason, sizeof(sticky_reason), "%s",
++               reason && reason[0] ? reason : "error");
++      snprintf(sticky_detail, sizeof(sticky_detail), "%s",
++               detail && detail[0] ? detail : "-");
++      first = true;
++   }
++   pthread_mutex_unlock(&sticky_mu);
++   return first;
++}
++
++void
++wsi_lunet_hexp_sticky_reset_for_tests(void)
++{
++   pthread_mutex_lock(&sticky_mu);
++   sticky_on = 0;
++   sticky_reason[0] = '\0';
++   sticky_detail[0] = '\0';
++   pthread_mutex_unlock(&sticky_mu);
++}
++
++const char *
++wsi_lunet_hexp_reason_from_status(enum lunet_hexp_status st, int connect_errno)
++{
++   switch (st) {
++   case LUNET_HEXP_DISABLED:
++      return "env_disabled";
++   case LUNET_HEXP_UNAVAILABLE:
++      if (connect_errno > 0)
++         return "no_socket";
++      return "caps_missing";
++   case LUNET_HEXP_PROTOCOL:
++      return "error";
++   case LUNET_HEXP_IO:
++      return "disconnect";
++   default:
++      return "error";
++   }
++}
++
++enum lunet_hexp_status
++wsi_lunet_hexp_handshake_or_sticky(struct lunet_hexp_session *s,
++                                   const char *surface_kind)
++{
++   if (!s)
++      return LUNET_HEXP_PROTOCOL;
++
++   if (wsi_lunet_hexp_process_is_sticky() &&
++       !wsi_lunet_hexp_retry_enabled())
++      return LUNET_HEXP_UNAVAILABLE;
++
++   /* LUNET_HOST_EXPORT=0 never connects (handled inside handshake).
++    * The caller marks process sticky on any failure. */
++   return lunet_hexp_handshake(s, surface_kind);
++}

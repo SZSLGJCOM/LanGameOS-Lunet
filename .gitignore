@@ -1,0 +1,48 @@
+# Local machine and signing material
+/.lunet.local.json
+.env
+.env.local
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+*.dpapi
+*.pk8
+.env.*
+!.env.example
+
+# Build artifacts
+target/
+build/
+__pycache__/
+*.py[cod]
+/scripts/**/*.so
+/scripts/lunet-egl-hexp/test_egl_hexp
+/scripts/lunet-ntsync/test_ntsync
+/scripts/lunet-vfs/test_vfs
+/scripts/lunet-rendernode/test_rendernode
+
+# Android / Gradle
+.gradle/
+.kotlin/
+local.properties
+*.apk
+*.ap_
+*.aab
+*.idsig
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Guest payloads built locally for APK assembly
+crates/lunet-xim-bridge/dist/
+crates/lunet-lsof/dist/
+
+# Local backups
+*.bak
+*.bak-*

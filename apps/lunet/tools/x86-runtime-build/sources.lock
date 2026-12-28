@@ -1,0 +1,6 @@
+# sha256  file  url   (all verified by build.sh fetch before use)
+5a40f593432d81fd3a1646db503f21ce42b8894d6d80c34c3a48b886edc54e3d  wine-11.21.tar.xz  https://dl.winehq.org/wine/source/11.x/wine-11.21.tar.xz
+55064b60b991a1e1e8090b8c2f84e82b22cfe5903d12c159d65064cf5e8ae335  llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz  https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz
+2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  glslang-16.6.0-linux-x86_64-release.tar.gz  https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz
+930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02  meson-1.12.1-py3-none-any.whl  https://files.pythonhosted.org/packages/57/99/36cd25f9598eef70db97577440a70a360af505f6f01c2338a18d1556079c/meson-1.12.1-py3-none-any.whl
+65a24341b5ac09fcadcc37082660be40a94174e51a937fabf6e2cae26225fa2c  ninja-1.13.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl  https://files.pythonhosted.org/packages/6e/53/ebfed7b689c338dd8ebeec9c0730c8d56821292f14e2536e5f3ef1a05744/ninja-1.13.2-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl

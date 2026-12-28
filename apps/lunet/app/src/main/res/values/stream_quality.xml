@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stream_auto_codec">自动编码</string>
+    <string name="stream_auto_color">自动色彩</string>
+    <string name="stream_quality">串流画质</string>
+    <string name="stream_defaults_hint">新连接的电脑默认使用这套设置。</string>
+    <string name="stream_saved_per_host">串流画质按电脑保存。更改时可能短暂重连。</string>
+    <string name="stream_presets">快捷方案</string>
+    <string name="stream_resolution">分辨率</string>
+    <string name="stream_frame_rate">帧率</string>
+    <string name="stream_bitrate_limit">码率上限</string>
+    <string name="stream_codec">编码格式</string>
+    <string name="stream_color">色彩格式</string>
+    <string name="stream_presets_hint">清晰和超清优先保留分辨率，高刷优先保留帧率。编码和色彩会自动选择。</string>
+    <string name="stream_resolution_limit">分辨率上限</string>
+    <string name="stream_fps_limit">帧率上限</string>
+    <string name="stream_fps_hint">高帧率需要手机和电脑都支持，也会消耗更多电量和流量。</string>
+    <string name="stream_bitrate_hint">码率越高，画面细节越丰富。建议为网络留出余量，避免卡顿。</string>
+    <string name="stream_codec_hint">自动选择手机和电脑都支持的格式。灰色选项与手机或当前色彩格式不兼容。</string>
+    <string name="stream_color_hint">HDR10 需要手机和电脑都支持。选择 SDR 会将 HDR 画面转换为 SDR。</string>
+    <string name="stream_unsupported_color_codec">当前设备不支持所选编码与色彩组合，请改用自动或 SDR</string>
+    <string name="stream_no_supported_modes">设备没有可用的视频解码与显示组合</string>
+    <string name="stream_invalid_host_mode">主机当前视频档位无效</string>
+    <string name="stream_invalid_color_version">主机色彩契约版本无效</string>
+    <string name="stream_invalid_codec">无效的视频编码</string>
+    <string name="stream_unsupported_negotiated_mode">当前解码能力或接收设置不再支持已协商画质，请重新连接并确认画质</string>
+    <string name="stream_preset_smooth">流畅</string>
+    <string name="stream_preset_balanced">均衡</string>
+    <string name="stream_preset_sharp">清晰</string>
+    <string name="stream_preset_fast">高刷</string>
+    <string name="stream_preset_ultra">超清</string>
+</resources>

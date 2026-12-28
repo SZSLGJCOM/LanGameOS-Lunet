@@ -1,0 +1,52 @@
+From: Lunet series fix for CSF command-pool trim enumeration
+Subject: [PATCH] mesa: trim five initialized cmd-pool BO lists, drop phantom gs_bo_pool
+
+After g615-v11-csf, struct panvk_cmd_pool has five BO free lists
+(cs, desc, varying, tls, tls_big) and Create/Destroy/release_free_bos
+init and fini exactly those five. csf-v11/226 set PANVK_CMD_POOL_BO_POOLS
+to 6 and indexed a gs_bo_pool that does not exist and is never allocated
+anywhere in the applied tree. Do not invent a sixth uninitialized pool.
+
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.h b/src/panfrost/vulkan/panvk_cmd_pool.h
+--- a/src/panfrost/vulkan/panvk_cmd_pool.h
++++ b/src/panfrost/vulkan/panvk_cmd_pool.h
+@@ -22,7 +22,7 @@
+     * each free list got back at one reset, in this window of resets and the
+     * previous one. */
+    struct {
+-      uint32_t cur[6], prev[6];
++      uint32_t cur[5], prev[5];
+       uint32_t resets;
+    } autotrim;
+ };
+
+diff --git a/src/panfrost/vulkan/panvk_cmd_pool.c b/src/panfrost/vulkan/panvk_cmd_pool.c
+--- a/src/panfrost/vulkan/panvk_cmd_pool.c
++++ b/src/panfrost/vulkan/panvk_cmd_pool.c
+@@ -127,7 +127,13 @@
+    return v && pan_arch(pdev->kmod.dev->props.gpu_id) >= 10;
+ }
+ 
+-#define PANVK_CMD_POOL_BO_POOLS 6
++#define PANVK_CMD_POOL_BO_POOLS 5
++/* CSF profile initializes five BO free lists (cs, desc, varying, tls,
++ * tls_big). csf-v11/226 copied a sixth gs_bo_pool slot from jm-v7-wip,
++ * but this tree has no such field and never inits/finis one. */
++_Static_assert(PANVK_CMD_POOL_BO_POOLS == 5,
++               "cmd pool trim list must match initialized pools");
++
+ 
+ /* csf-v11 231: 226 kept only what the last reset gave back (+25%), so a pool
+  * whose recordings vary in size freed BOs at a light reset and allocated
+@@ -154,9 +160,8 @@
+    out[0] = &pool->cs_bo_pool;
+    out[1] = &pool->desc_bo_pool;
+    out[2] = &pool->varying_bo_pool;
+-   out[3] = &pool->gs_bo_pool;
+-   out[4] = &pool->tls_bo_pool;
+-   out[5] = &pool->tls_big_bo_pool;
++   out[3] = &pool->tls_bo_pool;
++   out[4] = &pool->tls_big_bo_pool;
+ }
+ 
+ static void

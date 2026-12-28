@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_hdr_passthrough">HDR video requires native Surface passthrough.</string>
+    <string name="video_egl_display_failed">Could not open the EGL display.</string>
+    <string name="video_egl_init_failed">Could not initialize EGL.</string>
+    <string name="video_gles_sdr_unsupported">This device does not support GLES 3 SDR output.</string>
+    <string name="video_gles_context_failed">Could not create the GLES context.</string>
+    <string name="video_surface_connection_failed">Could not connect to the video Surface.</string>
+    <string name="video_gles_activation_failed">Could not activate GLES rendering.</string>
+    <string name="video_srgb_unsupported">The window does not support explicit single-pass sRGB encoding.</string>
+    <string name="video_srgb_metadata_failed">Could not set sRGB color information for enhanced output.</string>
+    <string name="video_swap_interval_failed">Could not set the GLES swap interval.</string>
+    <string name="video_coordinate_precision_missing">This device lacks the high-precision texture coordinates required for sharpening.</string>
+    <string name="video_output_destroyed">The enhanced output Surface was destroyed.</string>
+    <string name="video_color_unavailable">This system cannot read color information for each frame.</string>
+    <string name="video_output_no_area">The enhanced output Surface has no display area.</string>
+    <string name="video_timestamp_failed">Could not preserve the presentation timestamp for the enhanced frame.</string>
+    <string name="video_submit_failed">Could not submit the enhanced frame.</string>
+    <string name="video_surface_release_failed">Could not release the enhanced Surface.</string>
+    <string name="video_context_release_failed">Could not release the enhancement context.</string>
+    <string name="video_display_release_failed">Could not release the EGL display.</string>
+    <string name="video_shader_link_failed">Could not link the enhancement shader: %1$s</string>
+    <string name="video_shader_compile_failed">Could not compile the enhancement shader: %1$s</string>
+    <string name="video_gles_enhancement_failed">GLES video enhancement failed.</string>
+    <string name="video_cleanup_failed">Could not release resources after initializing video enhancement.</string>
+    <string name="video_sharpen">Spatial sharpening</string>
+    <string name="video_sharpen_hint">Adds detail when scaling up SDR video. Requires Android 13 or later and a supported device. Frame rate and HDR video stay unchanged. Applies to all PCs on the next connection.</string>
+    <string name="video_sharpen_mode">Sharpen</string>
+    <string name="video_fsr1_mode">FSR1 spatial upscaling (EASU + RCAS)</string>
+    <string name="video_sharpen_failed">Local sharpening failed: %1$s</string>
+    <string name="video_android_requirement">Sharpening requires per-frame color information from Android 13. Using native output.</string>
+    <string name="video_gamut_unsupported">Unsupported or unknown color space for sharpening: %1$s</string>
+    <string name="video_transfer_unsupported">Unsupported transfer function for sharpening: %1$s</string>
+    <string name="video_native_output">Local sharpening: off · Native Surface</string>
+    <string name="video_hdr_output">Local sharpening: native HDR passthrough</string>
+    <string name="video_disabled">Local sharpening is off. Using the native Surface for this connection: %1$s</string>
+    <string name="video_enabled">Local sharpening: per-frame SDR color to sRGB single-frame sharpening. Decoder Surface callbacks and window submissions are counted separately.</string>
+    <string name="video_sharpen_unavailable">Local sharpening unavailable. Using the native Surface: %1$s</string>
+    <string name="video_recovery_limit">Video enhancement recovery can only run once.</string>
+    <string name="video_decoder_release_failed">Could not release the decoder during recovery.</string>
+</resources>

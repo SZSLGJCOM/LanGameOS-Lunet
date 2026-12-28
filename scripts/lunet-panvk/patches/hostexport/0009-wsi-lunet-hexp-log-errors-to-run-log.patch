@@ -1,0 +1,113 @@
+From: Grok Bot
+Subject: [PATCH 9/9] wsi/lunet: write hexp ERROR lines to lunet-hexp.log
+
+Protocol ERROR/WARN lines from lunet_hexp_proto.c (fd_count vs
+SCM_RIGHTS, pool_offered count/fd rejects, offered buffer validation,
+host error replies) only went to mesa_log, so on device they were absent
+from /run/lunet/lunet-hexp.log. A pool_offered whose JSON fd_count did
+not match its buffer list was rejected by the decoder with no reason at
+all ("malformed JSON frame" was only sent to the host).
+
+- hexp_mesa_log also appends ERROR/WARN lines to the run log.
+- hexp_recv_one logs why a frame failed to decode: status, type,
+  fd_count (has/value), buffers and SCM_RIGHTS fds received.
+- Each swapchain bind writes a "session begin" marker (pid, surface,
+  size, image count) to the run log, truncating it first only when it
+  has grown past 1 MiB, since several clients may share the file.
+
+Applies on top of 0001-0008.
+
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.c b/src/vulkan/wsi/lunet_hexp_proto.c
+--- a/src/vulkan/wsi/lunet_hexp_proto.c
++++ b/src/vulkan/wsi/lunet_hexp_proto.c
+@@ -1295,6 +1295,13 @@
+    }
+ 
+    if (st != LUNET_HEXP_OK) {
++      /* Decode rejects e.g. pool_offered whose fd_count != buffers; say why. */
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "malformed JSON frame (%s): type=%d fd_count has=%d value=%u "
++               "buffers=%u scm_rights=%u - closing every fd, error, disconnect",
++               lunet_hexp_status_str(st), (int)out->type,
++               (int)out->has_fd_count, out->fd_count, out->n_buffers,
++               out->n_fds);
+       close_msg_fds(out);
+       hexp_send_error_unlocked(s, "protocol", "malformed JSON frame");
+       session_close_sock(s);
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.c b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+--- a/src/vulkan/wsi/wsi_common_lunet_host_export.c
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+@@ -21,6 +21,7 @@
+ #include <dlfcn.h>
+ #include <fcntl.h>
+ #include <stdarg.h>
++#include <sys/stat.h>
+ 
+ struct wsi_lunet_hexp {
+    struct lunet_hexp_session *session;
+@@ -60,6 +61,10 @@
+ 
+ #define LUNET_HEXP_LOG_TAG "lunet-hexp"
+ #define LUNET_HEXP_FALLBACK_LOG "/run/lunet/lunet-hexp.log"
++/* Several Vulkan clients may share the run log, so a new session only
++ * truncates it once it has grown past this size; otherwise it appends a
++ * session marker. */
++#define LUNET_HEXP_RUN_LOG_MAX_BYTES (1024 * 1024)
+ 
+ static uint32_t
+ hexp_rotr32(uint32_t x, uint32_t n)
+@@ -198,6 +203,31 @@
+ }
+ 
+ static void
++hexp_run_log_session_begin(const char *surface_kind, uint32_t width,
++                           uint32_t height, uint32_t image_count)
++{
++   struct stat st;
++   char line[256];
++   int truncated = 0;
++
++   if (stat(LUNET_HEXP_FALLBACK_LOG, &st) == 0 &&
++       st.st_size > LUNET_HEXP_RUN_LOG_MAX_BYTES) {
++      int fd = open(LUNET_HEXP_FALLBACK_LOG, O_WRONLY | O_TRUNC);
++      if (fd >= 0) {
++         close(fd);
++         truncated = 1;
++      }
++   }
++   snprintf(line, sizeof(line),
++            "%s: ==== session begin pid=%d surface=%s %ux%u images=%u "
++            "truncated=%d ====\n",
++            LUNET_HEXP_LOG_TAG, (int)getpid(),
++            surface_kind ? surface_kind : "?", width, height, image_count,
++            truncated);
++   hexp_write_run_log(line);
++}
++
++static void
+ wsi_lunet_hexp_trace(const char *fmt, ...)
+ {
+    char body[768];
+@@ -387,6 +417,14 @@
+       mesa_logw("lunet-hexp: %s", msg);
+    else
+       mesa_logi("lunet-hexp: %s", msg);
++   /* Protocol ERROR/WARN lines (fd_count, pool_offered rejects, host
++    * errors) used to reach only mesa_log; keep them in the run log too. */
++   if (lvl == LUNET_HEXP_LOG_ERROR || lvl == LUNET_HEXP_LOG_WARN) {
++      char line[600];
++      snprintf(line, sizeof(line), "%s: %s: %s\n", LUNET_HEXP_LOG_TAG,
++               lvl == LUNET_HEXP_LOG_ERROR ? "ERROR" : "WARN", msg);
++      hexp_write_run_log(line);
++   }
+ }
+ 
+ static void
+@@ -691,6 +729,7 @@
+                  VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    if (!h)
+       return;
++   hexp_run_log_session_begin(surface_kind, width, height, image_count);
+    h->session = lunet_hexp_session_create(hexp_mesa_log, NULL);
+    if (!h->session) {
+       if (wsi_lunet_hexp_note_sticky("error", "nomem", "nomem", 0))

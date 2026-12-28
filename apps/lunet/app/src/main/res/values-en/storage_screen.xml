@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_confirmation">%1$s\n%2$s</string>
+    <plurals name="storage_skipped">
+        <item quantity="one">%1$s: %2$d item</item>
+        <item quantity="other">%1$s: %2$d items</item>
+    </plurals>
+    <string name="storage_calculating">Calculating storage use by category…</string>
+    <string name="storage_calculation_failed">Couldn’t calculate storage use. %1$s</string>
+    <string name="storage_capacity">%1$s available of %2$s.</string>
+    <string name="storage_usage">Storage used</string>
+    <string name="storage_usage_empty">No significant storage use yet.</string>
+    <string name="storage_safe_to_free">Safe to free up</string>
+    <string name="storage_estimate_extra">About %1$s can be safely freed. The size of unused component versions will be available after cleanup.</string>
+    <string name="storage_estimate">About %1$s can be safely freed.</string>
+    <string name="storage_choose_cleanup">Clean up…</string>
+    <string name="storage_choose_cleanup_desc">Review items before deleting. Only safe items are preselected</string>
+    <string name="storage_manage_components">Review component versions or reset Wine prefixes separately</string>
+    <string name="storage_manage_reports">Review, share or delete diagnostic reports and session logs</string>
+    <string name="storage_cleanup">Clean up storage</string>
+    <string name="storage_eligible">Items you can remove</string>
+    <string name="storage_approx_size">About %1$s</string>
+    <string name="storage_size_later">Calculated after cleanup</string>
+    <string name="storage_unchecked">%1$s · Off by default</string>
+    <string name="storage_kept">Items to keep</string>
+    <string name="storage_clean_selected">Clean up selected items (about %1$s)</string>
+    <string name="storage_confirm">Confirm cleanup</string>
+    <string name="storage_clean">Clean up</string>
+    <string name="storage_cleaning">Cleaning up…</string>
+    <string name="storage_cleanup_failed">Cleanup incomplete. %1$s</string>
+    <string name="storage_finished">Cleanup complete</string>
+    <string name="storage_freed_desktop">Freed %1$s. Linux desktop installation progress is being removed. The next installation will start the download from scratch.</string>
+    <string name="storage_freed">Freed %1$s.</string>
+    <string name="storage_kept_files">Files kept</string>
+    <string name="storage_back_to_storage">Back to storage</string>
+    <string name="storage_location_title">Install location for new games</string>
+    <string name="storage_location_description">Choose phone storage or an SD card for future imports</string>
+    <string name="storage_location_lab">Developer / Experiments</string>
+    <string name="storage_location_lab_switch">SD card installation (experimental)</string>
+    <string name="storage_location_lab_on">On · “Install location for new games” is available above. Device testing is ongoing. Turning this off sends new imports to phone storage and leaves existing games in place</string>
+    <string name="storage_location_lab_off">Off · New games use phone storage. Turn this on to allow future imports to an SD card. Device testing is ongoing</string>
+    <string name="storage_location_future">Only future imports are affected. Existing games stay where they are.</string>
+    <string name="storage_location_prefixes">Saves and Wine prefixes always stay in internal storage.</string>
+    <string name="storage_location_speed">Games may load more slowly from an SD card than from phone storage.</string>
+    <string name="storage_location_removal">Removing the SD card hides its games and switches new imports to phone storage until the card is reinserted.</string>
+    <string name="storage_location_phone">Phone storage</string>
+    <string name="storage_location_sd">SD card (%1$s)</string>
+    <string name="storage_location_other">Other storage (%1$s)</string>
+    <string name="storage_location_capacity">%1$s available of %2$s</string>
+    <string name="storage_location_fallback">The selected storage (%1$s) is unavailable. New imports will use phone storage for now.</string>
+    <string name="storage_location_chosen">New imports will use %1$s</string>
+    <string name="storage_location_low_space">%2$s at the install location (%1$s). Only %3$s left. New games may not fit.</string>
+    <string name="storage_location_options">Storage locations</string>
+    <string name="storage_location_unavailable">No storage is currently available.</string>
+    <string name="storage_location_no_sd">No SD card detected. Insert one and return here to select it.</string>
+</resources>

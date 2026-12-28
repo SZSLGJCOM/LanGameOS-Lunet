@@ -1,0 +1,20 @@
+[package]
+name = "langameos-support"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Bounded redacted diagnostic log and local report outbox used by Lunet"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+regex = "1.11"
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2.0.21"
+tokio.workspace = true
+tracing = "0.1.44"
+uuid.workspace = true

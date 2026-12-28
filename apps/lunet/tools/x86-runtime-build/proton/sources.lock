@@ -1,0 +1,5 @@
+# SHA-256, cache file, source (Valve Proton tag proton-11.0-3 and its gitlinks)
+df9bce8058ac53c9a298095a5860fc3f195f2bfb2850d211497380a13a19944d  Proton-11.0-3.tar.gz  https://codeload.github.com/ValveSoftware/Proton/tar.gz/e78e12322b45bb31e95420a98d41e9aa13c2c07f
+38514bea5beac26a50f9892f12ec15198cb395fb276ba90f596ffdf978b61773  wine-957ac7cfa4f533fe995b3cccdddf9646b25f16f0.tar.gz  https://codeload.github.com/ValveSoftware/wine/tar.gz/957ac7cfa4f533fe995b3cccdddf9646b25f16f0
+f9b9cbb16c11ee6fa47dacbd4a1a39b464e1f496b569af50d103b4f52e56833a  FFmpeg-a77521cd5d27e955b16e8097eecefc779ffdcb6d.tar.gz  https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/a77521cd5d27e955b16e8097eecefc779ffdcb6d
+0b0eb5f747ead7cf36cd229bd6d7efcf8df25e4329061a8391d44088706bfd92  gstreamer-bf6ce1d64a0697e7910826147b48f8f658366a5a.tar.gz  https://codeload.github.com/GStreamer/gstreamer/tar.gz/bf6ce1d64a0697e7910826147b48f8f658366a5a

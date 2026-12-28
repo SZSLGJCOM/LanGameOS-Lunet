@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_hall_preparing">Seated</string>
+    <string name="arcade_hall_playing">Playing</string>
+    <string name="arcade_hall_full">2/2 · %1$s</string>
+    <string name="arcade_hall_seat_changed">Both seats are taken or the room has closed. Pick a cabinet again.</string>
+    <string name="arcade_hall_loading_time">Loading · %1$ds</string>
+    <string name="arcade_hall_waiting_time">1/2 · Waiting %1$ds</string>
+    <string name="arcade_hall_connecting_time">Connecting · %1$ds</string>
+</resources>

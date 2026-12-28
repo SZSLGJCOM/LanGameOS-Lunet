@@ -1,0 +1,68 @@
+#!/bin/bash
+# One rootful Xwayland window on Lunet's Wayland compositor. No systemd or display manager.
+set -eu
+umask 077
+run=/run/lunet
+export HOME=/home/lunet USER=lunet LOGNAME=lunet
+export XDG_RUNTIME_DIR="$run" XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=KDE
+export KDE_FULL_SESSION=true KDE_SESSION_VERSION=5 QT_QPA_PLATFORM=xcb QT_SELECT=qt5
+export LIBGL_ALWAYS_SOFTWARE=1 QT_QUICK_BACKEND=software KWIN_COMPOSE=N
+export QT_X11_NO_MITSHM=1 NO_AT_BRIDGE=1 QV4_FORCE_INTERPRETER=1 QML_DISABLE_DISK_CACHE=1
+export DISPLAY=:1 XAUTHORITY="$run/desktop.Xauthority"
+language=$(sed -n 's/^requested=//p' "$run/guest_locale")
+case "$language" in
+    zh-Hant*|zh-TW|zh-HK) export LANGUAGE=zh_TW:zh:en ;;
+    zh*) export LANGUAGE=zh_CN:zh:en ;;
+esac
+cd "$HOME"
+if [[ ${1:-} != --session ]]; then
+    exec >"$run/desktop.log" 2>&1
+    mkdir -p "$HOME/Desktop" "$HOME/Downloads" "$HOME/.config" /tmp/.X11-unix
+    # Both runtimes retain the Android application's UID. Qt and D-Bus look it up.
+    uid=$(id -u)
+    gid=$(id -g)
+    if ! grep -q "^lunet:x:$uid:" /etc/passwd; then
+        printf 'lunet:x:%s:%s:Lunet:%s:/bin/bash\n' "$uid" "$gid" "$HOME" >>/etc/passwd
+        printf 'lunet:x:%s:\n' "$gid" >>/etc/group
+    fi
+    if [[ ! -s /etc/machine-id ]]; then dbus-uuidgen --ensure=/etc/machine-id; fi
+
+    # The authority file belongs to this single session. PRoot cannot create xauth's hard links.
+    rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 "$XAUTHORITY"
+    touch "$XAUTHORITY"
+    xauth -i -f "$XAUTHORITY" add "$DISPLAY" . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+    # Glamor fails to obtain a DRM device on the K50 Pro. Wait for an authenticated request,
+    # since the socket alone exists even if the X server fails during initialization.
+    XWAYLAND_NO_GLAMOR=1 Xwayland "$DISPLAY" -shm -noreset -nolisten tcp -auth "$XAUTHORITY" -geometry 1280x720 &
+    xserver=$!
+    until xset q >/dev/null 2>&1; do
+        kill -0 "$xserver" || exit 1
+        sleep 0.1
+    done
+    unset WAYLAND_DISPLAY
+    export LD_PRELOAD="/usr/lib/lunet/desktop-qt.so${LD_PRELOAD:+:$LD_PRELOAD}"
+    exec dbus-run-session -- "$0" --session
+fi
+
+kwin_x11 --replace &
+wm=$!
+kded5 &
+plasmashell --no-respawn &
+app=$!
+ready() { /usr/lib/qt5/bin/qdbus org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; }
+while kill -0 "$app" 2>/dev/null; do
+    kill -0 "$wm" || exit 1
+    if [[ -e "$run/plasma-quit" ]]; then
+        printf 'host_stop\n' >"$run/plasma-end"
+        kill -TERM "$app" 2>/dev/null || true
+        wait "$app" || true
+        exit 0
+    fi
+    if [[ ! -f "$run/plasma-ready" ]] && ready; then
+        printf 'ready\n' >"$run/plasma-ready"
+    fi
+    sleep 0.5
+done
+wait "$app" || exit 1
+[[ -f "$run/plasma-ready" ]] || exit 1
+printf 'logout\n' >"$run/plasma-end"

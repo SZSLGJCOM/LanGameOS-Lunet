@@ -1,0 +1,9 @@
+{"440":{"success":true,"data":{"movies":[
+ {"id":1,"highlight":true,"mp4":{"max":"https://cdn.akamai.steamstatic.com.evil.example/steam/apps/1/movie_max.mp4"},
+  "thumbnail":"https://evil.example/movie.jpg"},
+ {"id":2,"highlight":false,"mp4":{"max":"https://user@cdn.akamai.steamstatic.com/steam/apps/2/movie_max.mp4"}},
+ {"id":3,"highlight":false,"mp4":{"max":"https://cdn.akamai.steamstatic.com/steam/apps/730/movie_max.mp4"}},
+ {"id":4,"highlight":false,"webm":{"max":"https://cdn.akamai.steamstatic.com:8443/steam/apps/4/movie_max.webm"}},
+ {"id":5,"highlight":false,"mp4":{"max":"https://cdn.akamai.steamstatic.com/steam/apps/5/movie_max.m3u8"},
+  "dash_h264":"https://video.akamai.steamstatic.com/store_trailers/440/5/a/1/dash_h264.mpd"}
+]}}}

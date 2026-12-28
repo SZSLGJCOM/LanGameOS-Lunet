@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_duplicate_files">离线目录中存在多个同名文件。</string>
+    <string name="update_missing_file">离线目录缺少 %1$s，请重新选择完整的发行目录。</string>
+    <string name="update_unreadable_file">无法读取离线文件。</string>
+    <string name="update_invalid_manifest">更新文件格式错误。</string>
+    <string name="update_missing_field">缺少更新字段。</string>
+    <string name="update_invalid_number">更新数值无效。</string>
+    <string name="update_invalid_urls">更新地址格式错误。</string>
+    <string name="update_no_verified_catalog">没有可验证的更新清单。</string>
+    <string name="update_outdated_catalog">更新源的版本已过期或与已验证的版本冲突。</string>
+    <string name="update_catalog_conflict">两个来源提供了不同的同版清单，已停止更新。</string>
+    <string name="update_version_conflict">更新清单中的应用版本倒退或安装包发生冲突。</string>
+    <string name="update_record_failed">无法保存更新记录，请检查剩余空间。</string>
+    <string name="update_version_changed">版本信息已变化，请重新检查更新。</string>
+    <string name="update_no_key">安装包中缺少运行组件公钥。</string>
+    <string name="update_invalid_source">组件清单签名或下载来源无效。</string>
+    <string name="update_untrusted_component">组件来源不在本版本的受信列表中。</string>
+    <string name="update_untrusted_address">更新地址不受信任。</string>
+    <string name="update_unsupported_encoding">下载源返回了不支持的编码。</string>
+    <string name="update_unavailable">更新源暂时不可用。</string>
+    <string name="update_no_space">存储空间不足，请先释放空间。</string>
+    <string name="update_digest_mismatch">离线文件与清单摘要不一致。</string>
+    <string name="update_sources_failed">所有来源均未能提供完整且通过校验的文件。请切换来源或稍后重试。</string>
+    <string name="update_incomplete_file">离线文件不完整。</string>
+    <string name="update_incomplete_download">下载提前结束。</string>
+    <string name="update_too_large">文件超出了声明的大小。</string>
+    <string name="update_apk_unreadable">无法读取 APK 的签名和版本。</string>
+    <string name="update_apk_mismatch">APK 包名或版本不符合更新清单。</string>
+    <string name="update_apk_signature">安装包与当前应用的签名不一致。请保留当前应用并联系发布者。</string>
+    <string name="update_apk_unsupported">此设备无法安装该版本，或安装包是调试版本。</string>
+    <string name="update_apk_abi">安装包与当前运行架构不匹配。</string>
+    <string name="update_apk_changed">待安装文件已变化，请重新下载。</string>
+    <string name="update_apk_prompt_failed">系统未能打开安装确认，请退出游戏后重试。</string>
+    <string name="update_apk_updated">Lunet 已更新。</string>
+    <string name="update_apk_cancelled">安装已取消，当前版本已保留。</string>
+    <string name="update_apk_no_space">安装空间不足，请释放空间后重试。</string>
+    <string name="update_apk_blocked">设备策略阻止了安装，请检查系统设置。</string>
+    <string name="update_apk_failed">系统未完成安装，请检查设备兼容性或重新下载。</string>
+</resources>

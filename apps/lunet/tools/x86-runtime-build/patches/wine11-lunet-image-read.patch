@@ -1,0 +1,20 @@
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -2669,6 +2669,17 @@
+     SIZE_T header_size, header_map_size, total_size = view->size;
+     SIZE_T align_mask = max( image_info->alignment - 1, page_mask );
+     INT_PTR delta;
++    static int use_image_mmap = -1;
++
++    /* Lunet: copy PE images into anonymous memory with read() instead of mapping the
++     * file, so no executable page stays backed by the image file on the Android host.
++     * WINE_IMAGE_MMAP=1 restores the upstream mmap() path. Shared sections still use mmap(). */
++    if (use_image_mmap < 0)
++    {
++        const char *env = getenv( "WINE_IMAGE_MMAP" );
++        use_image_mmap = env && env[0] == '1';
++    }
++    if (!use_image_mmap) removable = TRUE;
+ 
+     TRACE_(module)( "mapping PE file %s at %p-%p\n", debugstr_us(nt_name), ptr, ptr + total_size );
+ 

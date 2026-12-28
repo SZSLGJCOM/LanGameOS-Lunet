@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * Clean-room GPU Compute BC4 / BC5 texture decoder (Khronos Data Format / RGTC Spec).
+ * Decodes 1 4x4 block per invocation and stores R8 or RG8 (UNORM / SNORM) texels.
+ *
+ * Compile-time storage image format selector (set by build_spv.sh):
+ *   -DBCN_OUT_FMT=r8        (BC4 UNORM)
+ *   -DBCN_OUT_FMT=r8_snorm  (BC4 SNORM)
+ *   -DBCN_OUT_FMT=rg8       (BC5 UNORM)
+ *   -DBCN_OUT_FMT=rg8_snorm (BC5 SNORM)
+ *
+ * modeFlags:
+ *   bit 0: 0 = UNORM, 1 = SNORM
+ *   bit 1: 0 = BC4 (1 channel, 8 B/block), 1 = BC5 (2 channels, 16 B/block)
+ */
+#version 450
+
+#ifndef BCN_OUT_FMT
+#define BCN_OUT_FMT r8
+#endif
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer SrcBuf {
+    uint words[];
+} srcBuf;
+
+layout(set = 0, binding = 1, BCN_OUT_FMT) writeonly uniform image2D uOutImg;
+
+layout(push_constant) uniform PushConstants {
+    uint srcByteOffset;
+    uint rowStrideBlocks;
+    int  dstOffX;
+    int  dstOffY;
+    uint widthTexels;
+    uint heightTexels;
+    uint modeFlags;
+} pc;
+
+uint extractIdx3(uint w0, uint w1, uint texIdx) {
+    uint bitPos = 16u + texIdx * 3u;
+    if (bitPos <= 29u) {
+        return (w0 >> bitPos) & 7u;
+    } else if (bitPos >= 32u) {
+        return (w1 >> (bitPos - 32u)) & 7u;
+    } else {
+        return ((w0 >> 31u) & 1u) | ((w1 & 3u) << 1u);
+    }
+}
+
+void buildPaletteUnorm(uint w0, out float pal[8]) {
+    uint e0 = w0 & 0xFFu;
+    uint e1 = (w0 >> 8u) & 0xFFu;
+    float f0 = float(e0);
+    float f1 = float(e1);
+    pal[0] = f0 / 255.0;
+    pal[1] = f1 / 255.0;
+    if (e0 > e1) {
+        pal[2] = (6.0 * f0 + 1.0 * f1) / (7.0 * 255.0);
+        pal[3] = (5.0 * f0 + 2.0 * f1) / (7.0 * 255.0);
+        pal[4] = (4.0 * f0 + 3.0 * f1) / (7.0 * 255.0);
+        pal[5] = (3.0 * f0 + 4.0 * f1) / (7.0 * 255.0);
+        pal[6] = (2.0 * f0 + 5.0 * f1) / (7.0 * 255.0);
+        pal[7] = (1.0 * f0 + 6.0 * f1) / (7.0 * 255.0);
+    } else {
+        pal[2] = (4.0 * f0 + 1.0 * f1) / (5.0 * 255.0);
+        pal[3] = (3.0 * f0 + 2.0 * f1) / (5.0 * 255.0);
+        pal[4] = (2.0 * f0 + 3.0 * f1) / (5.0 * 255.0);
+        pal[5] = (1.0 * f0 + 4.0 * f1) / (5.0 * 255.0);
+        pal[6] = 0.0;
+        pal[7] = 1.0;
+    }
+}
+
+void buildPaletteSnorm(uint w0, out float pal[8]) {
+    int s0 = bitfieldExtract(int(w0), 0, 8);
+    int s1 = bitfieldExtract(int(w0), 8, 8);
+    /* Khronos RGTC / Data Format Spec: -128 maps to -1.0 (clamped to -127/127). */
+    float f0 = (s0 == -128) ? -1.0 : (float(s0) / 127.0);
+    float f1 = (s1 == -128) ? -1.0 : (float(s1) / 127.0);
+    pal[0] = f0;
+    pal[1] = f1;
+    if (s0 > s1) {
+        pal[2] = (6.0 * f0 + 1.0 * f1) / 7.0;
+        pal[3] = (5.0 * f0 + 2.0 * f1) / 7.0;
+        pal[4] = (4.0 * f0 + 3.0 * f1) / 7.0;
+        pal[5] = (3.0 * f0 + 4.0 * f1) / 7.0;
+        pal[6] = (2.0 * f0 + 5.0 * f1) / 7.0;
+        pal[7] = (1.0 * f0 + 6.0 * f1) / 7.0;
+    } else {
+        pal[2] = (4.0 * f0 + 1.0 * f1) / 5.0;
+        pal[3] = (3.0 * f0 + 2.0 * f1) / 5.0;
+        pal[4] = (2.0 * f0 + 3.0 * f1) / 5.0;
+        pal[5] = (1.0 * f0 + 4.0 * f1) / 5.0;
+        pal[6] = -1.0;
+        pal[7] = 1.0;
+    }
+}
+
+void main() {
+    uint bx = gl_GlobalInvocationID.x;
+    uint by = gl_GlobalInvocationID.y;
+    uint blocksX = (pc.widthTexels + 3u) >> 2u;
+    uint blocksY = (pc.heightTexels + 3u) >> 2u;
+    if (bx >= blocksX || by >= blocksY) {
+        return;
+    }
+
+    #ifdef BCN_IS_SIGNED
+    const bool isSigned = (BCN_IS_SIGNED != 0);
+    #else
+    bool isSigned = ((pc.modeFlags & 1u) != 0u);
+    #endif
+    #ifdef BCN_IS_BC5
+    const bool isBc5 = (BCN_IS_BC5 != 0);
+    #else
+    bool isBc5 = ((pc.modeFlags & 2u) != 0u);
+    #endif
+    uint wordsPerBlock = isBc5 ? 4u : 2u;
+    uint baseWord = (pc.srcByteOffset >> 2u) + (by * pc.rowStrideBlocks + bx) * wordsPerBlock;
+
+    uint rw0 = srcBuf.words[baseWord + 0u];
+    uint rw1 = srcBuf.words[baseWord + 1u];
+    float rPal[8];
+    if (isSigned) {
+        buildPaletteSnorm(rw0, rPal);
+    } else {
+        buildPaletteUnorm(rw0, rPal);
+    }
+
+    uint gw0 = 0u;
+    uint gw1 = 0u;
+    float gPal[8];
+    if (isBc5) {
+        gw0 = srcBuf.words[baseWord + 2u];
+        gw1 = srcBuf.words[baseWord + 3u];
+        if (isSigned) {
+            buildPaletteSnorm(gw0, gPal);
+        } else {
+            buildPaletteUnorm(gw0, gPal);
+        }
+    }
+
+    uint baseX = bx * 4u;
+    uint baseY = by * 4u;
+    for (uint dy = 0u; dy < 4u; dy++) {
+        uint ly = baseY + dy;
+        if (ly >= pc.heightTexels) {
+            break;
+        }
+        int dstY = pc.dstOffY + int(ly);
+        for (uint dx = 0u; dx < 4u; dx++) {
+            uint lx = baseX + dx;
+            if (lx >= pc.widthTexels) {
+                break;
+            }
+            uint texIdx = dy * 4u + dx;
+            float r = rPal[extractIdx3(rw0, rw1, texIdx)];
+            float g = isBc5 ? gPal[extractIdx3(gw0, gw1, texIdx)] : 0.0;
+            imageStore(uOutImg, ivec2(pc.dstOffX + int(lx), dstY), vec4(r, g, 0.0, 1.0));
+        }
+    }
+}

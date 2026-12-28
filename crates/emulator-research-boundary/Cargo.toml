@@ -1,0 +1,11 @@
+[package]
+name = "emulator-research-boundary"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Research contracts for arcade hardware and media"
+autobins = false
+autobenches = false
+autoexamples = false

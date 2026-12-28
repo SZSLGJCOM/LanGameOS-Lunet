@@ -1,0 +1,119 @@
+#!/bin/bash
+# Independent no-account XIM session. Does not start Steam or touch accounts.
+# Starts sidecar Xwayland, then the session-scoped XIM server and test client.
+export HOME=/home/lunet
+mkdir -p "$HOME"
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$(id -u)}
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  if [ -S "${XDG_RUNTIME_DIR}/wayland-lunet" ]; then
+    export WAYLAND_DISPLAY=wayland-lunet
+  elif [ -S "${XDG_RUNTIME_DIR}/wayland-0" ]; then
+    export WAYLAND_DISPLAY=wayland-0
+  fi
+fi
+mkdir -p /tmp/.X11-unix /run/lunet
+# Drop only exact mailbox/FIFO leftovers. Never glob xim-* (that would
+# erase evidence, server/client/session logs, focus history, and closed).
+if [ -d /run/lunet ]; then
+  for name in xim-ready xim-client-ready xim-inbox xim-outbox xim-tick xim-focus-event xim-client-cmd; do
+    rm -f "/run/lunet/$name"
+  done
+  rm -f /run/lunet/x11-quit
+fi
+if ! command -v Xwayland >/dev/null 2>&1; then
+  echo "lunet-xim-session: Xwayland missing" >&2
+  exit 1
+fi
+if [ ! -x /usr/local/bin/lunet-xim-bridge ]; then
+  echo "lunet-xim-session: bridge binary missing" >&2
+  exit 1
+fi
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+Xwayland :1 -ac -geometry 1280x800 -retro >/run/lunet/xwayland.log 2>&1 &
+XW_PID=$!
+for _ in $(seq 1 50); do
+  [ -S /tmp/.X11-unix/X1 ] && break
+  kill -0 "$XW_PID" 2>/dev/null || break
+  sleep 0.1
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+  echo "lunet-xim-session: xbridge fail; see /run/lunet/xwayland.log" >&2
+  exit 1
+fi
+export DISPLAY=:1
+export LUNET_XIM_RUNTIME="${LUNET_XIM_RUNTIME:-/run/lunet}"
+export LUNET_XIM_READY="${LUNET_XIM_READY:-/run/lunet/xim-ready}"
+export LUNET_XIM_CLIENT_READY="${LUNET_XIM_CLIENT_READY:-/run/lunet/xim-client-ready}"
+export LUNET_XIM_FOCUS_LOG="${LUNET_XIM_FOCUS_LOG:-/run/lunet/xim-focus.jsonl}"
+export LUNET_XIM_EVIDENCE="${LUNET_XIM_EVIDENCE:-/run/lunet/xim-evidence.jsonl}"
+export LUNET_XIM_CLOSED="${LUNET_XIM_CLOSED:-/run/lunet/xim-closed}"
+export LUNET_XIM_FIXTURE_LOG="${LUNET_XIM_FIXTURE_LOG:-1}"
+export XMODIFIERS="@im=lunet"
+cleanup() {
+  if [ -n "${CLIENT_PID:-}" ]; then kill "$CLIENT_PID" 2>/dev/null || true; fi
+  if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
+  if [ -n "${XW_PID:-}" ]; then kill "$XW_PID" 2>/dev/null || true; fi
+  rm -f /run/lunet/xim-inbox /run/lunet/xim-outbox /run/lunet/xim-ready /run/lunet/xim-client-ready /run/lunet/xim-tick
+  echo closed > /run/lunet/xim-closed
+}
+trap cleanup EXIT
+EXPECTED_ID="session=${LUNET_XIM_SESSION:-0} generation=${LUNET_XIM_GENERATION:-1}"
+echo "lunet-xim-session: DISPLAY=:1 wayland=$WAYLAND_DISPLAY $EXPECTED_ID" | tee /run/lunet/xim-session.log
+/usr/local/bin/lunet-xim-bridge server >>/run/lunet/xim-server.log 2>&1 &
+SERVER_PID=$!
+ready_ok=0
+for _ in $(seq 1 100); do
+  got=""
+  if [ -f /run/lunet/xim-ready ]; then
+    IFS= read -r got < /run/lunet/xim-ready || true
+  fi
+  if [ -n "$got" ] && [ "$got" = "$EXPECTED_ID" ]; then
+    ready_ok=1
+    break
+  fi
+  kill -0 "$SERVER_PID" 2>/dev/null || break
+  sleep 0.1
+done
+if [ "$ready_ok" != 1 ]; then
+  echo "lunet-xim-session: server failed expected='$EXPECTED_ID' got='$got'; see /run/lunet/xim-server.log" >&2
+  echo "lunet-xim-session: server failed expected='$EXPECTED_ID' got='$got'" >> /run/lunet/xim-session.log
+  exit 1
+fi
+/usr/local/bin/lunet-xim-bridge client >>/run/lunet/xim-client.log 2>&1 &
+CLIENT_PID=$!
+# Blocking wait(2) may never return under PRoot once a child is already a
+# zombie (host worker.join then pins the Android caller). Treat missing or
+# zombie as done; honor x11-quit so Shutdown can finish without wait(2).
+# FIFO + builtin read -t yields without forking /bin/sleep (waitpid may hang).
+rm -f /run/lunet/xim-tick
+mkfifo /run/lunet/xim-tick 2>/dev/null || true
+client_state=""
+quit_n=0
+while :; do
+  if [ -r "/proc/${CLIENT_PID}/stat" ]; then
+    # bash builtin read of /proc; do not fork sed/awk/sleep (PRoot waitpid can hang)
+    stat_line=$(< "/proc/${CLIENT_PID}/stat")
+    rest=${stat_line##*)}
+    client_state=${rest%% *}
+    client_state=${client_state# }
+    if [ "$client_state" = "Z" ]; then
+      break
+    fi
+  elif [ -d /proc/self ]; then
+    client_state="gone"
+    break
+  fi
+  if [ -f /run/lunet/x11-quit ]; then
+    kill "$CLIENT_PID" 2>/dev/null || true
+    if [ -n "${SERVER_PID:-}" ]; then kill "$SERVER_PID" 2>/dev/null || true; fi
+    if [ -n "${XW_PID:-}" ]; then kill "$XW_PID" 2>/dev/null || true; fi
+    quit_n=$((quit_n + 1))
+    if [ "$quit_n" -ge 20 ]; then
+      client_state="${client_state:-quit}"
+      break
+    fi
+  fi
+  read -t 0.1 _ <> /run/lunet/xim-tick || true
+done
+echo "client-done pid=$CLIENT_PID state=${client_state:-unknown}" >> /run/lunet/xim-session.log

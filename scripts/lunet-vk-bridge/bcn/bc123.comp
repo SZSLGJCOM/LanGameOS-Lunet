@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * Clean-room GPU Compute BC1 / BC2 / BC3 texture decoder (Khronos Data Format Spec).
+ * Decodes 1 4x4 block per invocation and stores RGBA8 texels via imageStore().
+ *
+ * modeFlags:
+ *   0 = BC1 RGB  (UNORM / SRGB, 8 B/block; 3-color idx 3 => rgb=0, a=1)
+ *   1 = BC1 RGBA (UNORM / SRGB, 8 B/block; 3-color idx 3 => rgb=0, a=0)
+ *   2 = BC2      (UNORM / SRGB, 16 B/block; explicit 4-bit alpha + 4-color BC1)
+ *   3 = BC3      (UNORM / SRGB, 16 B/block; interpolated 8-bit alpha + 4-color BC1)
+ */
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer SrcBuf {
+    uint words[];
+} srcBuf;
+
+layout(set = 0, binding = 1, rgba8) writeonly uniform image2D uOutImg;
+
+layout(push_constant) uniform PushConstants {
+    uint srcByteOffset;
+    uint rowStrideBlocks;
+    int  dstOffX;
+    int  dstOffY;
+    uint widthTexels;
+    uint heightTexels;
+    uint modeFlags;
+} pc;
+
+vec3 unpackRgb565(uint c) {
+    uint r5 = (c >> 11u) & 0x1Fu;
+    uint g6 = (c >> 5u) & 0x3Fu;
+    uint b5 = c & 0x1Fu;
+    uint r8 = (r5 << 3u) | (r5 >> 2u);
+    uint g8 = (g6 << 2u) | (g6 >> 4u);
+    uint b8 = (b5 << 3u) | (b5 >> 2u);
+    return vec3(float(r8), float(g8), float(b8));
+}
+
+uint extractBc3AlphaIdx(uint w0, uint w1, uint texIdx) {
+    uint bitPos = 16u + texIdx * 3u;
+    if (bitPos <= 29u) {
+        return (w0 >> bitPos) & 7u;
+    } else if (bitPos >= 32u) {
+        return (w1 >> (bitPos - 32u)) & 7u;
+    } else {
+        /* bitPos == 31 (texIdx == 5): bit 31 of w0 + bits 0..1 of w1 */
+        return ((w0 >> 31u) & 1u) | ((w1 & 3u) << 1u);
+    }
+}
+
+void main() {
+    uint bx = gl_GlobalInvocationID.x;
+    uint by = gl_GlobalInvocationID.y;
+    uint blocksX = (pc.widthTexels + 3u) >> 2u;
+    uint blocksY = (pc.heightTexels + 3u) >> 2u;
+    if (bx >= blocksX || by >= blocksY) {
+        return;
+    }
+
+    bool is16B = (pc.modeFlags >= 2u);
+    uint wordsPerBlock = is16B ? 4u : 2u;
+    uint baseWord = (pc.srcByteOffset >> 2u) + (by * pc.rowStrideBlocks + bx) * wordsPerBlock;
+
+    uint aw0 = 0u;
+    uint aw1 = 0u;
+    uint cw0;
+    uint cw1;
+    if (is16B) {
+        aw0 = srcBuf.words[baseWord + 0u];
+        aw1 = srcBuf.words[baseWord + 1u];
+        cw0 = srcBuf.words[baseWord + 2u];
+        cw1 = srcBuf.words[baseWord + 3u];
+    } else {
+        cw0 = srcBuf.words[baseWord + 0u];
+        cw1 = srcBuf.words[baseWord + 1u];
+    }
+
+    uint c0Raw = cw0 & 0xFFFFu;
+    uint c1Raw = cw0 >> 16u;
+    vec3 rgb0 = unpackRgb565(c0Raw);
+    vec3 rgb1 = unpackRgb565(c1Raw);
+
+    vec4 cPal[4];
+    cPal[0] = vec4(rgb0 / 255.0, 1.0);
+    cPal[1] = vec4(rgb1 / 255.0, 1.0);
+
+    /* BC2 and BC3 always use 4-color interpolation regardless of c0Raw <= c1Raw. */
+    if (is16B || c0Raw > c1Raw) {
+        cPal[2] = vec4((2.0 * rgb0 + rgb1) / (3.0 * 255.0), 1.0);
+        cPal[3] = vec4((rgb0 + 2.0 * rgb1) / (3.0 * 255.0), 1.0);
+    } else {
+        cPal[2] = vec4((rgb0 + rgb1) / (2.0 * 255.0), 1.0);
+        float punchAlpha = (pc.modeFlags == 1u) ? 0.0 : 1.0;
+        cPal[3] = vec4(0.0, 0.0, 0.0, punchAlpha);
+    }
+
+    float aPal[8];
+    if (pc.modeFlags == 3u) {
+        uint a0 = aw0 & 0xFFu;
+        uint a1 = (aw0 >> 8u) & 0xFFu;
+        float fa0 = float(a0);
+        float fa1 = float(a1);
+        aPal[0] = fa0 / 255.0;
+        aPal[1] = fa1 / 255.0;
+        if (a0 > a1) {
+            aPal[2] = (6.0 * fa0 + 1.0 * fa1) / (7.0 * 255.0);
+            aPal[3] = (5.0 * fa0 + 2.0 * fa1) / (7.0 * 255.0);
+            aPal[4] = (4.0 * fa0 + 3.0 * fa1) / (7.0 * 255.0);
+            aPal[5] = (3.0 * fa0 + 4.0 * fa1) / (7.0 * 255.0);
+            aPal[6] = (2.0 * fa0 + 5.0 * fa1) / (7.0 * 255.0);
+            aPal[7] = (1.0 * fa0 + 6.0 * fa1) / (7.0 * 255.0);
+        } else {
+            aPal[2] = (4.0 * fa0 + 1.0 * fa1) / (5.0 * 255.0);
+            aPal[3] = (3.0 * fa0 + 2.0 * fa1) / (5.0 * 255.0);
+            aPal[4] = (2.0 * fa0 + 3.0 * fa1) / (5.0 * 255.0);
+            aPal[5] = (1.0 * fa0 + 4.0 * fa1) / (5.0 * 255.0);
+            aPal[6] = 0.0;
+            aPal[7] = 1.0;
+        }
+    }
+
+    uint baseX = bx * 4u;
+    uint baseY = by * 4u;
+    for (uint dy = 0u; dy < 4u; dy++) {
+        uint ly = baseY + dy;
+        if (ly >= pc.heightTexels) {
+            break;
+        }
+        int dstY = pc.dstOffY + int(ly);
+        for (uint dx = 0u; dx < 4u; dx++) {
+            uint lx = baseX + dx;
+            if (lx >= pc.widthTexels) {
+                break;
+            }
+            uint texIdx = dy * 4u + dx;
+            uint cIdx = (cw1 >> (texIdx * 2u)) & 3u;
+            vec4 outColor = cPal[cIdx];
+
+            if (pc.modeFlags == 2u) {
+                uint a4 = (texIdx < 8u)
+                    ? ((aw0 >> (texIdx * 4u)) & 0xFu)
+                    : ((aw1 >> ((texIdx - 8u) * 4u)) & 0xFu);
+                outColor.a = float(a4) / 15.0;
+            } else if (pc.modeFlags == 3u) {
+                uint aIdx = extractBc3AlphaIdx(aw0, aw1, texIdx);
+                outColor.a = aPal[aIdx];
+            }
+
+            imageStore(uOutImg, ivec2(pc.dstOffX + int(lx), dstY), outColor);
+        }
+    }
+}

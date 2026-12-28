@@ -1,0 +1,12 @@
+{"440":{"success":true,"data":{"movies":[
+ {"id":931,"name":"Trailer 2","thumbnail":"https:\/\/shared.akamai.steamstatic.com\/store_item_assets\/steam\/apps\/931\/movie.jpg?t=1682961246",
+  "dash_av1":"https:\/\/video.akamai.steamstatic.com\/store_trailers\/440\/393\/c904e24c\/1749861208\/dash_av1.mpd?t=1682961246",
+  "dash_h264":"https:\/\/video.akamai.steamstatic.com\/store_trailers\/440\/393\/c904e24c\/1749861208\/dash_h264.mpd?t=1682961246",
+  "hls_h264":"https:\/\/video.akamai.steamstatic.com\/store_trailers\/440\/393\/c904e24c\/1749861208\/hls_264_master.m3u8?t=1682961246",
+  "highlight":false},
+ {"id":256698790,"name":"Jungle \u0049nferno","thumbnail":"https:\/\/shared.akamai.steamstatic.com\/store_item_assets\/steam\/apps\/256698790\/movie.293x165.jpg?t=1682961253",
+  "dash_av1":"https:\/\/video.akamai.steamstatic.com\/store_trailers\/440\/129304\/a9d97ffa\/1749861261\/dash_av1.mpd?t=1682961253",
+  "dash_h264":"https:\/\/video.akamai.steamstatic.com\/store_trailers\/440\/129304\/a9d97ffa\/1749861261\/dash_h264.mpd?t=1682961253",
+  "hls_h264":"https:\/\/video.akamai.steamstatic.com\/store_trailers\/440\/129304\/a9d97ffa\/1749861261\/hls_264_master.m3u8?t=1682961253",
+  "highlight":true}
+]}}}

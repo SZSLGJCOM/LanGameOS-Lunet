@@ -1,0 +1,18 @@
+[package]
+name = "lunet-input-ring"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet input record channel between the app and the Linux guest"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+lunet-ipc-ring = { path = "../lunet-ipc-ring" }
+lunet-pc-runtime = { path = "../lunet-pc-runtime" }
+
+[lints.rust]
+unsafe_code = "forbid"

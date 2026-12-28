@@ -1,0 +1,976 @@
+{
+  "schema": "langame.arcade-bsd3-source-attribution.v1",
+  "snapshot_id": "mame-dbc26ce206b0fbb866abced2d383c1076916f756",
+  "invariants": [
+    "Each record identifies the BSD-3-Clause files consulted for a specific board, component or test. Semicolon-separated paths correspond to SHA-256 values in order. Digests use CRLF checkouts of the indicated MAME commit. For raw Git blobs, convert LF line endings to CRLF before comparison.",
+    "The snapshot identifies the edition checked for attribution. When a local comment gives a filename without a revision, the original working revision remains unspecified.",
+    "This ledger records provenance. The licenses in apps/lunet/licenses/arcade-notices.txt govern the attributed material. No entry grants rights to game data, hardware firmware or trademarks, or certifies compatibility.",
+    "The aggregate MAME program remains an external reference. File-level uses include specific hardware descriptions, selected layout metadata, attributed tables, Rust adaptations and numeric test observations. No MAME executable or game media is supplied by this ledger."
+  ],
+  "sources": [
+    {
+      "source_id": "bsd3_address_map_reference",
+      "local_source_path": "src/emu/addrmap.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "89f6b6eaec174eb2e64ae2dac48d24ec07052d5e536dbb369b3b1d3ecb05c9c3"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Address-map default unmapped-read fill value zero only, as applied to the separately attributed CPS-3 map where no unmap-value-high override exists. LanGame may reproduce zero reads and discarded writes for the exact CPS-3 unselected ranges and masked-out byte lanes it models, plus zero reads from its exact write-only apertures, without importing the generic address-map runtime. Source text, other address-space behavior, product admission and a generic memory mapper remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_address_map_rom_declaration_reference",
+      "local_source_path": "src/emu/addrmap.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "f143dfceb5a5a2a9b64ed58f48d03aebe667c099a903e6cd919e7e75971cbb8f"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "ROM address-map declarations install only a read handler. Combined with the separately attributed CPS-3 boot-ROM aperture and ROM write-side behavior, LanGame may recognize that exact aperture as immutable rather than writable media. Source text, other declarations, a generic mapper, flash programming, media data and product admission remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_address_map_rom_write_reference",
+      "local_source_path": "src/emu/emumem.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "a8ea7b5d636ccda0abb7f1ce9a39153297f60e7dbcddd037cdafee2299f5d349"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles",
+        "Olivier Galibert"
+      ],
+      "allowed_scope": [
+        "A ROM mapping without a write handler does not mutate its backing storage on a write. Applied only to the separately attributed CPS-3 boot-ROM aperture, LanGame may discard fully contained ordinary CPU or DMA writes while preserving raw, operand and opcode views. Source text, other write behavior, a generic memory runtime, flash programming, media data and product admission remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps1_header_reference",
+      "local_source_path": "src/mame/capcom/cps1.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "25daeb5cc634acf3101aca948fa03e4de6e64cd99a006438d9e4a991ae2d4907"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Paul Leaman"
+      ],
+      "allowed_scope": [
+        "The shared CPS pixel clock and raw raster geometry only: 8 MHz pixels, 512 total horizontal pixels, 262 total scanlines, and the documented visible-area boundaries; plus the CPS-1/CPS-2 QSound shared-RAM main-CPU byte-lane behavior in which reads return an open high byte and the stored low byte while writes affect the stored low byte only. This does not authorize source text, a CPU core, QSound DSP or firmware, media data, key material, product admission, or any board capability."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps1_reference",
+      "local_source_path": "src/mame/capcom/cps1.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "2c043fcdc2bed9d5f3a6228fb31e5bf856babcae862d8175544076963b014ac5"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Paul Leaman"
+      ],
+      "allowed_scope": [
+        "CPS-B-21's two nine-bit vertical counters, scanline-zero reload, per-scanline decrement, third-counter two-pixel-unit IRQ4 delay, default 0x01ff reload, scanline-240 IRQ2, simultaneous IPL1/IPL2 encoding as IRQ6, IRQ2/IRQ4 acknowledgement, MC68000 autovectors, and the raster-IRQ partial-screen update boundary; the CPS 8x8, 16x16, and 32x32 four-plane graphics layouts; the CPS-1 tile/OBJ layer-order priority behavior and complete-frame-before-OBJ-latch presentation order for the explicitly registered 1941 layouts; QSound D-board media routing; the QSound Z80 C000..CFFF main-shared and F000..FFFF secondary RAM windows plus D003 bank selection; open-bus input behavior; and exact physical media layouts required by the explicitly registered 1941, 1941r1, 1941u, 3wonders, willow, dino, wof, forgottn, qad, qtono2j, wofch, punisher, slammast, mbombrd, and pang3 sets, plus the pang3 program-ROM bit-swap decryption and its 16-bit 93C46 EEPROM wiring (user per-title authorization 2026-10-13)."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_kabuki_reference",
+      "local_source_path": "src/mame/capcom/kabuki.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "ba07ed38229a4114d3f5793cb894fe055a25bf75370217baa26201f3f11e23a1"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Nicola Salmoria"
+      ],
+      "allowed_scope": [
+        "The Kabuki Z80 opcode/data decryption key values (swap keys, address key, xor key) of the explicitly registered CPS-1 QSound sets dino, wof, wofch, punisher, slammast, and mbombrd (user per-title authorization 2026-10-13). The decryption algorithm itself is implemented independently; no source text, generic key table, or other title's key is authorized."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps1_video_reference",
+      "local_source_path": "src/mame/capcom/cps1_v.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "b5b5e0761656176a6b56b5a5c282ed303b23b9cfaf37323b80bdf92282d9d593"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Paul Leaman"
+      ],
+      "allowed_scope": [
+        "CPS-A layer-base, scroll, palette-base, and video-control registers including bit-15 global flip; CPS-B-21 raster, layer-control, priority-mask, and palette-control registers; CPS-B reads returning only the configured identity, live multiplication results, live raster counters, extra inputs, or 0xffff open bus rather than generic register storage; palette snapshot-on-palette-base-write behavior, six-page selection, leading-disabled-page compaction, and 12-bit RGB plus four-bit brightness conversion; CPS_B_21_DEF register wiring and its two unsigned 16-bit factors plus live low/high halves of the 32-bit multiplication result; Scroll1 tile-index bit 5 selecting the alternate 8x8 graphics half; and generic CPS-2 graphics mapper, graphics-RAM base alignment, and tilemap addressing facts; the CPS-B configurations and graphics mappers of the explicitly registered forgottn (LW621), qad (BT7/QD22B), qtono2j (TN2292), wofch (TK263B), punisher (QS3/PS63B), slammast (QS4/MB63B), and mbombrd (QS5/MB63B) sets only. No source text, media data, generated device table, product admission, or generic graphics runtime is authorized."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps2_board_reference",
+      "local_source_path": "src/mame/capcom/cps2.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "06b5ff7d226e8ac03cfe0496b99d26a8595e8165c69c973de6e567efd7af68b2"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Andreas Naive",
+        "Nicola Salmoria",
+        "Paul Leaman"
+      ],
+      "allowed_scope": [
+        "The CPS-2 16 MHz MC68000 and 8 MHz Z80 clocks, scanline-timer use, raw screen configuration, four-megabyte main-CPU ROM aperture, 0x8040a0..=0x8040a1 startup reset no-op write, 0x618000..=0x619fff main-CPU QSound RAM aperture, QSound Z80 map with 250 Hz audio IRQ, 0x400000..=0x40000b output registers, 0x660000..=0x663fff optional adapter RAM, dual object RAM, the write-only bank-selected 0x700000 window, the mirrored bank-XOR 0x708000 window, object-bank port, the two write-only CPS-A CPU windows, CPS-B and 0x900000..=0x92ffff graphics-RAM maps; per-2-MiB graphics-bank unshuffle; VBlank output, OBJ_PRI, selected-object-bank latch; complete object-RAM-list traversal through the hardware terminator, reverse-list drawing, coordinate offsets, relative positioning, Y-bit tile-code extension, block sprites, flipping and three-bit priority; dynamic layer-control decoding and CPS-2 object priority-mask behavior; the exact write-only 0x804040..=0x804041 EEPROM/output port and read-only 0x804020..=0x804021 IN2 port: upper-byte active-high DI/CLK/CS at word bits 12/13/14, IN2 active-high EEPROM DO at bit 0, and low-byte bit 3 releasing/asserting the Z80 reset input; qndream two-player four-answer, original mvsc two-player six-button, and original ssf2 two-player six-button input routing; and qndream, original mvsc, and original ssf2 main program, graphics, audio CPU and QSound sample physical member names, lengths, destination offsets and load transforms. All media integrity hashes, ROM bytes, key bytes, firmware bytes, source text, product admission and generic driver data remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_serial_eeprom_93c46_reference",
+      "local_source_path": "src/devices/machine/eeprom.h; src/devices/machine/eeprom.cpp; src/devices/machine/eepromser.h; src/devices/machine/eepromser.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "76a6ad184152f3e76d373a130fdb8df4cbf0e1206a4046bbc79983dbee097909",
+        "b70614e8969b4c9c443d7f8ed30cbb56561e8a93927162c8fbac8bb9ea1ab1db",
+        "19a3c0d7be4991d5cb3844595632083348726fb0aaf2a7fdf0a7c149ce6811c1",
+        "2c4037d7ffc856762bc2c910c3a1808f416f46281a3658ba2d773659c34ddda9"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Generic 93C46 16-bit serial facts: 64 cells, six address bits, erased all-ones state, active-high CS/CLK/DI, rising-clock command/data sampling, READ/WRITE/ERASE plus write-enable/disable/all commands, dummy-zero then MSB-first non-streaming read output, and default busy durations. Only an isolated state machine is authorized; CPS-2 wiring/timing, host NVRAM files, generic runtime, media and product admission are excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps2_cipher_reference",
+      "local_source_path": "src/mame/capcom/cps2crypt.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "90d45dd2321680b1f8582a3a167cc8ba4659015fc2180f42c418a0f72a45d5a7"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Andreas Naive",
+        "Charles MacDonald",
+        "Nicola Salmoria",
+        "Paul Leaman"
+      ],
+      "allowed_scope": [
+        "CPS-2 opcode-cipher algorithm and the opcode-versus-data execution boundary only."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps3_reference",
+      "local_source_path": "src/mame/capcom/cps3.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "882da1fb593a991f05fba608fba0e585e0e5dc17b4f6829e290b99d484ccf27f"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Andreas Naive",
+        "David Haywood",
+        "ElSemi",
+        "Tomasz Slanina"
+      ],
+      "allowed_scope": [
+        "Trace-only CPS-3 WD33C93 board-port boundary only: the exact 0x05140000..=0x05140003 aperture and its 0x00ff00ff physical byte-lane mask may be identified so LanGame can record transactions that select either physical lane, then fail without supplying a value, controller state, SCSI target, CD/CHD result, IRQ, DRQ, timing, no-media response, or product admission. The two port labels are separately attributed to bsd3_wd33c9x_indirect_port_reference. Source text, controller behavior, generic SCSI runtime, media data and compatibility conclusions remain excluded.",
+        "CPS-3 boot/SIMM address facts, raw-versus-opcode program views, the exact 0x00000000..=0x0007ffff boot BIOS ROM aperture without a write handler, the bounded cache-RAM execution window, DMA bypass of program encryption through the raw installed-media view, and the independently observed initial boot DMA's exact discarded complete longword writes at 0x07ff0000, 0x07ff0004, 0x07ff0008, and 0x07ff000c only; the exact zero-initialized volatile 1 KiB FRAM CPU read/write aperture at 0x03000000..=0x030003ff, without persistence, timing, product admission, or a generic RAM mapper; the exact sprite, colour, character-RAM and PPU register apertures, including the no-handler 0x040c008c..=0x040c0093 gap; sprite-list DMA selection, list/sublist/global-scroll snapshot and status; character/graphics bank lanes, adjacent raw graphics-SIMM pair ordering, character-DMA commands 0/2/3/4 and their destination/RLE termination behavior; palette-DMA combined lanes, pair-swapped source words, masked destination and per-channel fade; the reference 4/100-microsecond callback scheduling shape, with character/palette sharing one completion timer and callback clear mask; the initial reference video profile of 546 by 264 ticks with a VBlank rising boundary at 546 by 224; character/palette completion latching CPS-3 IRQ10 while sprite-list completion has no IRQ source; VBlank rising latching CPS-3 IRQ12; and matching exact IRQ-acknowledge writes clearing only their corresponding source latch; the exact active-low INPUTS/EXTRA read apertures, low-byte coin-lockout/counter output port, read-only developer-DIP aperture and complete following no-handler 0x05000a20..=0x05000fff range; score-screen RAM and write-only registers through their 0x00ff00ff byte-lane mask; four exact write-only IRQ-acknowledge apertures; the exact no-handler 0x05150000..=0x05150003 range; and the exact 0x05001000..=0x05001203 EEPROM aperture: a 128-byte default-zero store, a 16-bit selected-read latch, relative 0x080..=0x0ff backing-store writes, zero-return selection reads at relative 0x100..=0x17f, discard-write control at relative 0x180..=0x1ff, and the latched data/busy read at relative 0x200..=0x203. Default zero reads for no-handler, masked-out and write-only read lanes are separately attributed to bsd3_address_map_reference; immutable ROM write-discard behavior is separately attributed to bsd3_address_map_rom_declaration_reference and bsd3_address_map_rom_write_reference. Rendering, sound, security-cart or SIMM flash command programming, EEPROM serial protocol or host persistence, all interrupt behavior beyond the stated CPS-3 source latches, source text, media data, key material, product admission and a generic runtime remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_cps3_sound_header_reference",
+      "local_source_path": "src/mame/capcom/cps3_a.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "6dfa12181ba6b11132e55543feda64307a6ec294e8cde04ab4d6a0370504e853"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Philip Bennett"
+      ],
+      "allowed_scope": [
+        "CPS-3 sound-device state shape only: sixteen voices, eight 32-bit registers per voice, per-voice position and 12-bit fractional state, one 16-bit key mask, and clock/384 output-rate division. Source text, sample media, captures, product admission and a generic sound runtime remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_cps3_sound_implementation_reference",
+      "local_source_path": "src/mame/capcom/cps3_a.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "a0cc3152c91cafc2b713a65b1511a59dbf8c0e6d16f5868b87b44516d1b2e332"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Philip Bennett"
+      ],
+      "allowed_scope": [
+        "The exact 0x300-byte CPS-3 sound aperture, sixteen eight-longword voice register banks, key register read/write and key-off-to-key-on position/fraction reset; start/end/loop/step/loop-enable and signed stereo-volume interpretation; 12-bit fractional stepping, end/loop behavior, signed 8-bit raw sample selection and bounded stereo accumulation only. Source text, sample bytes, driver/runtime structure, captures, product admission and audio-output qualification remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_device_rom_interface_reference",
+      "local_source_path": "src/emu/dirom.ipp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "47cf8902900d5ff614f1abbc07dff1753f2b831a284eb3a981bff0cca09473ba"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Olivier Galibert"
+      ],
+      "allowed_scope": [
+        "Device-ROM mapping behavior only: a region smaller than its configured address space mirrors across unused high address bits up to the next power-of-two span, while non-power-of-two holes remain unmapped. For the separately attributed 24-bit QSound HLE sample interface, LanGame may reproduce that address-selection behavior without importing the generic device-ROM runtime. Source text, other device behavior, media bytes, firmware, product admission and a generic ROM mapper remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_drawgfx_priority_reference",
+      "local_source_path": "src/emu/drawgfx.cpp; src/emu/drawgfxt.ipp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9e63ab9e9b07595c651e7ffe5b941bfd383979236ad872e0f3757ddb5252a666",
+        "c710ed32f4d237fae214117fe430b8215a2da7597cf242ecbcfc1a7c09b86e76"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Nicola Salmoria",
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "CPS-1 prio_transpen priority behavior only: the implicit priority-mask bit 31 and priority value 31 written for every nontransparent OBJ pixel. This does not authorize source text, a graphics runtime, generic rendering implementation, media data, product admission, or any board capability."
+      ]
+    },
+    {
+      "source_id": "bsd3_m68000_vector_reference",
+      "local_source_path": "src/devices/cpu/m68000/m68kcpu.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "04e5b0aa455c489bbda9474f29480a97838c28ba8ae40c824de9f6b2683653d3"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Karl Stenerud"
+      ],
+      "allowed_scope": [
+        "MC68000 exception-vector jumps read their vector target through the data view only. This does not authorize source text, a CPU core, generic opcode decoding, runtime, product admission, or any board capability."
+      ]
+    },
+    {
+      "source_id": "bsd3_romload_word_swap_reference",
+      "local_source_path": "src/emu/romentry.h; src/emu/romload.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9d0915a83f3a7c877b8977eadea0a908490cbceec44649f29c8ee2684ede79fa",
+        "583e585d648e55f26feb16ec801a2cb5aa68a5268b126e51037d892d3867f33d"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles",
+        "Nicola Salmoria",
+        "Paul Priest",
+        "Vas Crabb"
+      ],
+      "allowed_scope": [
+        "ROM_LOAD16_WORD_SWAP load semantics only: it reverses each two-byte physical ROM group. LanGame may normalize that host-memory representation exactly once at the CPS-2 main-CPU boundary so its byte-addressable big-endian 68000 bus observes the intended word order. This does not authorize source text, a generic ROM loader, media data, a CPU core, product admission, or any board capability."
+      ]
+    },
+    {
+      "source_id": "bsd3_screen_vblank_reference",
+      "local_source_path": "src/emu/screen.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "de352746fa2b8b5ad955960443c0efa4b8944767fd68cb327f8a2c474a26de3a"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Screen-device vblank ordering only: when a screen is not configured for after-vblank rendering, its complete frame update occurs before registered vblank callbacks. This does not authorize source text, a display runtime, generic video implementation, media data, product admission, or any board capability."
+      ]
+    },
+    {
+      "source_id": "bsd3_qsound_reference",
+      "local_source_path": "src/devices/sound/qsound.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "7febdba520e56c608ffeb2fe072a6287002f30356f4a33d7da5fc16e26793ca2"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Vas Crabb"
+      ],
+      "allowed_scope": [
+        "The QSound Z80 host-command handoff at D000..D002 and D007 one-bit ready/busy lifecycle only: reset-ready, host-command busy, and DSP-side completion-ready. No DSP16 core or firmware, sample-ROM behavior, mixer/DAC, device table, generated material, media data, key, product admission, or audio-output claim is authorized."
+      ]
+    },
+    {
+      "source_id": "bsd3_qsound_hle_header_reference",
+      "local_source_path": "src/devices/sound/qsoundhle.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "b8ea7b8b49f01ccb3cec34a337e8064a5fac2b34f0b93e780f7895fa0c64258c"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "superctr",
+        "Valley Bell"
+      ],
+      "allowed_scope": [
+        "QSound DL-1425 HLE state, register and data-table address constants; sixteen PCM and three ADPCM voice-state shapes; FIR, echo and delay state lengths; and default clock-to-sample-rate division only. The DSP16 CPU core, firmware contents and identity values, media data, source text, product admission and audio-output qualification remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_qsound_hle_implementation_reference",
+      "local_source_path": "src/devices/sound/qsoundhle.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "3d4888fc37805b208f078d985740189fabc773b6fe9f72de4226aa6ecb18f898"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "superctr",
+        "Valley Bell"
+      ],
+      "allowed_scope": [
+        "QSound host-command register mapping and ready/busy state; boot, initialization, filter-refresh and normal HLE states; PCM phase, loop, bank and 24-bit sample addressing; three-channel ADPCM update; pan, echo including length-change cursor order, FIR, wet/dry delay, saturation, DSP rounding and stereo sample generation; and logical firmware-region/full-dump length normalization only. Firmware contents and hashes, embedded firmware, ROM/sample bytes, source text, product admission and audio-output qualification remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_sh7604_reference",
+      "local_source_path": "src/devices/cpu/sh/sh7604.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "c229e825253fd4229ec4a098bfb1f1e2d10dd26e57d5fd88ca3dbd238d8946af"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Juergen Buchmueller",
+        "R. Belmont"
+      ],
+      "allowed_scope": [
+        "SH7604 CCR location, byte readback, and cache-purge configuration; exact ICR at 0xfffffee0..=0xfffffee1 with only NMIE bit 8 and VECMD bit 0 retained through byte/word lanes; an ICR-only longword beginning at 0xfffffee0 is atomically rejected because the remaining lanes would select unmodeled IPRA, which is a bounded-model rule rather than a general hardware-longword assertion; with VECMD clear, bounded resolution of the currently modeled CPS-3 external IRL10 and IRL12 sources by their line priorities and SH7604 autovectors 69 and 70; with VECMD set, an explicit dependency on external D7-D0 vector data without a fallback vector; exact 0xfffffe80..=0xfffffe81 WTCNT byte/word readback and keyed counter/control state without timer, interrupt, or reset; exact 0xfffffe90..=0xfffffe91 FMR/SBYCR byte/word readback and write behavior without clock-rate or module-stop effects; exact two-bit byte state for DMAC DRCR0 at 0xfffffe71 and DRCR1 at 0xfffffe72 without peripheral interrupt-controller recomputation; exact DMAC channel 0/1 SAR/DAR/TCR/CHCR at 0xffffff80..=0xffffff9f, VCRDMA0 at 0xffffffa0..=0xffffffa3, VCRDMA1 at 0xffffffa8..=0xffffffab, and DMAOR at 0xffffffb0..=0xffffffb3, including byte/word/longword lanes, verified TCR/vector/transfer-end/DMAOR masks and status preservation, and an isolated bounded synchronous mover using the 0xc7ffffff external-address mask, byte/word/longword/burst sizes, alignment, fixed/increment/decrement modes, the zero-TCR count rule, and TCR-zero/TE-set completion state. Asynchronous scheduling, DMA timing, NMI, on-chip priorities, external-vector delivery, other external lines, DMA IRQ side effects, broader open-bus behavior, media data, key material, product admission, and a generic DMA runtime remain excluded; exact 0xffffffe0..=0xfffffffb BSC BCR1/BCR2, WCR, MCR, RTCSR, RTCNT, and RTCOR byte/word/longword state, BCR longword unlock, and readback masks without memory-timing or refresh-timer effects; and exact 0x40000000..=0xbfffffff fixed A5 readback with discarded writes only."
+      ]
+    },
+    {
+      "source_id": "bsd3_sh2_external_alias_reference",
+      "local_source_path": "src/devices/cpu/sh/sh2.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "83fbd86e7299cd442b93ae75d690b8f1e143c08e8c5a140656204267e49cfc19"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Juergen Buchmueller",
+        "R. Belmont"
+      ],
+      "allowed_scope": [
+        "SH-2/SH7604 ordinary program and data accesses through the external address space apply the configured 0xc7ffffff address mask, making the cached and cache-through windows aliases while leaving internal high-address device mappings distinct. No CPU core, instruction semantics, dynamic recompiler, source text, media data, key material, generic memory runtime or product admission is authorized."
+      ]
+    },
+    {
+      "source_id": "bsd3_wd33c9x_indirect_port_reference",
+      "local_source_path": "src/devices/machine/wd33c9x.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "dec9e52f05f52fd1038eda356bd1d35d1241de123718a1de5d9b0ec66f277987"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Tyson Smith"
+      ],
+      "allowed_scope": [
+        "WD33C9x indirect-interface port names only when paired with the separately attributed CPS-3 aperture: offset 0 is the address-select write/auxiliary-status read port and offset 1 is the selected-register port. LanGame may use only these labels in a trace record that still fails before returning a controller value. Register masks or values, reset, controller state, commands, transfers, timing, SCSI bus/target behavior, CD/CHD, IRQ/DRQ, generic controller runtime, source text, media data and product admission remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_mvs_reference",
+      "local_source_path": "src/mame/snk/neogeo.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS cartridge-media normalization only: raw main-program, fixed-layer, audio-program, ADPCM-A, ADPCM-B and sprite region categories; direct physical loads; source-offset continuation/reload; direct region copies; explicit constant fills; per-16-bit-word byte reversal; and 1/2-byte source units interleaved at 2/4-byte strides. LanGame may implement a finite MVS-only typed manifest that rejects unassigned source roles, overlaps and implicit output bytes. Source text, per-title driver records, ROM/member names, hashes, BIOSes, media bytes, encryption/decryption, protection devices, CPU/video/audio implementation, generic ROM loading, product admission and compatibility/launch conclusions remain excluded.",
+        "Neo Geo MVS generic MC68000 board-boundary facts only: a BIOS-or-cartridge-selected vector read aperture at 0x000000..=0x00007f; fixed cartridge program at 0x000080..=0x000fffff; 64 KiB work RAM at 0x00100000..=0x0010ffff mirrored through 0x001fffff; generic banked cartridge program at 0x00200000..=0x002fffff; and generic bank-select word writes at 0x002ffff0..=0x002fffff. The generic initial bank base is 0x100000 when the main-program region is larger than 0x100000 bytes, otherwise zero; generic selection uses the low three data bits. LanGame may implement only a bounded synthetic MC68000 probe around these facts, including an independently chosen safe rejection of an out-of-range bank selection. BIOS media/loading and vector switching, protection or cartridge-specific bank handling, all input/output, watchdog, video, palette, audio, interrupts, timing, CPU instruction behavior, encryption/decryption, real cartridge execution, generic memory runtime, source text, media data, product admission and compatibility/launch conclusions remain excluded.",
+        "Neo Geo MVS generic Z80 audio-program board-boundary facts only: the BIOS-or-cartridge-selected 0x0000..=0x7fff program aperture; cartridge bank windows 0x8000..=0xbfff, 0xc000..=0xdfff, 0xe000..=0xefff and 0xf000..=0xf7ff; 2 KiB RAM at 0xf800..=0xffff; and bank-selector reads whose low selector chooses one of those four windows while the high port byte supplies its bank index. Generic source offsets begin at 0x10000 and use `(bank << (11 + window_index)) & ((audio_program_length - 0x10000 - 1) & 0x3ffff)`; hardware starts the generic bank latches at zero. LanGame may implement only a bounded synthetic Z80 probe around these facts. BIOS media/selection, M1 transforms, command/response latches, YM2610 port/register behavior, NMI/IRQ behavior beyond the separately attributed audio-NMI edge, timing, real cartridge execution, source text, media data, product admission and compatibility/launch conclusions remain excluded.",
+        "Neo Geo MVS generic system-firmware and board-control facts only: system firmware is distinct from a P/S/M/V/C cartridge and has a word-swapped main BIOS image, a direct audio BIOS image and a direct fixed-layer system image. The first 0x20000 main-BIOS bytes are visible at 0x00c00000..=0x00c1ffff and mirrored through 0x00cfffff. Vector reads at 0x000000..=0x00007f begin on the main BIOS and select cartridge bytes when system-latch output 1 is asserted. The low-byte system-latch write aperture 0x003a0000..=0x003a001f is mirrored through 0x003bffff; its named outputs are screen shadow (0), vector source (1), memory-card control lines (2-4), audio/fixed cartridge source (5), save-RAM write enable (6), and palette bank (7). The generic audio fixed program window begins on cartridge bytes and output 5 can select the audio BIOS. LanGame may bind caller-provided verified firmware with a typed manifest, map only the stated generic BIOS/program windows, retain the named latch levels, and test synthetic reset/source switches. Firmware discovery or regional selection, BIOS/ROM names/hashes/bytes, memory-card/video/palette/shadow behavior, fixed-layer output, protection, decryption, sound commands, YM2610 behavior, interrupts, timing, real-game boot, product admission and compatibility/launch conclusions remain excluded.",
+        "Neo Geo MVS generic main-to-audio command and volatile save-RAM facts only: low-byte main-CPU command writes through the 16-bit aperture 0x00320000..=0x0033ffff publish one command byte; Z80 input ports whose low byte is 0 read that command, and Z80 output ports whose low byte is 0 acknowledge its pending state. Z80 output low-byte ports 0x08 and 0x18 respectively enable and disable the audio-NMI input gate. The generic board may retain command value, pending state and the NMI gate; the separately attributed audio-NMI edge is the only permitted delivery behavior. Save RAM has 0x10000 physical bytes at 0x00d00000..=0x00d0ffff mirrored through 0x00dfffff; writes reach that volatile RAM only while system-latch output 6 is asserted. LanGame may safely reject a write while that gate is closed. Sound-response latches, coin/input values, NMI/IRQ delivery beyond that separately attributed edge, scheduler behavior, watchdog, file persistence, user data, YM2610, product runtime, real-game execution, source text, media data, product admission and compatibility/launch conclusions remain excluded.",
+        "Neo Geo MVS generic raw main-CPU input-read facts only: 16-bit Player One/Test reads occupy 0x00300000..=0x00300001 mirrored through 0x0031ffff with address bit 7 distinguishing Player One from Test; 16-bit Audio/Coin reads occupy 0x00320000..=0x00320001 mirrored through 0x0033ffff; 16-bit Player Two reads occupy 0x00340000..=0x00340001 mirrored through 0x0035ffff; and 16-bit System reads occupy 0x00380000..=0x00380001 mirrored through 0x0039ffff. LanGame may expose only caller-supplied unlabelled raw 16-bit snapshots through those read apertures, with an independently chosen all-set idle default and rejection of writes or non-word accesses. Button/coin/test/system bit meanings, controller multiplexing, cabinet variants, output strobes, watchdog, DIP settings, memory cards, RTC, input-device binding, NMI/IRQ, product runtime, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_sprite_decode_reference",
+      "local_source_path": "src/mame/snk/neogeo_spr.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "fd6325552cc664aa9b83d9c6ef472ccb3ae1065dc0c3d2ee88a1c61771bc33b5"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS raw graphics bitplane decoding only: a 0x80-byte sprite-region group may be decoded to one 16x16 four-bit-pen tile using its separately ordered left/right half byte groups, bit positions, and four plane lanes; a 0x20-byte fixed-layer group may be decoded to one 8x8 four-bit-pen tile using the four source-byte offsets per row and low-then-high nibble order. LanGame may implement finite per-tile pure decoders that reject incomplete input spans. C-ROM transforms, video RAM, sprite-list parsing, tile/sprite addressing beyond one tile, palette, transparency policy, zoom, scrolling, timing, framebuffers, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_sprite_control_reference",
+      "local_source_path": "src/mame/snk/neogeo_spr.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "fd6325552cc664aa9b83d9c6ef472ccb3ae1065dc0c3d2ee88a1c61771bc33b5"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS raw sprite-control facts only: a caller-supplied raw 9-bit scanline selects 96 ordered raw list words at VRAM base 0x8600 when its low bit is clear or 0x8680 when its low bit is set. The low nine bits of each list word select sprite control words at 0x8200, 0x8400 and 0x8000 plus that index. A clear Y-control bit 6 starts a block with Y `0x200 - (y_control >> 7)`, X `x_control >> 7`, row count from Y-control low six bits, Y zoom from the zoom-control low byte and X zoom from zoom-control bits 8..11. A set bit 6 retains the preceding Y, rows and Y zoom, advances X by preceding X zoom plus one in the low nine bits, and loads the new X zoom. A raw scanline predicate is true when rows are zero, rows are at least 0x20, or the low-nine-bit scanline-minus-Y distance is less than rows times 16. X coordinates 0x140 through 0x1f0 are draw-suppressed. LanGame may implement only an allocation-free 96-slot raw control sampler with a caller-owned raw scanline and explicitly preserve zero-valued list entries. C-ROM addressing/transforms, tile code selection, zoom expansion tables, flips, palette, transparency, clipping, composition, display counters, timing, IRQ, framebuffers, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_sprite_tile_attribute_reference",
+      "local_source_path": "src/mame/snk/neogeo_spr.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "fd6325552cc664aa9b83d9c6ef472ccb3ae1065dc0c3d2ee88a1c61771bc33b5"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS raw sprite code/attribute pair facts only: for a bounded low-nine-bit sprite number and caller-selected tile index 0 through 31, VRAM word `(sprite_number << 6) | (tile_index << 1)` supplies the code low word and its successor supplies the attribute word. The non-animated 20-bit code combines the code low word with attribute bits 4..7 at code bits 16..19. The attribute high byte selects the raw palette group; bit 0 requests horizontal flip; bit 1 requests vertical flip; bit 3 requests replacement of the code low three bits by a future animation counter, otherwise bit 2 requests replacement of the low two bits. LanGame may implement only a bounded raw pair lookup that preserves both words and reports the non-animated code, palette group, flip requests and requested animation width. Scanline-to-tile mapping, zoom tables, animation counter/enable/timing, C-ROM addressing/transforms, pixel decode, palette colors, transparency, clipping, composition, display counters, IRQ, framebuffers, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_fixed_layer_reference",
+      "local_source_path": "src/mame/snk/neogeo.cpp; src/mame/snk/neogeo_spr.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997",
+        "fd6325552cc664aa9b83d9c6ef472ccb3ae1065dc0c3d2ee88a1c61771bc33b5"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS standard non-banked fixed-layer scanline facts only: system-latch output 5 selects the same cartridge-versus-system source for the fixed layer as for the audio fixed program. A standard 0x20000-byte fixed-layer source supplies 40 adjacent 8x8 tiles across each logical 320-pixel line and 32 logical tile rows. For logical scanlines 0..=255, tile-map words begin at 0x7000 plus `scanline >> 3` and advance by 0x20 words per column; each word uses low 12 bits as the tile code and high four bits as the palette group. The low three scanline bits select the tile row. Pen zero is transparent, and a nonzero four-bit pen selects raw palette word `(palette_group << 4) | pen` in the Q7-selected raw palette bank. LanGame may implement a finite sampler for exactly this standard source size and reject nonstandard source lengths. Fixed-layer banking profiles, horizontal blank/display offsets, RGB conversion, shadow/highlight behavior, sprites or composition, video counters/control/IRQ, auto-animation, scrolling, zoom, frame timing, framebuffers, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_video_register_reference",
+      "local_source_path": "src/mame/snk/neogeo.cpp; src/mame/snk/neogeo_spr.cpp; src/mame/snk/neogeo_v.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997",
+        "fd6325552cc664aa9b83d9c6ef472ccb3ae1065dc0c3d2ee88a1c61771bc33b5",
+        "4d9be3847660feb26f5857cce8f8e421c199bbb1fb902050ba42c93702fd81ca"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS generic video-register/VRAM facts only: 16-bit main-CPU video-register reads occupy 0x003c0000..=0x003c0007 mirrored through 0x003dffff, and writes occupy 0x003c0000..=0x003c000f mirrored through 0x003dffff. Register word 0 selects the VRAM offset, word 1 writes raw VRAM data, and word 2 sets the raw VRAM modulo; reads of words 0/1 return the buffered current VRAM word and a read of word 2 returns the modulo. The bounded raw VRAM storage contains 0x8800 16-bit words. A selected offset below 0x8000 is direct; an offset with bit 15 set retains bit 15 plus only the low 11 bits. Setting an offset refreshes the read buffer. Writing data stores at the current offset, then advances by the modulo while preserving bit 15 and wrapping the low 15 bits. LanGame may implement only this volatile typed register storage with an independently chosen safe rejection of byte, longword and unmodeled-register accesses. Video control, display counters, IRQ acknowledge/delivery, auto-animation, color conversion, fixed/sprite composition, transparency, scanline/frame timing, framebuffer output, source text, media data, product admission and compatibility/launch conclusions remain excluded.",
+        "Neo Geo MVS generic raw palette-RAM facts only: 16-bit main-CPU palette reads and writes occupy 0x00400000..=0x00401fff mirrored through 0x007fffff. The aperture selects one of two raw banks through system-latch output 7; each bank has 0x1000 16-bit words. LanGame may retain only the selected raw word bank and reject byte or longword accesses. Color conversion, shadow/highlight policy, palette side effects, display control, fixed/sprite composition, scanline/frame timing, framebuffer output, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_palette_color_reference",
+      "local_source_path": "src/mame/snk/neogeo_v.cpp; src/emu/video/resnet.cpp; src/emu/video/resnet.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "4d9be3847660feb26f5857cce8f8e421c199bbb1fb902050ba42c93702fd81ca",
+        "111f474f4d95f572475edac691e86061961c98b236d5c608664cd4382f7f7f45",
+        "1dfa7b4e68638642ea405677d96e6799be574ac23e5c0b6fb9436d930aa224a4"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari",
+        "Couriersud"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS raw palette-word RGB conversion facts only: bit 15 is the dark selector; the five-bit red value combines raw bits 14 and 8..=11, green combines bits 13 and 4..=7, and blue combines bits 12 and 0..=3. Each least-to-most-significant component bit uses the 3900, 2200, 1000, 470 and 220 ohm resistor ladder, calibrated so normal full scale is 255 and rounded to the nearest RGB8 value. The dark path adds an 8200 ohm pulldown; Q0 screen shadow adds a 150 ohm pulldown; dark-screen-shadow uses their parallel combination. LanGame may implement a finite pure raw-word-to-RGB8 lookup with an explicit normal-versus-screen-shadow output mode. Palette RAM mapping/banking transactions, color writes or side effects, gamma/color-management policy, alpha, background fill, sprite/fixed composition, video control/counters/IRQ, timing, framebuffers, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_ym2610_sample_address_reference",
+      "local_source_path": "src/devices/sound/ymopn.h; src/devices/sound/ymopn.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "7db70b8a960001dc2bb2cf33d9cd550244508987ed798ee09f956f3a5bef3447",
+        "e68970e070c5fd1d96d2e581d0ea02ad93e4b55efeb7352d0f5f41a5f92e949b"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "YM2610 raw ADPCM address-space facts only: independent eight-bit, 24-bit-address ADPCM-A and ADPCM-B views; when no B image is installed, the B view aliases the A image. LanGame may implement a bounded immutable byte reader for synthetic tests. YM register behavior, ADPCM/FM/SSG synthesis, timers, IRQ, mixer/DAC, sample media, source text, product admission and audio-output or compatibility conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_ym2610_port_reference",
+      "local_source_path": "src/mame/snk/neogeo.cpp; 3rdparty/ymfm/src/ymfm_opn.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997",
+        "10139935300878aeb53aafedd8db3bfb87cd9d06c65db97b395b9a3783572a73"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari",
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS YM2610 write-port boundary only: the audio Z80 I/O map decodes low bytes 0x04..=0x07 regardless of high port byte. Offset 0 selects an eight-bit base address; offset 1 accepts data only while that base address is selected; offset 2 selects upper address `0x100 | value`; and offset 3 accepts data only while that upper address is selected. Device construction initializes the selected address to zero, and data writes sent through the opposite address page are discarded. LanGame may retain only the currently selected address and the latest accepted address/data transaction in a bounded Z80-bus adapter, and must reject YM port reads. YM register effects or storage, status/busy bits, timers, IRQ, ADPCM/FM/SSG synthesis, sample consumption, mixer/DAC, scheduling, source text, media data, product admission and audio-output or compatibility conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_sound_response_reference",
+      "local_source_path": "src/mame/snk/neogeo.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS generic Z80-to-main sound-response facts only: Z80 output ports with low byte 0x0c write one response latch byte regardless of high port byte. Main-CPU Audio/Coin word reads at 0x00320000..=0x00320001 mirrored through 0x0033ffff expose that response byte in bits 8..=15 while the caller-owned raw Audio/Coin input supplies bits 0..=7. LanGame may retain one lock-free volatile response byte, merge it with only the low eight caller-supplied Audio/Coin bits on that exact read aperture, and expose the current byte to synthetic tests. Acknowledge/ready flags, controller and coin semantics, device binding, NMI/IRQ behavior beyond the separately attributed audio-NMI edge, timing, YM2610, audio synthesis, persistence, source text, media data, product admission and compatibility/launch conclusions remain excluded."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_audio_nmi_reference",
+      "local_source_path": "src/mame/snk/neogeo.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "Neo Geo MVS generic audio-NMI line facts only: Z80 output ports with low byte 0x08 enable and low byte 0x18 disable one audio-NMI gate. The main-to-audio command latch's pending level and that gate are combined before the audio CPU NMI input. LanGame may retain the two existing latch levels and, inside its bounded caller-driven Z80 execution probe only, observe their combined line before and after each explicit Z80 step. A sampled low-to-high transition may queue one self-authored Z80-core NMI request for an explicit step; a transition caused by the current instruction is therefore visible no earlier than the next explicit step. The probe must not infer an NMI clock, exact signal timing, maskable IRQ, scheduler, frame cadence, media execution, product admission or compatibility/launch conclusion."
+      ]
+    },
+    {
+      "source_id": "bsd3_nec_upd7759",
+      "local_source_path": "src/devices/sound/upd7759.cpp; src/devices/sound/upd7759.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "a738841af816c24756264cd3b6b813c2dbe672e8a8d42d7298e1c1a59ac23fa7",
+        "f58b12b09c93b953695c7b21da9296f7bfad6779e15517215af0b7b83f68e937"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Juergen Buchmueller",
+        "Mike Balfour",
+        "Howie Cohen",
+        "Olivier Galibert",
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "The uPD7759 sound chip implementation in lgemu-upd7759, including its ADPCM step tables, state transitions, pin behavior and timing."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system16_cpu",
+      "local_source_path": "src/mame/sega/fd1089.cpp; src/mame/sega/fd1089.h; src/mame/sega/fd1094.cpp; src/mame/sega/fd1094.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "09238a7ea23c5ab7a70ac4f4c5068275d00f773a83d06e794f968af25a62359e",
+        "b7b5d85a6aed2746279ba0d434bc4b3bf6a2ce413732cee6e1c16f74a6803e52",
+        "41b023a16437e9676517f8d56ef1d4c67dcfe8544b37c36b9d1022e23cec022f",
+        "e356ddb8fa6224c1506818a3b6325e37dedd779f6fac36af47b4d0b5e3aa0262"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Nicola Salmoria",
+        "Andreas Naive",
+        "Charles MacDonald"
+      ],
+      "allowed_scope": [
+        "The corresponding System 16 CPU device implementations in lgemu-system16."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_315_5195_mapper",
+      "local_source_path": "src/mame/sega/315_5195.cpp; src/mame/sega/315_5195.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "96a4a7b22b190c76e7161819a534c17368e5aa4089822426f7c41820e388a257",
+        "62d7dda1866a2ab3b42e0050b21f1eb26446015f5743ce6c00cbf2b370aa5725"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "System 16 address decoding and bank selection in lgemu-system16."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system16_board",
+      "local_source_path": "src/mame/sega/segas16a.cpp; src/mame/sega/segas16b.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "b5c8caf476bbed01308255d3008f58ea74a2c50155a5b8a34b3bb24c7b707fb6",
+        "20de0aec16ca71bc381d0b8eebec952c927759c91e8254144e641e5970f84a29"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Hardware model and board layout references for supported System 16 variants."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_cartridge_layouts",
+      "local_source_path": "src/mame/snk/neogeo.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "9000f871d40bc4ae96789ad372db0068cf16784bfae9f606605c8914a5e14997"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Bryan McPhail",
+        "Ernesto Corvi",
+        "Andrew Prime",
+        "Zsolt Vasvari"
+      ],
+      "allowed_scope": [
+        "The cartridge region layouts and member metadata attributed in lgemu-neogeo/src/generated_layouts.rs. This attribution covers those specific layouts and conveys no rights to the game media."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps1_generated_layouts",
+      "local_source_path": "src/mame/capcom/cps1.cpp; src/mame/capcom/cps1_v.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "2c043fcdc2bed9d5f3a6228fb31e5bf856babcae862d8175544076963b014ac5",
+        "b5b5e0761656176a6b56b5a5c282ed303b23b9cfaf37323b80bdf92282d9d593"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Paul Leaman"
+      ],
+      "allowed_scope": [
+        "CPS-1 layout metadata, board configurations, mapper routes and switch defaults explicitly described as generated in lgemu-cps/src/romdb/sets and gfx.rs. The parent files are cawing, dynwar, kod, megaman, mercs, msword, mtwins, nemo, pnickj, pokonyan, sf2hf, unsquad, varth. Related clone references are listed individually in lgemu-cps/REFERENCE.md. No game images are included."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps1_resampling",
+      "local_source_path": "src/emu/resampler.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "5bb866d2233b2952be14d954359bbc3979cd4b001ddf2709459d3d7e7c29cb65"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Olivier Galibert"
+      ],
+      "allowed_scope": [
+        "Four-point sample-rate interpolation in lgemu-cps/src/sound/msm6295/resample.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_cmc_tables",
+      "local_source_path": "src/devices/bus/neogeo/prot_cmc.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "4f12b179611d791cdf1d16f391547f5a61c654424c6cd3080ca5fa32e418af41"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "S. Smith",
+        "David Haywood",
+        "Fabio Priuli"
+      ],
+      "allowed_scope": [
+        "Tables attributed to this file in lgemu-neogeo/src/cmc.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_snk_neogeo_sma_tables",
+      "local_source_path": "src/devices/bus/neogeo/prot_sma.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "1c9a1980c3e5a0c41767226064c2112ea2f4ec0e458a866dc688b6bcda4f94d9"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "S. Smith",
+        "David Haywood",
+        "Fabio Priuli",
+        "Razoola",
+        "Mr.K"
+      ],
+      "allowed_scope": [
+        "Tables attributed to this file in lgemu-neogeo/src/sma.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_m68000_interrupt_timing",
+      "local_source_path": "src/devices/cpu/m68000/m68000.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "ef095e786564a203b828ed8e1e517b6af2e0d8fd64090d432f8be67480a5fab3"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Olivier Galibert"
+      ],
+      "allowed_scope": [
+        "Interrupt acknowledgement timing in lgemu-m68k/src/interrupt_timing.rs. Separate ares-based CPU adaptations retain the ISC notice."
+      ]
+    },
+    {
+      "source_id": "bsd3_mcs48_behavior",
+      "local_source_path": "src/devices/cpu/mcs48/mcs48.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "3d801e5e70843c8783a4f63d18576cec836bc9037165906402341ed9c320544a"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Dan Boris",
+        "Mirko Buffoni",
+        "Aaron Giles",
+        "Couriersud"
+      ],
+      "allowed_scope": [
+        "Interrupt and timer corner cases in lgemu-mcs48/src/lib.rs, alongside the Intel hardware manual."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system16_i8751",
+      "local_source_path": "src/devices/cpu/mcs51/i8051.cpp; src/devices/cpu/mcs51/mcs51ops.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "a3d1754a5b699b0b14994b8dedc1d54f69487be2a82e24601d2656796ae94210",
+        "4a41ed31dbd735033d58aa23895dd086df7607f48be64f1d6b4cb2f720bf125e"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Steve Ellenoff",
+        "Manuel Abadia",
+        "Couriersud"
+      ],
+      "allowed_scope": [
+        "The System 16 controller behavior referenced as mcs51.cpp in lgemu-system16/src/i8751.rs. MAME renamed mcs51.cpp to i8051.cpp in 9cfb83f7a0dd5678e1f116ae6c9dfcf6eb32dcb5. The pinned files identify the corresponding core and instruction handlers."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system16_sprites",
+      "local_source_path": "src/mame/sega/sega16sp.cpp; src/devices/video/sprite.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "575700eb9c35750b2363c588dbcb517329a11fb7e68d0e1a7e9c1f065b4ff4c7",
+        "7c8a2ce1a8ce80f072cb985440df6335de3d6b2439f61293ba1c31a51b983993"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Sprite generator and drawing coordinates in lgemu-system16/src/sprites.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system16_display",
+      "local_source_path": "src/mame/sega/segaic16.cpp; src/emu/video/resnet.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "07b8c573adbc302691597b2ba2f4bf7e39afb80b39f47016fb29f72cce4ea496",
+        "111f474f4d95f572475edac691e86061961c98b236d5c608664cd4382f7f7f45"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles",
+        "Couriersud"
+      ],
+      "allowed_scope": [
+        "Tile layers and palette behavior in lgemu-system16/src/tilemap.rs and palette.rs, including resistor-network scaling."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system16_math_io",
+      "local_source_path": "src/mame/sega/segaic16_m.cpp; src/mame/sega/segaipt.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "71d487eb1e04f464b298d4486d1ea29f92fea4953d5aaafb41afeb0a0c3b03a7",
+        "6747561606857c65b0da8f5a1a0576ff71fc843bc34d5c39594ec89c64b35238"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "Math chip behavior and coin switch defaults in lgemu-system16/src/math.rs and media.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system18_board",
+      "local_source_path": "src/mame/sega/segas18.cpp; src/mame/sega/segas18_v.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "ea360772fcfa3b3c8c44128aa5898f2329298368ff9a58c236610af812c6fbbf",
+        "c9af32fba81d7923dd7e67c0792993a4b3809f26cdad6f330740f3d85f90ad9e"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "System 18 board clocks, bus, input and sound routing, video mixing and selected archive layout metadata in lgemu-system16. Tests record timing observations and comparison digests."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system18_io",
+      "local_source_path": "src/mame/sega/315_5296.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "fcb77693b9e19b7be057eab98910275cd5e1b0502ce56eb9a46d435d7692ff92"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "hap"
+      ],
+      "allowed_scope": [
+        "System 18 I/O behavior in lgemu-system16/src/io315_5296.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system18_vdp",
+      "local_source_path": "src/devices/video/315_5313.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "21f2ce5b38922a7ad68b3e5a343273b840c5bd8ea19efb8f81917a21348cf068"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "David Haywood"
+      ],
+      "allowed_scope": [
+        "System 18 video port, display and timing behavior in lgemu-system16/src/vdp315_5313*.rs."
+      ]
+    },
+    {
+      "source_id": "bsd3_sega_system18_rf5c68",
+      "local_source_path": "src/devices/sound/rf5c68.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "e64b0b97f94e742f13066ddecb3fb7ddf78eca258be205d3b7841bcc18dc9df3"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Olivier Galibert",
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "PCM channel behavior and tests in lgemu-rf5c68."
+      ]
+    },
+    {
+      "source_id": "bsd3_ym2151_references",
+      "local_source_path": "3rdparty/ymfm/src/ymfm_opm.cpp; src/emu/sound.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "af169c7b137a0ca6cfdbeb30ddb326b2ea5026b1941d1e3520c0e01c64d3727c",
+        "71c768304a928563ea3501f97edecde742f5304539c97b57b4e595cf7ed82209"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles",
+        "O. Galibert"
+      ],
+      "allowed_scope": [
+        "Noise, modulation and sample conversion references in lgemu-ym2151/src/noise_lfo.rs and speaker.rs. Numeric tests include ymfm reference measurements."
+      ]
+    },
+    {
+      "source_id": "bsd3_ym2610_ym3438_fm",
+      "local_source_path": "3rdparty/ymfm/src/ymfm_fm.ipp; 3rdparty/ymfm/src/ymfm_opn.cpp; 3rdparty/ymfm/src/ymfm_opn.h",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "83ef865d9f98dc4f2602b40c63ee36cf47d20da25a72e01b58222a7b91cc09c8",
+        "10139935300878aeb53aafedd8db3bfb87cd9d06c65db97b395b9a3783572a73",
+        "1b9fc2ec8d7f87491ff45eb1e3f3843ccf8398e4921863a3a12c6464c3865cbc"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Aaron Giles"
+      ],
+      "allowed_scope": [
+        "FM routines and tables used in the lgemu-neogeo YM2610 and lgemu-ym3438 ports, including verbatim lookup tables in lgemu-ym3438/src/tables.rs. The separate ares ymfm sources are listed in lgemu-neogeo/REFERENCE.md."
+      ]
+    },
+    {
+      "source_id": "bsd3_capcom_cps3_video_references",
+      "local_source_path": "src/mame/capcom/cps3.cpp",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "file_sha256": [
+        "882da1fb593a991f05fba608fba0e585e0e5dc17b4f6829e290b99d484ccf27f"
+      ],
+      "license": "BSD-3-Clause",
+      "copyright_holders": [
+        "Andreas Naive",
+        "David Haywood",
+        "ElSemi",
+        "Tomasz Slanina"
+      ],
+      "allowed_scope": [
+        "The separate rendering references identified in lgemu-cps3/src/ppu/score_overlay.rs and renderer.rs. These cover score-screen layout and scan behavior, character order, sprite and tile scaling, indexed blending, palette behavior and fullscreen zoom. The original board record remains limited to its own scope. The history of the missing video notes cannot be established from the surviving references."
+      ]
+    }
+  ]
+}

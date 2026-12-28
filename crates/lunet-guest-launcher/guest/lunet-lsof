@@ -1,0 +1,327 @@
+#!/bin/bash
+# Lunet subset lsof for Steam GetIPCConnectionDetails.
+# Observed argv: lsof -P -F upnR -i TCP@127.0.0.1:<port>
+# stdout follows lsof(8) OUTPUT FOR OTHER PROGRAMS (-F): p and f are always
+# listed, plus requested u, n, R. Exit 0 only after emitting a real record.
+# Never invent pid/port/user; never exit 0 with empty stdout.
+# A tcp-table hit without an fd match is diagnosed on stderr and still exits 1.
+# Android proc_net_tcp_udp: getattr/test -r may fail while open+read works;
+# never use test -r / ls -l as the readability check.
+set -eu
+wanted_ip=
+wanted_port=
+spec=
+
+usage_error() { echo "lsof: unsupported usage: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -P) shift ;;
+    -F)
+      shift
+      if [ $# -gt 0 ]; then
+        case "$1" in
+          -*) ;;
+          *) shift ;;
+        esac
+      fi
+      ;;
+    -F*)
+      shift
+      ;;
+    -i)
+      shift
+      [ $# -gt 0 ] || usage_error 'missing -i address'
+      spec=$1
+      shift
+      ;;
+    -i*)
+      spec=${1#-i}
+      shift
+      ;;
+    -n|-l|-w|-b|-C|-N|-U|-R|-t|-v|-V|-h|--)
+      shift
+      ;;
+    -*)
+      usage_error "$1"
+      ;;
+    *)
+      usage_error "$1"
+      ;;
+  esac
+done
+
+[ -n "${spec:-}" ] || usage_error 'only -i TCP@host:port is implemented'
+case "$spec" in
+  [Tt][Cc][Pp]@*:*)
+    rest=${spec#*@}
+    wanted_ip=${rest%%:*}
+    wanted_port=${rest##*:}
+    ;;
+  *)
+    usage_error "$spec"
+    ;;
+esac
+case "$wanted_port" in
+  ''|*[!0-9]*) usage_error "bad port in $spec" ;;
+esac
+[ -n "$wanted_ip" ] || usage_error "bad host in $spec"
+
+# Precompute 4-digit hex port so non-matching rows in /proc/net/tcp{,6} skip all formatting.
+printf -v wanted_port_hex_u '%04X' "$wanted_port"
+printf -v wanted_port_hex_l '%04x' "$wanted_port"
+
+hex_to_ipv4_var() {
+  local h=$1
+  printf -v _addr_ip '%d.%d.%d.%d' "$((16#${h:6:2}))" "$((16#${h:4:2}))" "$((16#${h:2:2}))" "$((16#${h:0:2}))"
+}
+
+# /proc/net/tcp: 8 hex digits, each IPv4 word little-endian (0100007F -> 127.0.0.1).
+# /proc/net/tcp6: 32 hex digits = four little-endian 32-bit words; IPv4-mapped
+# ::ffff:a.b.c.d appears as 0000000000000000FFFF0000 + ipv4word.
+addr_to_ip_var() {
+  local h=$1
+  local n=${#h}
+  if [ "$n" -eq 8 ]; then
+    hex_to_ipv4_var "$h"
+    return
+  fi
+  if [ "$n" -eq 32 ]; then
+    if [ "$h" = "00000000000000000000000000000000" ]; then
+      _addr_ip='0.0.0.0'
+      return
+    fi
+    local word2=${h:16:8}
+    local word3=${h:24:8}
+    case "$word2" in
+      FFFF0000|ffff0000|0000FFFF|0000ffff)
+        hex_to_ipv4_var "$word3"
+        return
+        ;;
+    esac
+    _addr_ip="v6:$h"
+    return
+  fi
+  _addr_ip="bad:$h"
+}
+
+self_uid=
+while IFS=$'\t ' read -r key val rest; do
+  case "$key" in
+    Uid:) self_uid=$val ;;
+  esac
+done < /proc/self/status
+[ -n "$self_uid" ] || self_uid=$(id -u)
+
+table_open_ok=0
+table_open_fail=0
+table_hit=0
+table_inode_zero=0
+fd_scan=0
+fd_eacces=0
+fd_hit=0
+match_count=0
+hits=$'\n'
+comms=''
+fd_deny_sample=''
+
+note_table_hit() {
+  local inode=$1 lip=$2 lport=$3 rip=$4 rport=$5 st=$6 src=$7
+  if [ "$inode" = 0 ]; then
+    case "$hits" in
+      *$'\n'"0|${lip}|${lport}|"*) ;;
+      *)
+        table_hit=$((table_hit + 1))
+        table_inode_zero=$((table_inode_zero + 1))
+        hits="${hits}0|${lip}|${lport}|${rip}|${rport}|${st}|${src}"$'\n'
+        echo "lsof-diag table_hit local=${lip}:${lport} rem=${rip}:${rport} inode=0 st=${st} src=${src} note=inode_zero_not_used_for_fd_match" >&2
+        ;;
+    esac
+    return
+  fi
+  case "$hits" in
+    *$'\n'"$inode|"*) return ;;
+  esac
+  table_hit=$((table_hit + 1))
+  hits="${hits}${inode}|${lip}|${lport}|${rip}|${rport}|${st}|${src}"$'\n'
+  echo "lsof-diag table_hit local=${lip}:${lport} rem=${rip}:${rport} inode=${inode} st=${st} src=${src}" >&2
+}
+
+try_scan_table() {
+  local table=$1
+  local src=$2
+  if ! { IFS= read -r _hdr < "$table"; } 2>/dev/null; then
+    table_open_fail=$((table_open_fail + 1))
+    return 0
+  fi
+  table_open_ok=$((table_open_ok + 1))
+  local _sl laddr raddr st _q _tr _re uid _to inode _rest
+  local lhex lport_hex rhex rport_hex lip lport rip rport
+  while read -r _sl laddr raddr st _q _tr _re uid _to inode _rest; do
+    case "${laddr:-}" in
+      *:*) ;;
+      *) continue ;;
+    esac
+    lport_hex=${laddr##*:}
+    rport_hex=${raddr##*:}
+    if [ "$lport_hex" != "$wanted_port_hex_u" ] && [ "$lport_hex" != "$wanted_port_hex_l" ] &&
+       [ "$rport_hex" != "$wanted_port_hex_u" ] && [ "$rport_hex" != "$wanted_port_hex_l" ]; then
+      continue
+    fi
+    [ -n "${inode:-}" ] || continue
+    case "$inode" in
+      *[!0-9]*) continue ;;
+    esac
+    lhex=${laddr%:*}
+    addr_to_ip_var "$lhex"; lip=$_addr_ip
+    lport=$((16#$lport_hex))
+    rhex=${raddr%:*}
+    addr_to_ip_var "$rhex"; rip=$_addr_ip
+    rport=$((16#$rport_hex))
+    if [ "$lip" = "$wanted_ip" ] && [ "$lport" = "$wanted_port" ]; then
+      note_table_hit "$inode" "$lip" "$lport" "$rip" "$rport" "$st" "$src"
+    elif [ "$rip" = "$wanted_ip" ] && [ "$rport" = "$wanted_port" ]; then
+      note_table_hit "$inode" "$lip" "$lport" "$rip" "$rport" "$st" "$src"
+    fi
+  done < "$table"
+}
+
+try_scan_table "/proc/self/net/tcp" "self-tcp"
+try_scan_table "/proc/self/net/tcp6" "self-tcp6"
+if [ "$table_open_ok" -eq 0 ]; then
+  try_scan_table "/proc/net/tcp" "net-tcp"
+  try_scan_table "/proc/net/tcp6" "net-tcp6"
+fi
+
+lookup_hit_var() {
+  local inode=$1
+  local rest=$hits
+  local line
+  _hit_line=
+  while [ -n "$rest" ]; do
+    line=${rest%%$'\n'*}
+    if [ "$rest" = "$line" ]; then
+      rest=
+    else
+      rest=${rest#*$'\n'}
+    fi
+    case "$line" in
+      "$inode|"*)
+        _hit_line=$line
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+emit_summary() {
+  echo "lsof-diag summary wanted=${wanted_ip}:${wanted_port} table_open_ok=${table_open_ok} table_open_fail=${table_open_fail} table_hit=${table_hit} table_inode_zero=${table_inode_zero} fd_scan=${fd_scan} fd_eacces=${fd_eacces} fd_hit=${fd_hit} records=${match_count} self_uid=${self_uid} self_pid=$$ pids_visible=${comms:-none} fd_deny_sample=${fd_deny_sample:-none}" >&2
+}
+
+# No usable inode: do not walk fd (and do not treat that as "no such connection"
+# if table_hit or inode_zero is set — stdout stays empty and exit is 1).
+needed_inodes=$((table_hit - table_inode_zero))
+if [ "$table_hit" -eq 0 ] || [ "$needed_inodes" -le 0 ]; then
+  emit_summary
+  exit 1
+fi
+
+shopt -s nullglob
+set +e
+for pidpath in /proc/[0-9]*; do
+  pid=${pidpath#/proc/}
+  case "$pid" in
+    *[!0-9]*) continue ;;
+  esac
+  [ "$pid" = "$$" ] && continue
+  uid=
+  ppid=
+  { while IFS=$'\t ' read -r key val rest; do
+      case "$key" in
+        Uid:) uid=$val ;;
+        PPid:) ppid=$val ;;
+      esac
+    done < "$pidpath/status"; } 2>/dev/null
+  if [ -z "$uid" ] || [ "$uid" != "$self_uid" ]; then
+    continue
+  fi
+  comm=
+  read -r comm < "$pidpath/comm" 2>/dev/null
+  case "$comm" in
+    steam|steamwebhelper|proot|libproot.so|Xwayland)
+      comms="${comms}${comm}:${pid},"
+      ;;
+  esac
+  if [ ! -d "$pidpath/fd" ]; then
+    continue
+  fi
+  if [ ! -x "$pidpath/fd" ]; then
+    fd_eacces=$((fd_eacces + 1))
+    if [ -z "$fd_deny_sample" ]; then
+      fd_deny_sample="pid=${pid} fd_dir_not_traversable"
+    fi
+    continue
+  fi
+  # Batch-read all fd symlinks for this PID in one ls call (avoids thousands of per-fd readlink forks).
+  while IFS= read -r lsline; do
+    case "$lsline" in
+      *" -> "*)
+        fd_scan=$((fd_scan + 1))
+        ;;
+      *)
+        continue
+        ;;
+    esac
+    case "$lsline" in
+      *" -> socket:["*"]"*) ;;
+      *) continue ;;
+    esac
+    inode=${lsline##*socket:[}
+    inode=${inode%%]*}
+    [ -n "$inode" ] && [ "$inode" != 0 ] || continue
+    case "$hits" in
+      *$'\n'"$inode|"*) ;;
+      *) continue ;;
+    esac
+    lookup_hit_var "$inode" || continue
+    _lhs=${lsline%% -> *}
+    fd=${_lhs##* }
+    case "$fd" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    [ -n "$ppid" ] || continue
+    _r=${_hit_line#*|}
+    lip=${_r%%|*}; _r=${_r#*|}
+    lport=${_r%%|*}; _r=${_r#*|}
+    rip=${_r%%|*}; _r=${_r#*|}
+    rport=${_r%%|*}
+    if [ "$rport" = 0 ]; then
+      name="${lip}:${lport}"
+    else
+      name="${lip}:${lport}->${rip}:${rport}"
+    fi
+    printf 'p%s\n' "$pid"
+    printf 'u%s\n' "$uid"
+    printf 'R%s\n' "$ppid"
+    printf 'f%s\n' "$fd"
+    printf 'n%s\n' "$name"
+    match_count=$((match_count + 1))
+    fd_hit=$((fd_hit + 1))
+    if [ "$fd_hit" -ge "$needed_inodes" ]; then
+      break
+    fi
+  done < <(LC_ALL=C ls -l "$pidpath/fd" 2>/dev/null)
+  if [ "$fd_hit" -ge "$needed_inodes" ]; then
+    break
+  fi
+done
+set -e
+shopt -u nullglob
+
+emit_summary
+
+if [ "$match_count" -gt 0 ]; then
+  exit 0
+fi
+exit 1

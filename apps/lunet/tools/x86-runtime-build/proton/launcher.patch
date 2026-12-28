@@ -1,0 +1,93 @@
+--- a/proton
++++ b/proton
+@@ -619,3 +619,7 @@
+         '''Check if the default prefix dir is missing. Returns true if missing, false if present'''
+-        return not os.path.isdir(self.default_pfx_dir)
++        path = self.default_pfx_dir.rstrip("/")
++        if os.path.islink(path) or (os.path.exists(path) and
++                not os.path.isfile(os.path.join(path, "system.reg"))):
++            raise SystemExit("lunet-proton-mobile: invalid default template")
++        return not os.path.isdir(path)
+
+@@ -623,9 +627,5 @@
+         with self.dist_lock:
+-            local_env = dict(g_session.env)
+-            if self.missing_default_prefix():
+-                #make default prefix
+-                local_env["WINEPREFIX"] = self.default_pfx_dir
+-                local_env["WINEDEBUG"] = "-all"
+-                g_session.run_proc([self.wine_bin, "wineboot"], local_env)
+-                g_session.run_proc([self.wineserver_bin, "-w"], local_env)
++            if self.missing_default_prefix():
++                from lunet_bootstrap import make_template
++                make_template(self, g_session)
+
+@@ -695,14 +695,3 @@
+                      int(new_proton_min) < int(old_proton_min)):
+-                log("Removing newer prefix")
+-                self.old_machine_guid = get_replace_reg_value(self.prefix_dir + "system.reg", "Software\\\\Microsoft\\\\Cryptography", "MachineGuid")
+-                if old_proton_ver == "3.7" and not file_exists(self.tracked_files_file, follow_symlinks=True):
+-                    #proton 3.7 did not generate tracked_files, so copy it into place first
+-                    try_copy(g_proton.path("proton_3.7_tracked_files"), self.tracked_files_file)
+-                self.remove_tracked_files()
+-                path = self.prefix_dir + "/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher/version.txt"
+-                if file_exists(path, follow_symlinks=False) and os.path.isfile(path):
+-                    os.remove(path)
+-                if file_exists(self.creation_sync_guard, follow_symlinks=False):
+-                    os.remove(self.creation_sync_guard)
+-                return
++                raise SystemExit("lunet-proton-mobile: select the newer Proton for this prefix")
+
+@@ -880,3 +869,3 @@
+                     dst_file = os.path.join(dst_dir, dir_)
+-                    if os.path.islink(src_file) and not file_exists(dst_file, follow_symlinks=True):
++                    if os.path.islink(src_file) and not file_exists(dst_file, follow_symlinks=False):
+                         self.pfx_copy(src_file, dst_file)
+@@ -885,3 +874,3 @@
+                     dst_file = os.path.join(dst_dir, file_)
+-                    if not file_exists(dst_file, follow_symlinks=True):
++                    if not file_exists(dst_file, follow_symlinks=False):
+                         self.pfx_copy(src_file, dst_file)
+@@ -1145,17 +1134,4 @@
+
+-                #copy openvr files into place
+-                makedirs(self.prefix_dir + "/drive_c/vrclient/bin")
+-                try_copy(g_proton.arch_pe_dir("wine", True) + "vrclient.dll", "drive_c/vrclient/bin",
+-                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+-                try_copy(g_proton.arch_pe_dir("wine", False) + "vrclient_x64.dll", "drive_c/vrclient/bin",
+-                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+-
+-                try_copy(g_proton.arch_pe_dir("wine/dxvk", True) + "openvr_api_dxvk.dll", "drive_c/windows/syswow64",
+-                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+-                try_copy(g_proton.arch_pe_dir("wine/dxvk", False) + "openvr_api_dxvk.dll", "drive_c/windows/system32",
+-                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
+-
+-                makedirs(self.prefix_dir + "/drive_c/openxr")
+-                try_copy(g_proton.dist_dir + "share/openxr/wineopenxr64.json", "drive_c/openxr",
+-                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True)
++                # The mobile build has no OpenVR or OpenXR bridge.
++                # Do not remove a previous tool's VR files when switching tools.
+
+@@ -1162,5 +1138,6 @@
+                 #copy contrib dlls
+-                try_copy(g_proton.contrib_dir + "amdxcffx64.dll", "drive_c/windows/system32",
+-                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True,
+-                        optional=True) # redist versions may not have the contrib dir
++                if os.path.isfile(g_proton.contrib_dir + "amdxcffx64.dll"):
++                    try_copy(g_proton.contrib_dir + "amdxcffx64.dll", "drive_c/windows/system32",
++                            prefix=self.prefix_dir, track_file=tracked_files, link_debug=True,
++                            optional=True)
+
+@@ -1223,3 +1200,5 @@
+                 # If they didn't, clean up any stray nvapi DLLs.
+-                if use_nvapi:
++                if not os.path.isdir(g_proton.arch_pe_dir("wine/nvapi", False)):
++                    pass  # Preserve an existing tool's files on non-NVIDIA devices.
++                elif use_nvapi:
+                     try_copy(g_proton.arch_pe_dir("wine/nvapi", False) + "nvapi64.dll", "drive_c/windows/system32",
+@@ -2108,3 +2087,4 @@
+         if platform.machine() == 'aarch64':
+-            self.env.setdefault("FEX_DISKCACHE", "1")
++            from lunet_bootstrap import configure_fex_cache
++            configure_fex_cache(g_proton, self.env)
+             if os.environ.get("SteamGameId", 0) == "1167630": # Teardown

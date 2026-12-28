@@ -1,0 +1,33 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "lunet-host-ui",
+  "description": "Least privilege for the Lunet host window and its pairing approval window: events, own-window control and the whitelisted host commands. No fs, shell, http, clipboard, dialog, notification, os or process.",
+  "windows": ["main", "approval"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-set-focus",
+    "allow-snapshot-get",
+    "allow-clients-list",
+    "allow-pairing-approve",
+    "allow-pairing-reject",
+    "allow-pairing-copy",
+    "allow-folder-open",
+    "allow-session-disconnect",
+    "allow-device-revoke",
+    "allow-settings-get",
+    "allow-settings-set",
+    "allow-settings-migrate",
+    "allow-autostart-set",
+    "allow-host-start",
+    "allow-host-restart",
+    "allow-host-stop",
+    "allow-diag-tail-log",
+    "allow-window-open-approval"
+  ]
+}

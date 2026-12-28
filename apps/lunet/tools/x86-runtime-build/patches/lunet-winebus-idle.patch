@@ -1,0 +1,40 @@
+winebus: Bound idle SDL polling while keeping active rumble and quit events.
+
+Lunet implementation for Wine 11.21 and Valve Wine 957ac7cfa4f5.
+Reference: Kurt Himebauch, DroidDeck-Proton 11-19.9,
+winebus-sleep-between-sdl-checks-without-devices. A timeout leaves
+the SDL event undefined; only inspect event.type after a successful read.
+
+--- a/dlls/winebus.sys/bus_sdl.c
++++ b/dlls/winebus.sys/bus_sdl.c
+@@ -1234,12 +1234,25 @@
+     /* cleanup previously returned event */
+     bus_event_cleanup(result);
+
+-    do
+-    {
++    for (;;)
++    {
++        BOOL active;
++
+         if (bus_event_queue_pop(&event_queue, result)) return STATUS_PENDING;
+-        if (pSDL_WaitEventTimeout(&event, 10) != 0) process_device_event(&event);
+-        else check_all_devices_effects_state();
+-    } while (event.type != quit_event);
++        pthread_mutex_lock(&sdl_cs);
++        active = !list_empty(&device_list);
++        pthread_mutex_unlock(&sdl_cs);
++
++        /* SDL's headless wait polls at 1 kHz. With no controllers there
++         * are no pending force-feedback updates; just watch for hotplug. */
++        if (pSDL_WaitEventTimeout(&event, active ? 10 : 0) > 0)
++        {
++            process_device_event(&event);
++            if (event.type == quit_event) break;
++        }
++        else if (active) check_all_devices_effects_state();
++        else usleep(32000);
++    }
+
+     TRACE("SDL main loop exiting\n");
+     bus_event_queue_destroy(&event_queue);

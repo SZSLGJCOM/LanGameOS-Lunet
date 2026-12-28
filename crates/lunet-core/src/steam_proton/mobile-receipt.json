@@ -1,0 +1,22 @@
+{
+  "current": {
+    "schema": 1,
+    "id": "proton-lunet-mobile-arm64",
+    "version": "11.0-3.2",
+    "manifestSha256": "69767a8b39d7cad02dab7c25b5172561741deb0be9a6fece9133e65148c57a38",
+    "files": 2034,
+    "unpackedBytes": 1167297403,
+    "archiveSha256": "76c93da5c2ac6533f56bf63adcf3371eb46daa28b3087c9017ba8407fa496fd4"
+  },
+  "installedOnly": [
+    {
+      "schema": 1,
+      "id": "proton-lunet-mobile-arm64",
+      "version": "11.0-3.1",
+      "manifestSha256": "b6c5cb7eb9c251a788461c62be2adb58daa8bb5951538bb425db770d79afac27",
+      "files": 2034,
+      "unpackedBytes": 1167292894,
+      "archiveSha256": "7d504d41c82ee6be93d555b271c3f2d3c12abf564cedeaac8e53723d81528dd1"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="language_target">中文</string>
+    <string name="language_switch">Switch interface language to 中文</string>
+    <string name="language_preference">Interface language</string>
+    <string name="language_save_failed">Could not save the language. Please try again.</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_reset">Restore defaults</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_back">Back</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_done">Done</string>
+    <string name="action_continue">Continue</string>
+    <string name="action_custom">Custom</string>
+    <string name="label_and_description">%1$s, %2$s</string>
+    <string name="label_value">%1$s: %2$s</string>
+    <string name="label_detail">%1$s (%2$s)</string>
+    <string name="name_separator">,\u0020</string>
+    <string name="action_and_hint">%1$s. %2$s</string>
+    <string name="error_show_details">View error details</string>
+    <string name="error_details">Error details</string>
+    <string name="error_launch_help">Reopen Lunet and try again. If it still fails to start, check the runtime components.</string>
+</resources>

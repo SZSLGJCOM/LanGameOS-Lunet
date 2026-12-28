@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="saves_config_good_failed">Couldn’t save the working configuration</string>
+    <string name="saves_config_snapshot_failed">Couldn’t save a settings snapshot</string>
+    <string name="saves_point_interrupted">A previous restore was interrupted. Restart this game from your library</string>
+    <string name="saves_point_exit_before_restore">End the running or suspended game before restoring saves</string>
+    <string name="saves_point_previous_prefix">A previous restore was interrupted. Switch back to the previous Wine environment and try again</string>
+    <string name="saves_point_missing_prefix">Can’t find the Wine environment that contains the original saves</string>
+    <string name="saves_point_single_folder">Select a save folder for a single game</string>
+    <string name="saves_point_mismatch">This restore point doesn’t match the selected game, Wine environment or folder</string>
+    <string name="saves_point_invalid_record">Invalid restore point folder record</string>
+    <string name="saves_point_wrong_game">The restore point belongs to a different game</string>
+    <string name="saves_point_clear_failed">Can’t clear the previous restore point request. Check app storage</string>
+    <string name="saves_point_local_changed">The local save folder changed</string>
+    <string name="saves_point_exit_first">End the running or suspended game first</string>
+    <string name="saves_point_prefix_changed">The Wine environment for this game changed. Select the save folder again</string>
+    <string name="saves_point_missing_environment">Can’t find the Wine environment for this game</string>
+    <string name="saves_point_folder_changed">The save folder changed. Select it again</string>
+    <string name="saves_point_invalid_folder">Invalid save folder</string>
+    <string name="saves_point_link">The save folder can’t be a link</string>
+    <string name="saves_point_unlink_first">Unlink the previous save folder first</string>
+    <string name="saves_point_pick_folder">Choose the game’s save folder</string>
+    <string name="saves_point_session_changed">The session changed. No restore point was created</string>
+    <string name="saves_point_linked_missing">Can’t find the linked save folder</string>
+    <string name="saves_point_unsupported">No saves found, or the folder contains unsupported files such as programs or scripts</string>
+    <string name="saves_point_verification">Restore point verification failed</string>
+    <string name="saves_point_missing">No local restore point yet</string>
+    <string name="saves_point_damaged">Damaged restore point</string>
+    <string name="saves_point_changed">The restore point or local saves changed. Review them again</string>
+    <string name="saves_point_not_created">No restore point created. %1$s</string>
+    <string name="saves_point_unlinked">The save folder has been unlinked</string>
+    <string name="saves_point_exit_timeout">Timed out waiting for the game to exit. Create a restore point manually in game settings</string>
+    <plurals name="saves_point_created_toast">
+        <item quantity="one">Local restore point created with %1$d file</item>
+        <item quantity="other">Local restore point created with %1$d files</item>
+    </plurals>
+    <string name="saves_point_retry">Try again in game settings</string>
+    <string name="saves_point_title">Local restore point</string>
+    <string name="saves_point_working">Processing saves. This will continue if you close this window.</string>
+    <string name="saves_point_io_error">Couldn’t read or write saves</string>
+    <string name="saves_point_read_failed">Can’t read the local restore point folder record</string>
+    <string name="saves_point_setup">Set up a local restore point</string>
+    <string name="saves_point_setup_desc">Link a save folder to create a restore point when exiting the game</string>
+    <string name="saves_point_choose">Choose a local save folder</string>
+    <string name="saves_point_choose_desc">Select a save folder used only by this game. Restore points are stored locally and are lost if you clear app data or uninstall Lunet.</string>
+    <string name="saves_point_confirm_folder">Confirm save folder</string>
+    <string name="saves_point_confirm_folder_desc">This only records the folder. You choose when to create or apply a restore point. One restore point is kept per folder.</string>
+    <string name="saves_point_link_folder">Link this folder</string>
+    <string name="saves_point_linked">Save folder linked. Create a restore point here, or save in the game and select “Exit and create restore point” from the game menu.</string>
+    <string name="saves_point_how_to">To keep a restore point on this device, select the game environment, then choose “Set up a local restore point”.</string>
+    <string name="saves_point_review">Review and restore</string>
+    <string name="saves_point_review_desc">Check the saves and matching filenames before restoring</string>
+    <string name="saves_point_create">Create local restore point</string>
+    <string name="saves_point_create_desc">Save in the game and exit first</string>
+    <string name="saves_point_save_copy">Save a copy of current saves</string>
+    <string name="saves_point_replace">Only the latest successful restore point for this folder is kept. This replaces the previous copy and leaves your game saves untouched.</string>
+    <string name="saves_point_confirm_create">Confirm creation</string>
+    <plurals name="saves_point_created">
+        <item quantity="one">Local restore point created with %1$d file.</item>
+        <item quantity="other">Local restore point created with %1$d files.</item>
+    </plurals>
+    <string name="saves_point_unlink">Unlink restore point folder</string>
+    <string name="saves_point_unlink_desc">Keep the restore point. Relink the same folder to use it again</string>
+    <string name="saves_point_folder_unlinked">Folder unlinked</string>
+    <string name="saves_point_review_title">Review local restore point</string>
+    <string name="saves_point_preview">Files: %1$d. Back up and replace: %2$d. Add: %3$d. Other files will stay in place.</string>
+    <string name="saves_point_sync_warning">Auto-sync is on for this game. Restored progress may be uploaded during the next sync.</string>
+    <string name="saves_point_restore">Back up and restore saves</string>
+    <plurals name="saves_point_restored">
+        <item quantity="one">Restored %1$d file. Reopen the game to load your saves.</item>
+        <item quantity="other">Restored %1$d files. Reopen the game to load your saves.</item>
+    </plurals>
+    <string name="saves_point_restore_backup">\nYou can recover the previous local saves in save settings.</string>
+</resources>

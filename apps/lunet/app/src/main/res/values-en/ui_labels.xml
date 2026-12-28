@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_sort_recent">Recently played</string>
+    <string name="library_sort_title">Title</string>
+    <string name="library_sort_favorites">Favorites first</string>
+    <string name="library_layout_covers">Standard covers</string>
+    <string name="library_layout_compact">Compact covers</string>
+    <string name="library_layout_list">List</string>
+    <string name="library_dave">DAVE THE DIVER</string>
+    <string name="session_review_pending">Not rated</string>
+    <string name="session_review_summary">Presented %1$.1f FPS · P95 %2$.1f ms\nLast %3$.1f s · Intervals over 50 ms: %5$d/%4$d</string>
+    <string name="main_quality_at_connect">Video quality will be checked on connection</string>
+    <string name="app_no_error_details">No details provided</string>
+    <string name="arcade_ui_today">Today %1$s</string>
+    <string name="arcade_ui_full_time">MMM d, yyyy HH:mm</string>
+    <string name="arcade_ui_enabled">on</string>
+    <string name="arcade_ui_disabled">off</string>
+</resources>

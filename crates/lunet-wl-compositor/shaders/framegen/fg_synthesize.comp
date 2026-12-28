@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MIT
+// Reconstruct the requested frame at output resolution, preserving stationary HUD pixels.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrev;      // Full-res Prev RGB
+layout(set = 0, binding = 1) uniform sampler2D uCurr;      // Full-res Curr RGB
+layout(set = 0, binding = 2) uniform sampler2D uFlowProj;  // L0: (uv_off_prev.xy, uv_off_curr.xy)
+layout(set = 0, binding = 3) uniform sampler2D uFlowMeta;  // L0: (occ_fwd, occ_bwd, hud_mask, conf)
+layout(std430, set = 0, binding = 4) readonly buffer SceneCutBlock {
+    float mean_diff;
+    float high_diff_fraction;
+    float global_luma_jump;
+    float ncc;
+    uint is_cut;
+    uint frame_seq;
+    uint _pad0;
+    uint _pad1;
+} sc;
+layout(set = 0, binding = 5, rgba8) writeonly uniform image2D uOut;
+
+layout(push_constant) uniform SynthPC {
+    uvec2 out_size;
+    vec2 inv_out_size;
+    float alpha;
+    uint flags; // bit 0: swap R/B on output (only if direct-writing BGRA storage without swizzled view)
+} pc;
+
+// Jimenez / Filmic 5-tap Catmull-Rom reconstruction with anti-ringing neighborhood clamping.
+// Limit the sharpness change between real and interpolated frames.
+vec3 sample_catmull_rom_clamped(sampler2D tex, vec2 uv) {
+    vec2 tex_size = vec2(pc.out_size);
+    vec2 inv_tex = pc.inv_out_size;
+
+    vec2 sample_pos = uv * tex_size;
+    vec2 tc1 = floor(sample_pos - 0.5) + 0.5;
+    vec2 f = sample_pos - tc1;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+
+    vec2 w0 = f2 - 0.5 * (f3 + f);
+    vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    vec2 w3 = 0.5 * (f3 - f2);
+    vec2 w2 = 1.0 - w0 - w1 - w3;
+
+    vec2 w12 = w1 + w2;
+    vec2 offset12 = w2 / max(w12, vec2(1e-4));
+
+    vec2 tc0 = clamp((tc1 - 1.0) * inv_tex, vec2(0.0), vec2(1.0));
+    vec2 tc3 = clamp((tc1 + 2.0) * inv_tex, vec2(0.0), vec2(1.0));
+    vec2 tc12 = clamp((tc1 + offset12) * inv_tex, vec2(0.0), vec2(1.0));
+
+    vec3 c_top = texture(tex, vec2(tc12.x, tc0.y)).rgb;
+    vec3 c_left = texture(tex, vec2(tc0.x, tc12.y)).rgb;
+    vec3 c_mid = texture(tex, vec2(tc12.x, tc12.y)).rgb;
+    vec3 c_right = texture(tex, vec2(tc3.x, tc12.y)).rgb;
+    vec3 c_bot = texture(tex, vec2(tc12.x, tc3.y)).rgb;
+
+    float wt_top = w12.x * w0.y;
+    float wt_left = w0.x * w12.y;
+    float wt_mid = w12.x * w12.y;
+    float wt_right = w3.x * w12.y;
+    float wt_bot = w12.x * w3.y;
+    float wt_sum = wt_top + wt_left + wt_mid + wt_right + wt_bot;
+
+    vec3 result = (c_top * wt_top + c_left * wt_left + c_mid * wt_mid + c_right * wt_right + c_bot * wt_bot)
+        / max(wt_sum, 1e-4);
+
+    // Anti-ringing clamp against local 5-tap envelope (prevents halos on pixel art / crisp text).
+    vec3 c_min = min(c_mid, min(min(c_top, c_bot), min(c_left, c_right)));
+    vec3 c_max = max(c_mid, max(max(c_top, c_bot), max(c_left, c_right)));
+    return clamp(result, c_min, c_max);
+}
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.out_size.x || gid.y >= pc.out_size.y) {
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) * pc.inv_out_size;
+    float t = clamp(pc.alpha, 0.0, 1.0);
+
+    vec3 raw_prev = texture(uPrev, uv).rgb;
+    vec3 raw_curr = texture(uCurr, uv).rgb;
+
+    // Use only the current frame across a scene cut.
+    if (sc.is_cut != 0u) {
+        vec3 cut_out = (t < 0.5) ? raw_prev : raw_curr;
+        if ((pc.flags & 1u) != 0u) {
+            cut_out = cut_out.bgr;
+        }
+        imageStore(uOut, ivec2(gid), vec4(cut_out, 1.0));
+        return;
+    }
+
+    // Avoid blending motion vectors across foreground boundaries.
+    ivec2 l0_size = textureSize(uFlowProj, 0);
+    vec2 l0_pos = uv * vec2(l0_size) - 0.5;
+    ivec2 i0 = clamp(ivec2(floor(l0_pos)), ivec2(0), l0_size - 1);
+    ivec2 i1 = clamp(i0 + ivec2(1), ivec2(0), l0_size - 1);
+    vec4 p00 = texelFetch(uFlowProj, i0, 0);
+    vec4 p10 = texelFetch(uFlowProj, ivec2(i1.x, i0.y), 0);
+    vec4 p01 = texelFetch(uFlowProj, ivec2(i0.x, i1.y), 0);
+    vec4 p11 = texelFetch(uFlowProj, i1, 0);
+    vec4 p_min = min(min(p00, p10), min(p01, p11));
+    vec4 p_max = max(max(p00, p10), max(p01, p11));
+    vec2 mv_span = max((p_max.xy - p_min.xy), (p_max.zw - p_min.zw)) * vec2(pc.out_size);
+    vec4 proj = (max(mv_span.x, mv_span.y) > 1.5)
+        ? texelFetch(uFlowProj, clamp(ivec2(floor(uv * vec2(l0_size))), ivec2(0), l0_size - 1), 0)
+        : texture(uFlowProj, uv);
+
+    vec2 uv_prev = clamp(uv + proj.xy, vec2(0.0), vec2(1.0));
+    vec2 uv_curr = clamp(uv + proj.zw, vec2(0.0), vec2(1.0));
+
+    // Static pixels need no Catmull-Rom reconstruction.
+    float mv_px = (length(proj.xy) + length(proj.zw)) * float(pc.out_size.x);
+    vec3 dc_rgb = abs(raw_prev - raw_curr);
+    float d_c = max(dc_rgb.r, max(dc_rgb.g, dc_rgb.b));
+    if (mv_px <= 0.15 && d_c < 0.015) {
+        vec3 static_out = mix(raw_prev, raw_curr, t);
+        if ((pc.flags & 1u) != 0u) {
+            static_out = static_out.bgr;
+        }
+        imageStore(uOut, ivec2(gid), vec4(static_out, 1.0));
+        return;
+    }
+    vec3 c_prev = (mv_px > 0.25) ? sample_catmull_rom_clamped(uPrev, uv_prev) : texture(uPrev, uv_prev).rgb;
+    vec3 c_curr = (mv_px > 0.25) ? sample_catmull_rom_clamped(uCurr, uv_curr) : texture(uCurr, uv_curr).rgb;
+
+    const vec3 LUMA_W = vec3(0.299, 0.587, 0.114);
+    float y_prev = dot(c_prev, LUMA_W);
+    float y_curr = dot(c_curr, LUMA_W);
+    float adj_luma_diff = max(0.0, abs(y_prev - y_curr) - sc.global_luma_jump * 1.05);
+    vec3 chroma_diff = abs((c_prev - vec3(y_prev)) - (c_curr - vec3(y_curr)));
+    float warp_diff = adj_luma_diff + 0.5 * (chroma_diff.r + chroma_diff.g + chroma_diff.b);
+    float raw_diff = dot(abs(raw_prev - raw_curr), LUMA_W);
+
+    // Sample the masks at both warped endpoints. Prefer the previous frame for
+    // newly covered background and the current one for newly exposed background.
+    vec4 meta_prev = texture(uFlowMeta, uv_prev);
+    vec4 meta_curr = texture(uFlowMeta, uv_curr);
+    float o_prev = max(meta_prev.r, meta_curr.b);
+    float o_curr = max(meta_curr.g, meta_prev.b);
+    vec4 meta_here = texture(uFlowMeta, uv);
+    float hud_l0 = meta_here.b;
+    float conf = meta_here.a;
+
+    // Reject warped samples that land on a stationary overlay, such as a thin crosshair.
+    if (mv_px > 1.5 && warp_diff > 0.10) {
+        vec3 curr_at_uvp = texture(uCurr, uv_prev).rgb;
+        vec3 prev_at_uvc = texture(uPrev, uv_curr).rgb;
+        vec3 dp = abs(c_prev - curr_at_uvp);
+        vec3 dc = abs(c_curr - prev_at_uvc);
+        float static_at_uvp = 1.0 - smoothstep(0.015, 0.045, max(dp.r, max(dp.g, dp.b)));
+        float static_at_uvc = 1.0 - smoothstep(0.015, 0.045, max(dc.r, max(dc.g, dc.b)));
+        o_curr = max(o_curr, static_at_uvp);
+        o_prev = max(o_prev, static_at_uvc);
+    }
+
+    float prefer_prev = o_prev * (1.0 - o_curr);
+    float prefer_curr = o_curr * (1.0 - o_prev);
+    float wp = (1.0 - t) * (1.0 - 0.96 * prefer_curr) + 0.96 * prefer_prev * t;
+    float wc = t * (1.0 - 0.96 * prefer_prev) + 0.96 * prefer_curr * (1.0 - t);
+    float w_norm = wp / max(wp + wc, 1e-5);
+    vec3 warped = mix(c_curr, c_prev, w_norm);
+
+    // Increase confidence when only one endpoint is occluded.
+    float asym_certainty = smoothstep(0.15, 0.80, max(prefer_prev, prefer_curr));
+    float match_trust = 1.0 - smoothstep(0.08, 0.28, warp_diff);
+    float warp_trust = clamp(max(asym_certainty, conf * match_trust), 0.0, 1.0);
+
+    // When both sides disagree, fall back to the nearer real frame.
+    vec3 fallback = (raw_diff < 0.045)
+        ? mix(raw_prev, raw_curr, t)
+        : ((t < 0.5) ? raw_prev : raw_curr);
+    vec3 synth_rgb = mix(fallback, warped, warp_trust);
+
+    // Full-resolution decoupled HUD/UI/subtitle/crosshair restoration:
+    // Only probe 4-neighbor full-res edges when a static pixel actually overlaps a moving region
+    // (mv_px > 0.30 || hud_l0 > 0.15) — avoids 8 redundant full-res reads on already-static scenes.
+    float hud_lock = 0.0;
+    if (d_c < 0.022 && (mv_px > 0.30 || hud_l0 > 0.15)) {
+        float fullres_static = 1.0 - smoothstep(0.008, 0.022, d_c);
+        float low_motion = 1.0 - smoothstep(0.40, 1.20, mv_px);
+        vec2 dx = vec2(pc.inv_out_size.x, 0.0);
+        vec2 dy = vec2(0.0, pc.inv_out_size.y);
+        vec2 noffs[4] = vec2[4](dx, -dx, dy, -dy);
+        float static_nbrs = 0.0;
+        float edge_contrast = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            vec2 nuv = clamp(uv + noffs[i], vec2(0.0), vec2(1.0));
+            vec3 np = texture(uPrev, nuv).rgb;
+            vec3 nc = texture(uCurr, nuv).rgb;
+            vec3 nd = abs(np - nc);
+            float nd_max = max(nd.r, max(nd.g, nd.b));
+            static_nbrs += 1.0 - smoothstep(0.010, 0.024, nd_max);
+            vec3 ec_p = abs(raw_prev - np);
+            vec3 ec_c = abs(raw_curr - nc);
+            float e_p = max(ec_p.r, max(ec_p.g, ec_p.b));
+            float e_c = max(ec_c.r, max(ec_c.g, ec_c.b));
+            edge_contrast = max(edge_contrast, min(e_p, e_c));
+        }
+        // Connected static UI region (solid bar interior: >= 3.4 static neighbors) OR
+        // crisp static UI stroke/border/crosshair (>= 1.8 static neighbors + high edge contrast).
+        float ui_interior = smoothstep(3.1, 3.7, static_nbrs);
+        float ui_stroke = smoothstep(1.5, 2.0, static_nbrs) * smoothstep(0.10, 0.22, edge_contrast);
+        float ui_l0 = smoothstep(0.28, 0.62, hud_l0);
+        hud_lock = clamp(fullres_static * max(max(ui_interior, ui_stroke), max(ui_l0, low_motion)), 0.0, 1.0);
+    }
+    vec3 final_rgb = mix(synth_rgb, mix(raw_prev, raw_curr, t), hud_lock);
+
+    if ((pc.flags & 1u) != 0u) {
+        final_rgb = final_rgb.bgr;
+    }
+    imageStore(uOut, ivec2(gid), vec4(final_rgb, 1.0));
+}

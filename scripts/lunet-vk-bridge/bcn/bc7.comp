@@ -1,0 +1,331 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * Clean-room GPU Compute BC7 (UNORM & SRGB) texture decoder
+ * per the Khronos Data Format / ARB_texture_compression_bptc Specification.
+ *
+ * Supports all 8 modes (0..7), 1/2/3-subset partitions (all 64 entries),
+ * anchor indices, unique & shared P-bits, channel rotation, index selection,
+ * and exact 6-bit fixed-point interpolation weights.
+ *
+ * Decodes 1 4x4 block per invocation and stores RGBA8 texels via imageStore().
+ */
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer SrcBuf {
+    uint words[];
+} srcBuf;
+
+layout(set = 0, binding = 1, rgba8) writeonly uniform image2D uOutImg;
+
+layout(push_constant) uniform PushConstants {
+    uint srcByteOffset;
+    uint rowStrideBlocks;
+    int  dstOffX;
+    int  dstOffY;
+    uint widthTexels;
+    uint heightTexels;
+    uint modeFlags;
+} pc;
+
+/* Khronos Table.P2: 64 two-subset partitions, 1 bit per texel. */
+const uint kPart2[64] = uint[64](
+    0xCCCCu, 0x8888u, 0xEEEEu, 0xECC8u, 0xC880u, 0xFEECu, 0xFEC8u, 0xEC80u,
+    0xC800u, 0xFFECu, 0xFE80u, 0xE800u, 0xFFE8u, 0xFF00u, 0xFFF0u, 0xF000u,
+    0xF710u, 0x008Eu, 0x7100u, 0x08CEu, 0x008Cu, 0x7310u, 0x3100u, 0x8CCEu,
+    0x088Cu, 0x3110u, 0x6666u, 0x366Cu, 0x17E8u, 0x0FF0u, 0x718Eu, 0x399Cu,
+    0xAAAAu, 0xF0F0u, 0x5A5Au, 0x33CCu, 0x3C3Cu, 0x55AAu, 0x9696u, 0xA55Au,
+    0x73CEu, 0x13C8u, 0x324Cu, 0x3BDCu, 0x6996u, 0xC33Cu, 0x9966u, 0x0660u,
+    0x0272u, 0x04E4u, 0x4E40u, 0x2720u, 0xC936u, 0x936Cu, 0x39C6u, 0x639Cu,
+    0x9336u, 0x9CC6u, 0x817Eu, 0xE718u, 0xCCF0u, 0x0FCCu, 0x7744u, 0xEE22u
+);
+
+/* Khronos Table.P3: 64 three-subset partitions, 2 bits per texel. */
+const uint kPart3[64] = uint[64](
+    0xAA685050u, 0x6A5A5040u, 0x5A5A4200u, 0x5450A0A8u,
+    0xA5A50000u, 0xA0A05050u, 0x5555A0A0u, 0x5A5A5050u,
+    0xAA550000u, 0xAA555500u, 0xAAAA5500u, 0x90909090u,
+    0x94949494u, 0xA4A4A4A4u, 0xA9A59450u, 0x2A0A4250u,
+    0xA5945040u, 0x0A425054u, 0xA5A5A500u, 0x55A0A0A0u,
+    0xA8A85454u, 0x6A6A4040u, 0xA4A45000u, 0x1A1A0500u,
+    0x0050A4A4u, 0xAAA59090u, 0x14696914u, 0x69691400u,
+    0xA08585A0u, 0xAA821414u, 0x50A4A450u, 0x6A5A0200u,
+    0xA9A58000u, 0x5090A0A8u, 0xA8A09050u, 0x24242424u,
+    0x00AA5500u, 0x24924924u, 0x24499224u, 0x50A50A50u,
+    0x500AA550u, 0xAAAA4444u, 0x66660000u, 0xA5A0A5A0u,
+    0x50A050A0u, 0x69286928u, 0x44AAAA44u, 0x66666600u,
+    0xAA444444u, 0x54A854A8u, 0x95809580u, 0x96969600u,
+    0xA85454A8u, 0x80959580u, 0xAA141414u, 0x96960000u,
+    0xAAAA1414u, 0xA05050A0u, 0xA0A5A5A0u, 0x96000000u,
+    0x40804080u, 0xA9A8A9A8u, 0xAAAAAA44u, 0x2A4A5254u
+);
+
+/* Khronos Table.A2: subset 1 anchor index for 2-subset partitions. */
+const uint kAnchor2[64] = uint[64](
+    15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u,
+    15u,  2u,  8u,  2u,  2u,  8u,  8u, 15u,  2u,  8u,  2u,  2u,  8u,  8u,  2u,  2u,
+    15u, 15u,  6u,  8u,  2u,  8u, 15u, 15u,  2u,  8u,  2u,  2u,  2u, 15u, 15u,  6u,
+     6u,  2u,  6u,  8u, 15u, 15u,  2u,  2u, 15u, 15u, 15u, 15u, 15u,  2u,  2u, 15u
+);
+
+/* Khronos Table.A3a: subset 1 anchor index for 3-subset partitions. */
+const uint kAnchor3a[64] = uint[64](
+     3u,  3u, 15u, 15u,  8u,  3u, 15u, 15u,  8u,  8u,  6u,  6u,  6u,  5u,  3u,  3u,
+     3u,  3u,  8u, 15u,  3u,  3u,  6u, 10u,  5u,  8u,  8u,  6u,  8u,  5u, 15u, 15u,
+     8u, 15u,  3u,  5u,  6u, 10u,  8u, 15u, 15u,  3u, 15u,  5u, 15u, 15u, 15u, 15u,
+     3u, 15u,  5u,  5u,  5u,  8u,  5u, 10u,  5u, 10u,  8u, 13u, 15u, 12u,  3u,  3u
+);
+
+/* Khronos Table.A3b: subset 2 anchor index for 3-subset partitions. */
+const uint kAnchor3b[64] = uint[64](
+    15u,  8u,  8u,  3u, 15u, 15u,  3u,  8u, 15u, 15u, 15u, 15u, 15u, 15u, 15u,  8u,
+    15u,  8u, 15u,  3u, 15u,  8u, 15u,  8u,  3u, 15u,  6u, 10u, 15u, 15u, 10u,  8u,
+    15u,  3u, 15u, 10u, 10u,  8u,  9u, 10u,  6u, 15u,  8u, 15u,  3u,  6u,  6u,  8u,
+    15u,  3u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u, 15u,  3u, 15u, 15u,  8u
+);
+
+/* Khronos Table.M per-mode descriptors packed into 1 uint per mode. */
+const uint kModeDesc[8] = uint[8](
+    (3u) | (4u << 3u) | (4u << 10u) | (1u << 18u) | (3u << 20u),
+    (2u) | (6u << 3u) | (6u << 10u) | (1u << 19u) | (3u << 20u),
+    (3u) | (6u << 3u) | (5u << 10u) | (2u << 20u),
+    (2u) | (6u << 3u) | (7u << 10u) | (1u << 18u) | (2u << 20u),
+    (1u) | (2u << 7u) | (1u << 9u) | (5u << 10u) | (6u << 14u) | (2u << 20u) | (3u << 24u),
+    (1u) | (2u << 7u) | (7u << 10u) | (8u << 14u) | (2u << 20u) | (2u << 24u),
+    (1u) | (7u << 10u) | (7u << 14u) | (1u << 18u) | (4u << 20u),
+    (2u) | (6u << 3u) | (5u << 10u) | (5u << 14u) | (1u << 18u) | (2u << 20u)
+);
+
+uint getWord(uvec4 blk, uint idx) {
+    return (idx == 0u) ? blk.x : ((idx == 1u) ? blk.y : ((idx == 2u) ? blk.z : blk.w));
+}
+
+uint readBits(uvec4 blk, inout uint bitPos, uint numBits) {
+    if (numBits == 0u) {
+        return 0u;
+    }
+    uint wordIdx = bitPos >> 5u;
+    uint bitOff  = bitPos & 31u;
+    uint mask    = (1u << numBits) - 1u;
+    uint lo      = getWord(blk, wordIdx) >> bitOff;
+    uint val;
+    if (bitOff + numBits <= 32u) {
+        val = lo & mask;
+    } else {
+        uint hi = getWord(blk, wordIdx + 1u) << (32u - bitOff);
+        val = (lo | hi) & mask;
+    }
+    bitPos += numBits;
+    return val;
+}
+
+uint expandTo8(uint val, uint totalBits) {
+    /* totalBits is always in [5..8] across all BC7 modes. */
+    uint shift = 8u - totalBits;
+    return (val << shift) | (val >> (totalBits - shift));
+}
+
+/* Exact Khronos 6-bit interpolation weights (packed in immediate constants). */
+uint lookupWeight(uint idxBits, uint idx) {
+    if (idxBits == 2u) {
+        return (0x402B1500u >> (idx * 8u)) & 0xFFu;
+    } else if (idxBits == 3u) {
+        uint w = (idx < 4u) ? 0x1B120900u : 0x40372E25u;
+        return (w >> ((idx & 3u) * 8u)) & 0xFFu;
+    } else {
+        uint q = idx >> 2u;
+        uint w = (q == 0u) ? 0x0D090400u
+               : ((q == 1u) ? 0x1E1A1511u
+               : ((q == 2u) ? 0x2F2B2622u : 0x403C3733u));
+        return (w >> ((idx & 3u) * 8u)) & 0xFFu;
+    }
+}
+
+void main() {
+    uint bx = gl_GlobalInvocationID.x;
+    uint by = gl_GlobalInvocationID.y;
+    uint blocksX = (pc.widthTexels + 3u) >> 2u;
+    uint blocksY = (pc.heightTexels + 3u) >> 2u;
+    if (bx >= blocksX || by >= blocksY) {
+        return;
+    }
+
+    uint baseWord = (pc.srcByteOffset >> 2u) + (by * pc.rowStrideBlocks + bx) * 4u;
+    uvec4 blk = uvec4(
+        srcBuf.words[baseWord + 0u],
+        srcBuf.words[baseWord + 1u],
+        srcBuf.words[baseWord + 2u],
+        srcBuf.words[baseWord + 3u]
+    );
+
+    uint baseX = bx * 4u;
+    uint baseY = by * 4u;
+
+    /* Reserved mode (low 8 bits == 0) decodes to (0, 0, 0, 0) per Khronos spec. */
+    uint modeByte = blk.x & 0xFFu;
+    if (modeByte == 0u) {
+        for (uint dy = 0u; dy < 4u; dy++) {
+            uint ly = baseY + dy;
+            if (ly >= pc.heightTexels) break;
+            int dstY = pc.dstOffY + int(ly);
+            for (uint dx = 0u; dx < 4u; dx++) {
+                uint lx = baseX + dx;
+                if (lx >= pc.widthTexels) break;
+                imageStore(uOutImg, ivec2(pc.dstOffX + int(lx), dstY), vec4(0.0));
+            }
+        }
+        return;
+    }
+
+    uint mode   = uint(findLSB(modeByte));
+    uint bitPos = mode + 1u;
+
+    uint desc   = kModeDesc[mode];
+    uint ns     = desc & 7u;
+    uint pb     = (desc >> 3u) & 15u;
+    uint rb     = (desc >> 7u) & 3u;
+    uint isb    = (desc >> 9u) & 1u;
+    uint cb     = (desc >> 10u) & 15u;
+    uint ab     = (desc >> 14u) & 15u;
+    uint epb    = (desc >> 18u) & 1u;
+    uint spb    = (desc >> 19u) & 1u;
+    uint ib1    = (desc >> 20u) & 15u;
+    uint ib2    = (desc >> 24u) & 7u;
+
+    uint partId = readBits(blk, bitPos, pb);
+    uint rot    = readBits(blk, bitPos, rb);
+    uint idxSel = readBits(blk, bitPos, isb);
+
+    uint numEp = ns * 2u;
+    uint ep[6];
+    for (uint i = 0u; i < 6u; i++) {
+        ep[i] = 0xFF000000u; /* default alpha = 255 */
+    }
+
+    /* Channel-major endpoint storage packed into 6 uints (RGBA8 in bytes 0..3). */
+    for (uint i = 0u; i < numEp; i++) {
+        ep[i] = readBits(blk, bitPos, cb);
+    }
+    for (uint i = 0u; i < numEp; i++) {
+        ep[i] |= readBits(blk, bitPos, cb) << 8u;
+    }
+    for (uint i = 0u; i < numEp; i++) {
+        ep[i] |= readBits(blk, bitPos, cb) << 16u;
+    }
+    if (ab > 0u) {
+        for (uint i = 0u; i < numEp; i++) {
+            ep[i] |= readBits(blk, bitPos, ab) << 24u;
+        }
+    }
+
+    uint cTotal = cb + epb + spb;
+    uint aTotal = (ab > 0u) ? (ab + epb + spb) : 0u;
+
+    if (epb != 0u) {
+        for (uint i = 0u; i < numEp; i++) {
+            uint pbit = readBits(blk, bitPos, 1u);
+            uint p = ep[i];
+            uint r = expandTo8(((p & 0xFFu) << 1u) | pbit, cTotal);
+            uint g = expandTo8((((p >> 8u) & 0xFFu) << 1u) | pbit, cTotal);
+            uint b = expandTo8((((p >> 16u) & 0xFFu) << 1u) | pbit, cTotal);
+            uint a = (ab > 0u) ? expandTo8((((p >> 24u) & 0xFFu) << 1u) | pbit, aTotal) : 255u;
+            ep[i] = r | (g << 8u) | (b << 16u) | (a << 24u);
+        }
+    } else if (spb != 0u) {
+        for (uint s = 0u; s < ns; s++) {
+            uint pbit = readBits(blk, bitPos, 1u);
+            for (uint j = 0u; j < 2u; j++) {
+                uint idx = s * 2u + j;
+                uint p = ep[idx];
+                uint r = expandTo8(((p & 0xFFu) << 1u) | pbit, cTotal);
+                uint g = expandTo8((((p >> 8u) & 0xFFu) << 1u) | pbit, cTotal);
+                uint b = expandTo8((((p >> 16u) & 0xFFu) << 1u) | pbit, cTotal);
+                ep[idx] = r | (g << 8u) | (b << 16u) | 0xFF000000u;
+            }
+        }
+    } else {
+        for (uint i = 0u; i < numEp; i++) {
+            uint p = ep[i];
+            uint r = expandTo8(p & 0xFFu, cTotal);
+            uint g = expandTo8((p >> 8u) & 0xFFu, cTotal);
+            uint b = expandTo8((p >> 16u) & 0xFFu, cTotal);
+            uint a = (ab > 0u) ? expandTo8((p >> 24u) & 0xFFu, aTotal) : 255u;
+            ep[i] = r | (g << 8u) | (b << 16u) | (a << 24u);
+        }
+    }
+
+    uint partBits = 0u;
+    uint anchor1 = 99u;
+    uint anchor2 = 99u;
+    if (ns == 2u) {
+        partBits = kPart2[partId];
+        anchor1 = kAnchor2[partId];
+    } else if (ns == 3u) {
+        partBits = kPart3[partId];
+        anchor1 = kAnchor3a[partId];
+        anchor2 = kAnchor3b[partId];
+    }
+
+    uint idx1Pos = bitPos;
+    uint idx2Pos = bitPos + (16u * ib1 - 1u);
+
+    for (uint texIdx = 0u; texIdx < 16u; texIdx++) {
+        bool isAnchor = (texIdx == 0u) || (texIdx == anchor1) || (texIdx == anchor2);
+        uint nBits1 = isAnchor ? (ib1 - 1u) : ib1;
+        uint idx1 = readBits(blk, idx1Pos, nBits1);
+
+        uint idx2 = 0u;
+        if (ib2 > 0u) {
+            uint nBits2 = (texIdx == 0u) ? (ib2 - 1u) : ib2;
+            idx2 = readBits(blk, idx2Pos, nBits2);
+        }
+
+        uint dx = texIdx & 3u;
+        uint dy = texIdx >> 2u;
+        uint lx = baseX + dx;
+        uint ly = baseY + dy;
+        if (lx >= pc.widthTexels || ly >= pc.heightTexels) {
+            continue;
+        }
+
+        uint subset = 0u;
+        if (ns == 2u) {
+            subset = (partBits >> texIdx) & 1u;
+        } else if (ns == 3u) {
+            subset = (partBits >> (texIdx * 2u)) & 3u;
+        }
+
+        uint cw;
+        uint aw;
+        if (ib2 == 0u) {
+            cw = lookupWeight(ib1, idx1);
+            aw = cw;
+        } else if (idxSel == 0u) {
+            cw = lookupWeight(ib1, idx1);
+            aw = lookupWeight(ib2, idx2);
+        } else {
+            cw = lookupWeight(ib2, idx2);
+            aw = lookupWeight(ib1, idx1);
+        }
+
+        uint p0 = ep[subset * 2u];
+        uint p1 = ep[subset * 2u + 1u];
+
+        uint r = ((64u - cw) * (p0 & 0xFFu)          + cw * (p1 & 0xFFu)          + 32u) >> 6u;
+        uint g = ((64u - cw) * ((p0 >> 8u) & 0xFFu)  + cw * ((p1 >> 8u) & 0xFFu)  + 32u) >> 6u;
+        uint b = ((64u - cw) * ((p0 >> 16u) & 0xFFu) + cw * ((p1 >> 16u) & 0xFFu) + 32u) >> 6u;
+        uint a = ((64u - aw) * ((p0 >> 24u) & 0xFFu) + aw * ((p1 >> 24u) & 0xFFu) + 32u) >> 6u;
+
+        if (rot == 1u) {
+            uint t = r; r = a; a = t;
+        } else if (rot == 2u) {
+            uint t = g; g = a; a = t;
+        } else if (rot == 3u) {
+            uint t = b; b = a; a = t;
+        }
+
+        vec4 outColor = vec4(float(r), float(g), float(b), float(a)) / 255.0;
+        imageStore(uOutImg, ivec2(pc.dstOffX + int(lx), pc.dstOffY + int(ly)), outColor);
+    }
+}

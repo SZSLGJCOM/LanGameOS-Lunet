@@ -1,0 +1,21 @@
+[package]
+name = "lgemu-cps3"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Explicitly mapped CPS-3 local core with ROM-bound persistent state for LanGame OS"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+arcade-chd-media = { path = "../arcade-chd-media" }
+arcade-set-media = { path = "../arcade-set-media" }
+lgemu-sh2 = { path = "../lgemu-sh2" }
+langameos-codec = { path = "../langameos-codec" }
+
+[dev-dependencies]
+sha2.workspace = true
+zip.workspace = true

@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+// Build the first two flow levels. Pack luma, chroma and local contrast into RGBA8
+// so edges between equally bright colors can still guide the flow search.
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, rgba8) writeonly uniform image2D uL0;
+layout(set = 0, binding = 2, rgba8) writeonly uniform image2D uL1;
+
+layout(push_constant) uniform PyrInitPC {
+    uvec2 dst0_size;
+    uvec2 dst1_size;
+} pc;
+
+shared vec4 s_tile[16][16];
+
+vec3 rgb_to_ycbcr(vec3 c) {
+    float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float cb = clamp(0.5 + 0.5389 * (c.b - y), 0.0, 1.0);
+    float cr = clamp(0.5 + 0.6350 * (c.r - y), 0.0, 1.0);
+    return vec3(y, cb, cr);
+}
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    uvec2 lid = gl_LocalInvocationID.xy;
+
+    vec4 val0 = vec4(0.0, 0.5, 0.5, 0.0);
+    if (gid.x < pc.dst0_size.x && gid.y < pc.dst0_size.y) {
+        vec2 inv0 = 1.0 / vec2(pc.dst0_size);
+        vec2 uv_center = (vec2(gid) + 0.5) * inv0;
+        vec2 q = inv0 * 0.25;
+        vec3 tl = rgb_to_ycbcr(texture(uSrc, clamp(uv_center + vec2(-q.x, -q.y), vec2(0.0), vec2(1.0))).rgb);
+        vec3 tr = rgb_to_ycbcr(texture(uSrc, clamp(uv_center + vec2( q.x, -q.y), vec2(0.0), vec2(1.0))).rgb);
+        vec3 bl = rgb_to_ycbcr(texture(uSrc, clamp(uv_center + vec2(-q.x,  q.y), vec2(0.0), vec2(1.0))).rgb);
+        vec3 br = rgb_to_ycbcr(texture(uSrc, clamp(uv_center + vec2( q.x,  q.y), vec2(0.0), vec2(1.0))).rgb);
+
+        vec3 avg = 0.25 * (tl + tr + bl + br);
+        // Combined luma + chroma edge magnitude detects isoluminant character/UI silhouettes.
+        vec3 gx = (tr + br) - (tl + bl);
+        vec3 gy = (bl + br) - (tl + tr);
+        float grad = min(sqrt(dot(gx, gx) + dot(gy, gy)) * 0.5, 1.0);
+        val0 = vec4(avg, grad);
+        imageStore(uL0, ivec2(gid), val0);
+    }
+
+    s_tile[lid.y][lid.x] = val0;
+    barrier();
+
+    if ((lid.x & 1u) == 0u && (lid.y & 1u) == 0u) {
+        uvec2 gid1 = gid >> 1u;
+        if (gid1.x < pc.dst1_size.x && gid1.y < pc.dst1_size.y) {
+            vec4 a = s_tile[lid.y][lid.x];
+            vec4 b = s_tile[lid.y][min(lid.x + 1u, 15u)];
+            vec4 c = s_tile[min(lid.y + 1u, 15u)][lid.x];
+            vec4 d = s_tile[min(lid.y + 1u, 15u)][min(lid.x + 1u, 15u)];
+            vec3 avg1 = 0.25 * (a.rgb + b.rgb + c.rgb + d.rgb);
+            vec3 gx1 = (b.rgb + d.rgb) - (a.rgb + c.rgb);
+            vec3 gy1 = (c.rgb + d.rgb) - (a.rgb + b.rgb);
+            float g1 = max(0.25 * (a.a + b.a + c.a + d.a), min(sqrt(dot(gx1, gx1) + dot(gy1, gy1)) * 0.5, 1.0));
+            imageStore(uL1, ivec2(gid1), vec4(avg1, g1));
+        }
+    }
+}

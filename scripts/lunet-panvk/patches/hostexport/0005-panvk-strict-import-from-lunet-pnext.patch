@@ -1,0 +1,49 @@
+From: Grok Bot
+Subject: [PATCH 5/6] panvk: force strict import from lunet host-export pNext
+
+Missing header_align/body_offset or ExplicitCreateInfo fails image init;
+never silently use 128.
+
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -32,6 +32,7 @@
+ #include "vk_log.h"
+ #include "vk_object.h"
+ #include "vk_util.h"
++#include "wsi_common_lunet_host_export.h"
+ 
+ 
+ static enum mali_texture_dimension
+@@ -580,8 +581,21 @@
+       }
+    }
+ 
++   const VkLunetHostExportImageCreateInfo *lunet_info =
++      vk_find_lunet_host_export_image(pCreateInfo->pNext);
++   if (lunet_info) {
++      /* Missing protocol fields must never reach pan_mod and must never
++       * silently become Mesa's default 128-byte header_align.
++       */
++      if (lunet_info->header_align == 0 || lunet_info->body_offset == 0 ||
++          !explicit_info) {
++         return panvk_error(image->vk.base.device,
++                            VK_ERROR_INITIALIZATION_FAILED);
++      }
++   }
++
+    /* initialize plane layout */
+-   const bool use_strict_import = strict_import(image);
++   const bool use_strict_import = strict_import(image) || lunet_info != NULL;
+    struct pan_image_layout_constraints plane_layout = {
+       .offset_B = 0,
+    };
+@@ -592,6 +606,8 @@
+             .wsi_row_pitch_B = explicit_info->pPlaneLayouts[plane].rowPitch,
+             .wsi_array_pitch_B = explicit_info->pPlaneLayouts[plane].arrayPitch,
+             .strict = use_strict_import,
++            .header_align_B = lunet_info ? lunet_info->header_align : 0,
++            .body_offset_B = lunet_info ? lunet_info->body_offset : 0,
+          };
+       }
+ 

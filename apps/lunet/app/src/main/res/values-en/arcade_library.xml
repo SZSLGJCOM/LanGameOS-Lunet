@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_library_title">Arcade games</string>
+    <string name="arcade_library_start">Play</string>
+    <string name="arcade_library_empty">Select one or more ZIP or LGARC files. No extraction needed.</string>
+    <string name="arcade_library_import">Import games</string>
+    <string name="arcade_library_help">How to import</string>
+    <string name="arcade_library_games">Game files</string>
+    <string name="arcade_library_games_hint">Select complete arcade ZIP or LGARC files. Keep the original names and leave them compressed. Lunet checks each file and saves a copy.</string>
+    <string name="arcade_library_firmware">Firmware</string>
+    <string name="arcade_library_firmware_hint">If a game needs firmware, import it first or select it with the game. Supply your own games and firmware. Lunet does not include them.</string>
+    <string name="arcade_library_qsound">For CPS-2, import qsound.zip or dl-1425.bin.</string>
+    <string name="arcade_library_neogeo">For Neo Geo, import neogeo.zip or aes.zip.</string>
+    <string name="arcade_library_pgm">For PGM, import pgm.zip. The engine must also support the game version.</string>
+    <string name="arcade_library_loading">Loading library…</string>
+    <string name="arcade_library_copying">Copying and checking files…</string>
+    <string name="arcade_library_description">%1$s · Players: %2$d · Buttons: %3$d · %4$s</string>
+    <string name="arcade_library_controls">Players: %1$d · Buttons: %2$d</string>
+    <string name="arcade_library_play">Play %1$s, %2$s</string>
+    <string name="arcade_library_picker_error">Cannot open files. Enable the system file picker.</string>
+    <string name="arcade_library_unreadable">Cannot read the file. Check access permissions and try again.</string>
+    <string name="arcade_library_load_error">Cannot read the arcade library. Check device storage.</string>
+    <string name="arcade_library_core_error">The arcade engine could not load. Check your Lunet installation.</string>
+    <string name="arcade_library_new_games">Games added: %1$d</string>
+    <string name="arcade_library_new_firmware">Firmware files added: %1$d</string>
+    <string name="arcade_library_duplicates">Already in library: %1$d</string>
+    <string name="arcade_library_issues">Not imported: %1$d. View reasons</string>
+    <string name="arcade_library_problem_title">Files not imported</string>
+    <string name="arcade_library_problem_hint">For missing files, check the game archive and firmware. If storage is low, free up some space.</string>
+</resources>

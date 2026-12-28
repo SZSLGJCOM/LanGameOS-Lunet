@@ -1,0 +1,33 @@
+From: Lunet series refresh for 0001+profile combination
+Subject: [PATCH] zb: refresh 016 and csf-v11/233 panvk_wsi.c hunk coordinates after 0001
+
+0001 adds one line via kbase-common/006 (.extra_xwayland_image).
+That shifts wsi/016 panvk_wsi.c hunk #2 (106/551 -> 107/552) and,
+after 016 applies, csf-v11/233 after panvk_wsi_finish (572/572 -> 573/573).
+Semantic payloads unchanged. Required for apply-patches.sh strict zero-offset/fuzz.
+
+diff --git a/patches/csf-v11/233-panvk-fps-log-present-counter.patch b/patches/csf-v11/233-panvk-fps-log-present-counter.patch
+--- a/patches/csf-v11/233-panvk-fps-log-present-counter.patch
++++ b/patches/csf-v11/233-panvk-fps-log-present-counter.patch
+@@ -66,7 +66,7 @@
+ index e4850024..ef75f77d 100644
+ --- a/src/panfrost/vulkan/panvk_wsi.c
+ +++ b/src/panfrost/vulkan/panvk_wsi.c
+-@@ -572,3 +572,280 @@ panvk_wsi_finish(struct panvk_physical_device *physical_device)
++@@ -573,3 +573,280 @@ panvk_wsi_finish(struct panvk_physical_device *physical_device)
+     physical_device->vk.wsi_device = NULL;
+     wsi_device_finish(&physical_device->wsi_device, &instance->vk.alloc);
+  }
+
+diff --git a/patches/wsi/016-android-surface-swapchain.patch b/patches/wsi/016-android-surface-swapchain.patch
+--- a/patches/wsi/016-android-surface-swapchain.patch
++++ b/patches/wsi/016-android-surface-swapchain.patch
+@@ -498,7 +498,7 @@
+  VkResult
+  panvk_wsi_init(struct panvk_physical_device *physical_device)
+  {
+-@@ -106,6 +551,10 @@
++@@ -107,6 +552,10 @@
+  
+     physical_device->vk.wsi_device = &physical_device->wsi_device;
+  

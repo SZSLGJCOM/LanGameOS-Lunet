@@ -1,0 +1,38 @@
+From: Lunet series fix for kbase ring deferred-sync wait
+Subject: [PATCH] mesa/panvk/kbase: wait deferred syncs before ring cross-subqueue waits
+
+0002 already waits DEFERRED_SYNC before SYNC_WAITs emitted inside a
+command stream (instr waits, desc ringbuf reserve, prerast tokens).
+The kbase userspace ring wrapper was missed: each ring entry may
+cs_sync64_wait on another subqueue's seqno, and the previous entry
+signals its own seqno with a deferred SYNC_ADD64. On kbase each
+subqueue is a separate CSG, so a deferred signal still pending when
+the stream blocks in SYNC_WAIT is not sent.
+
+Wait SB_ID(DEFERRED_SYNC) before those cross-subqueue waits, matching
+0002. kbase ring path only.
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -572,6 +572,22 @@
+    uint64_t seqno_addr = kbase_subqueue_seqno_dev_addr(queue, subqueue);
+    uint64_t target_seqno = subq->kbase.emitted_jobs + 1;
+ 
++   /* Same kbase CSG rule as 0002 (panvk_kbase_wait_deferred_syncs): a
++    * deferred signal still pending when this stream blocks in a
++    * SYNC_WAIT on another subqueue is not sent.  The previous ring
++    * entry's completion is a deferred SYNC_ADD64 on DEFERRED_SYNC. */
++   if (wait_seqnos) {
++      bool wait_other = false;
++
++      for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++) {
++         if (wait_seqnos[i] && i != subqueue)
++            wait_other = true;
++      }
++
++      if (wait_other)
++         cs_wait_slot(&b, SB_ID(DEFERRED_SYNC));
++   }
++
+    for (uint32_t i = 0; wait_seqnos && i < PANVK_SUBQUEUE_COUNT; i++) {
+       if (!wait_seqnos[i])
+          continue;

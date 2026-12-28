@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="saves_transfer_busy">A game or save transfer is in progress. Try again when it finishes</string>
+    <string name="saves_transfer_mismatch">The save source or game does not match</string>
+    <string name="saves_transfer_scope">Only game saves in the Wine user folder can be imported</string>
+    <string name="saves_transfer_one_folder">Each archive can contain only one selected save folder</string>
+    <string name="saves_archive_too_many_files">Too many save files</string>
+    <string name="saves_archive_invalid_path">Backup stopped. The save path is too long or contains unsupported characters</string>
+    <string name="saves_archive_read_failed">Backup stopped. Couldn’t read the save folder</string>
+    <string name="saves_archive_unsafe_path">Unsafe save path</string>
+    <string name="saves_archive_invalid_manifest">The save manifest is invalid or the total exceeds 2 GiB</string>
+    <string name="saves_archive_export_changed">Files changed before export</string>
+    <string name="saves_archive_not_supported">This isn’t a Lunet save archive</string>
+    <string name="saves_archive_manifest_too_large">The manifest is too large</string>
+    <string name="saves_archive_staging_not_empty">The temporary save folder isn’t empty</string>
+    <string name="saves_archive_unrecognized">Unrecognized manifest</string>
+    <string name="saves_archive_too_large">The save archive exceeds 2 GiB</string>
+    <string name="saves_archive_extra">Unexpected content in the save archive</string>
+    <string name="saves_archive_duplicates">The archive contains duplicate files or files missing from the manifest</string>
+    <string name="saves_archive_unsafe_entry">The archive contains an unsafe path</string>
+    <string name="saves_archive_integrity">File verification failed for %1$s</string>
+    <plurals name="saves_archive_incomplete">
+        <item quantity="one">The save archive is missing %1$d file</item>
+        <item quantity="other">The save archive is missing %1$d files</item>
+    </plurals>
+    <string name="saves_archive_session_live">End the Linux session before importing saves</string>
+    <string name="saves_archive_wrong_game">These saves belong to a different game</string>
+    <string name="saves_archive_bad_manifest">Invalid manifest</string>
+    <string name="saves_archive_missing_root">Can’t find the destination for the saves</string>
+    <string name="saves_archive_import_changed">Files changed before import. Select the archive again</string>
+    <string name="saves_archive_interrupted">A previous restore was interrupted. Reopen save management</string>
+    <string name="saves_archive_backup_not_empty">The backup folder is invalid or isn’t empty</string>
+    <string name="saves_archive_backup_exists">The backup folder already exists</string>
+    <string name="saves_archive_backup_limit">Import cancelled. The original saves exceed 2 GiB</string>
+    <string name="saves_archive_original_manifest_size">Restore stopped. The original save manifest is too large</string>
+    <string name="saves_archive_restore_manifest_size">Restore stopped. The save manifest is too large</string>
+    <string name="saves_archive_incomplete_restore">Restore incomplete. The original files are backed up in %1$s</string>
+    <string name="saves_archive_invalid_destination">Invalid destination</string>
+    <string name="saves_archive_invalid_record_path">Invalid restore record location</string>
+    <string name="saves_archive_record_size">The restore record is too large</string>
+    <string name="saves_archive_invalid_backup_path">Invalid backup location</string>
+    <string name="saves_archive_missing_backup">Can’t find the original backup from the last restore</string>
+    <string name="saves_archive_damaged_record">The interrupted restore record is damaged</string>
+    <string name="saves_archive_original_manifest_path">Invalid location for the original save manifest</string>
+    <string name="saves_archive_original_manifest_damaged">The original save manifest is damaged</string>
+    <string name="saves_archive_record_mismatch">The restore record doesn’t match the game environment or original saves</string>
+    <string name="saves_archive_changed_backup">The original backup changed. Automatic restore was skipped</string>
+    <string name="saves_archive_local_changed">Local saves changed after the interruption. Review the saves and backup first</string>
+    <string name="saves_archive_duplicate_record">A save record with the same name already exists</string>
+    <string name="saves_archive_invalid_folder">Invalid save folder location</string>
+    <string name="saves_archive_link">Stopped because the destination contains a link</string>
+    <string name="saves_archive_conflict">A save file conflicts with an existing folder</string>
+    <string name="saves_archive_blocked_parent">Restore stopped. An existing file blocks the save folder</string>
+</resources>

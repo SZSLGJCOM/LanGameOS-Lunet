@@ -1,0 +1,20 @@
+[package]
+name = "lunet-rootfs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet guest rootfs import: SHA-256 verified tar+zstd bundles"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+lunet-pc-runtime = { path = "../lunet-pc-runtime" }
+sha2-compat.workspace = true
+tar = { version = "0.4", default-features = false }
+zstd = "0.13"
+
+[lints.rust]
+unsafe_code = "forbid"

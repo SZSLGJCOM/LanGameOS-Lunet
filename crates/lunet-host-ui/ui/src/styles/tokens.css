@@ -1,0 +1,38 @@
+:root {
+  --os-font-ui: Inter, "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+  --os-font-display: "Bahnschrift SemiCondensed", "Segoe UI Variable Display", Inter, "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+  --os-font-mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
+  --text-caption: .6875rem;
+  --text-body: .75rem;
+  --text-title: .8125rem;
+  --text-heading: .875rem;
+  --os-night: #080808;
+  --os-night-raised: #121212;
+  --os-ink: #f3f3f3;
+  --os-ink-muted: #ababab;
+  --os-ink-faint: #929292;
+  --os-control: #717171;
+  --os-focus: #f3f3f3;
+  --os-line: rgba(255, 255, 255, 0.085);
+  --os-line-strong: rgba(255, 255, 255, 0.17);
+  --os-accent: #e6e6e6;
+  --os-accent-strong: #f5f5f5;
+  --os-accent-soft: rgba(255, 255, 255, 0.12);
+  --os-success: #69e5a5;
+  --os-success-soft: rgba(105, 229, 165, 0.14);
+  --os-warning: #f4bd60;
+  --os-warning-soft: rgba(244, 189, 96, 0.14);
+  --os-danger: #ff8895;
+  --os-danger-soft: rgba(255, 136, 149, 0.14);
+  --os-glass: rgba(14, 14, 14, 0.62);
+  --os-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --os-shadow-pop: 0 28px 74px rgba(0, 0, 0, 0.5);
+  --os-radius-xs: 7px;
+  --os-radius-sm: 11px;
+  --os-radius-md: 14px;
+  --os-radius-lg: 18px;
+  --os-radius-xl: 22px;
+  --os-radius-pill: 999px;
+  --os-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --os-selected: linear-gradient(145deg, rgb(248 248 248 / .12), rgb(255 255 255 / .045));
+}

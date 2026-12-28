@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="library_sort_recent">最近游玩</string>
+    <string name="library_sort_title">游戏名称</string>
+    <string name="library_sort_favorites">收藏优先</string>
+    <string name="library_layout_covers">标准封面</string>
+    <string name="library_layout_compact">紧凑封面</string>
+    <string name="library_layout_list">列表</string>
+    <string name="library_dave">潜水员戴夫</string>
+    <string name="session_review_pending">待评价</string>
+    <string name="session_review_summary">呈现 %1$.1f FPS · P95 %2$.1f ms\n最近 %3$.1f 秒，%4$d 个间隔中有 %5$d 个超过 50 ms</string>
+    <string name="main_quality_at_connect">连接时确认主机画质</string>
+    <string name="app_no_error_details">未提供详细说明</string>
+    <string name="arcade_ui_today">今天 %1$s</string>
+    <string name="arcade_ui_full_time">yyyy年M月d日 HH:mm</string>
+    <string name="arcade_ui_enabled">开启</string>
+    <string name="arcade_ui_disabled">关闭</string>
+</resources>

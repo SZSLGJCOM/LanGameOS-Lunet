@@ -1,0 +1,7 @@
+LIBRARY steamclient64.dll
+EXPORTS
+    CreateInterface
+    Steam_BGetCallback
+    Steam_FreeLastCallback
+    Steam_GetAPICallResult
+    Steam_ReleaseThreadLocalMemory

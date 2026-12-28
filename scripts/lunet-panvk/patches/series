@@ -1,0 +1,24 @@
+# <tree> <file>, applied in order by build-panvk-cross.sh (apply_series).
+# zb   = panvk-kbase-android checkout (before scripts/apply-patches.sh)
+# mesa = Mesa tree after the profile series (g615-v11-csf) is applied
+zb   0001-integ14b-panvk-006.diff
+zb   0003-refresh-016-wsi-hunk-headers.diff
+mesa 0002-zb0134-csf-wait-deferred-sync.diff
+mesa 0004-cmd-pool-five-initialized-pools.diff
+mesa 0005-csf-provoking-vertex-fn-addr-64bit.diff
+mesa 0006-csf-desc-ringbuf-ptr-64bit.diff
+mesa 0007-kbase-ring-wait-deferred-sync.diff
+# The host-export protocol and strict image import are one ordered source unit.
+mesa hostexport/0001-wsi-add-lunet-hexp-frame-and-proto.patch
+mesa hostexport/0002-wsi-add-lunet-host-export-helper.patch
+mesa hostexport/0003-wsi-hook-common-wayland-x11.patch
+mesa hostexport/0004-panfrost-explicit-afbc-header-align.patch
+mesa hostexport/0005-panvk-strict-import-from-lunet-pnext.patch
+mesa hostexport/0006-wsi-lunet-dmabuf-debug.patch
+mesa hostexport/0007-wsi-lunet-hexp-sticky-phase-errno.patch
+mesa hostexport/0008-wsi-lunet-hexp-negotiate-buffer-count.patch
+mesa hostexport/0009-wsi-lunet-hexp-log-errors-to-run-log.patch
+mesa hostexport/0010-wsi-lunet-hexp-pick-format-from-host-caps.patch
+mesa hostexport/0011-wsi-lunet-hexp-clear-finish-create.patch
+mesa hostexport/0012-wsi-lunet-hexp-fix-image-count-oob-and-surface-unsupported.patch
+mesa hostexport/0013-wsi-lunet-modifier-layout-and-direct-present.patch

@@ -1,0 +1,17 @@
+[package]
+name = "lgemu-m68k"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+toml = { version = "1.2.1", default-features = false, features = ["parse", "serde", "std"] }

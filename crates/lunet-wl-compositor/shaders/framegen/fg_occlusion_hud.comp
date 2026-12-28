@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+// Estimate occlusion in each direction and update the persistent HUD mask once per frame pair.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uFlowFwd;        // L0: Prev -> Curr (L0 texels)
+layout(set = 0, binding = 1) uniform sampler2D uFlowBwd;        // L0: Curr -> Prev (L0 texels)
+layout(set = 0, binding = 2) uniform sampler2D uPyrPrev;        // L0: (luma, grad)
+layout(set = 0, binding = 3) uniform sampler2D uPyrCurr;        // L0: (luma, grad)
+layout(set = 0, binding = 4) uniform sampler2D uHudPersistPrev; // L0: (hud_ema, edge_ema)
+layout(std430, set = 0, binding = 5) readonly buffer SceneCutBlock {
+    float mean_diff;
+    float high_diff_fraction;
+    float global_luma_jump;
+    float ncc;
+    uint is_cut;
+    uint frame_seq;
+    uint _pad0;
+    uint _pad1;
+} sc;
+layout(set = 0, binding = 6, rgba16f) writeonly uniform image2D uFlowMeta; // (occ_fwd, occ_bwd, hud_mask, conf)
+layout(set = 0, binding = 7, rg16f) writeonly uniform image2D uHudPersistOut;
+
+layout(push_constant) uniform OccHudPC {
+    uvec2 size;
+    vec2 inv_size;
+} pc;
+
+void main() {
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.size.x || gid.y >= pc.size.y) {
+        return;
+    }
+
+    vec2 uv = (vec2(gid) + 0.5) * pc.inv_size;
+
+    if (sc.is_cut != 0u) {
+        imageStore(uFlowMeta, ivec2(gid), vec4(0.0, 0.0, 0.0, 0.0));
+        imageStore(uHudPersistOut, ivec2(gid), vec4(0.0, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    vec2 f01 = texture(uFlowFwd, uv).rg;
+    vec2 f10 = texture(uFlowBwd, uv).rg;
+
+    // 1. Forward-Backward Consistency & Asymmetric Occlusion Masks
+    // - occ_fwd: pixel in Prev (t=0) becomes covered by moving foreground in Curr (t=1)
+    // - occ_bwd: pixel in Curr (t=1) was hidden in Prev (t=0) and is newly revealed (disoccluded)
+    vec2 uv_fwd_dst = uv + f01 * pc.inv_size;
+    vec2 uv_bwd_dst = uv + f10 * pc.inv_size;
+
+    vec2 f10_at_dst = texture(uFlowBwd, clamp(uv_fwd_dst, vec2(0.0), vec2(1.0))).rg;
+    vec2 f01_at_dst = texture(uFlowFwd, clamp(uv_bwd_dst, vec2(0.0), vec2(1.0))).rg;
+
+    float err_fwd = length(f01 + f10_at_dst);
+    float err_bwd = length(f10 + f01_at_dst);
+
+    float oob_fwd = (uv_fwd_dst.x < 0.0 || uv_fwd_dst.x > 1.0 || uv_fwd_dst.y < 0.0 || uv_fwd_dst.y > 1.0) ? 1.0 : 0.0;
+    float oob_bwd = (uv_bwd_dst.x < 0.0 || uv_bwd_dst.x > 1.0 || uv_bwd_dst.y < 0.0 || uv_bwd_dst.y > 1.0) ? 1.0 : 0.0;
+
+    float tau_fwd = 0.08 * (length(f01) + length(f10_at_dst)) + 0.70;
+    float tau_bwd = 0.08 * (length(f10) + length(f01_at_dst)) + 0.70;
+
+    float occ_fwd = max(oob_fwd, smoothstep(tau_fwd * 0.70, tau_fwd * 1.75, err_fwd));
+    float occ_bwd = max(oob_bwd, smoothstep(tau_bwd * 0.70, tau_bwd * 1.75, err_bwd));
+
+    // Also include flow convergence/divergence cue (strong convergence in F_01 = covering background).
+    vec2 f01_r = texture(uFlowFwd, clamp(uv + vec2(pc.inv_size.x, 0.0), vec2(0.0), vec2(1.0))).rg;
+    vec2 f01_l = texture(uFlowFwd, clamp(uv - vec2(pc.inv_size.x, 0.0), vec2(0.0), vec2(1.0))).rg;
+    vec2 f01_d = texture(uFlowFwd, clamp(uv + vec2(0.0, pc.inv_size.y), vec2(0.0), vec2(1.0))).rg;
+    vec2 f01_u = texture(uFlowFwd, clamp(uv - vec2(0.0, pc.inv_size.y), vec2(0.0), vec2(1.0))).rg;
+    float div_fwd = 0.5 * ((f01_r.x - f01_l.x) + (f01_d.y - f01_u.y));
+
+    vec2 f10_r = texture(uFlowBwd, clamp(uv + vec2(pc.inv_size.x, 0.0), vec2(0.0), vec2(1.0))).rg;
+    vec2 f10_l = texture(uFlowBwd, clamp(uv - vec2(pc.inv_size.x, 0.0), vec2(0.0), vec2(1.0))).rg;
+    vec2 f10_d = texture(uFlowBwd, clamp(uv + vec2(0.0, pc.inv_size.y), vec2(0.0), vec2(1.0))).rg;
+    vec2 f10_u = texture(uFlowBwd, clamp(uv - vec2(0.0, pc.inv_size.y), vec2(0.0), vec2(1.0))).rg;
+    float div_bwd = 0.5 * ((f10_r.x - f10_l.x) + (f10_d.y - f10_u.y));
+
+    occ_fwd = max(occ_fwd, smoothstep(1.2, 3.2, -div_fwd) * 0.85);
+    occ_bwd = max(occ_bwd, smoothstep(1.2, 3.2, -div_bwd) * 0.85);
+
+    // 2. Multi-Frame Persistent Decoupled HUD / UI / Subtitle / Crosshair Detection
+    vec4 py_prev = texture(uPyrPrev, uv);
+    vec4 py_curr = texture(uPyrCurr, uv);
+    vec3 dc_raw = abs(py_curr.rgb - py_prev.rgb);
+    float raw_diff = dc_raw.r + 0.75 * (dc_raw.g + dc_raw.b);
+    float grad_diff = abs(py_curr.a - py_prev.a);
+    float sharp_edge = min(py_prev.a, py_curr.a);
+
+    // Measure surrounding motion in a wider 5x5 ring (offset +/-2 L0 texels = +/-4 full-res px).
+    float max_nbr_flow = max(length(f01), length(f10));
+    vec2 d2 = pc.inv_size * 2.0;
+    max_nbr_flow = max(max_nbr_flow, length(texture(uFlowFwd, clamp(uv + vec2( d2.x,  0.0), vec2(0.0), vec2(1.0))).rg));
+    max_nbr_flow = max(max_nbr_flow, length(texture(uFlowFwd, clamp(uv + vec2(-d2.x,  0.0), vec2(0.0), vec2(1.0))).rg));
+    max_nbr_flow = max(max_nbr_flow, length(texture(uFlowFwd, clamp(uv + vec2( 0.0,  d2.y), vec2(0.0), vec2(1.0))).rg));
+    max_nbr_flow = max(max_nbr_flow, length(texture(uFlowFwd, clamp(uv + vec2( 0.0, -d2.y), vec2(0.0), vec2(1.0))).rg));
+
+    // A stationary overlay should have little motion, a distinct edge and stable luma and gradient.
+    float own_flow = max(length(f01), length(f10));
+    float self_static_flow = 1.0 - smoothstep(0.35, 1.10, own_flow);
+    float static_score = (1.0 - smoothstep(0.012, 0.034, raw_diff))
+        * (1.0 - smoothstep(0.015, 0.042, grad_diff))
+        * self_static_flow;
+    float has_ui_structure = smoothstep(0.040, 0.110, sharp_edge);
+    float motion_contrast = smoothstep(0.75, 2.25, max_nbr_flow);
+    float hud_over_motion = static_score * has_ui_structure * motion_contrast;
+    float hud_sharp_static = static_score * smoothstep(0.075, 0.160, sharp_edge);
+    float hud_instant = max(hud_over_motion, hud_sharp_static * 0.85);
+
+    vec2 prev_persist = texture(uHudPersistPrev, uv).rg;
+    float next_hud_ema;
+    if (raw_diff < 0.030) {
+        // Accumulate rapidly when static UI cue fires; hold steady on already-locked HUD.
+        next_hud_ema = mix(prev_persist.x, max(prev_persist.x * 0.96, hud_instant), 0.45);
+    } else {
+        // Decay cleanly as soon as the pixel actually moves (e.g. menu closes or HUD hides).
+        next_hud_ema = prev_persist.x * 0.25;
+    }
+    float next_edge_ema = mix(prev_persist.y, sharp_edge, 0.35);
+
+    // Combine instant + multi-frame persistent HUD confidence.
+    float hud_mask = clamp(max(hud_over_motion * 0.95, smoothstep(0.32, 0.72, next_hud_ema)), 0.0, 1.0);
+
+    // Overall bidirectional flow reliability using illumination-compensated YCbCr photometric agreement.
+    vec3 dst_ycc = texture(uPyrCurr, clamp(uv_fwd_dst, vec2(0.0), vec2(1.0))).rgb;
+    vec3 dw = abs(py_prev.rgb - dst_ycc);
+    float luma_adj = max(0.0, dw.r - sc.global_luma_jump * 1.05);
+    float warp_err = luma_adj + 0.85 * (dw.g + dw.b);
+    float conf = clamp((1.0 - warp_err * 3.0) * (1.0 - 0.65 * min(occ_fwd, occ_bwd)), 0.0, 1.0);
+
+    imageStore(uFlowMeta, ivec2(gid), vec4(occ_fwd, occ_bwd, hud_mask, conf));
+    imageStore(uHudPersistOut, ivec2(gid), vec4(next_hud_ema, next_edge_ema, 0.0, 0.0));
+}

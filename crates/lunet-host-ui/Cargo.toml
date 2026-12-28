@@ -1,0 +1,43 @@
+[package]
+name = "lunet-host-ui"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet Windows host window: a thin Tauri shell that talks to lunet-host only through its state-dir control files"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+ed25519-dalek = "3.0.0"
+hex.workspace = true
+semver = "1.0.28"
+sha2.workspace = true
+url = "2.5.8"
+zip.workspace = true
+qrcode = { version = "0.14.1", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+[target."cfg(windows)".dependencies]
+tauri = { version = "=2.12.1" }
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinHttp"] }
+
+[build-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+url = "2.5.8"
+ed25519-dalek = "3.0.0"
+hex.workspace = true
+tauri-build = { version = "=2.7.1" }
+
+[[bin]]
+name = "lunet-host-ui"
+path = "src/main.rs"

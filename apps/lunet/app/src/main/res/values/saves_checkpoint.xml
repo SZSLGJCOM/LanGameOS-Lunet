@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="saves_config_good_failed">无法保存可玩配置</string>
+    <string name="saves_config_snapshot_failed">无法保存设置快照</string>
+    <string name="saves_point_interrupted">上次存档恢复中断，请回到游戏库重新启动这款游戏</string>
+    <string name="saves_point_exit_before_restore">请先结束正在运行或挂起的游戏，再恢复存档</string>
+    <string name="saves_point_previous_prefix">上次存档恢复中断，请切回之前的 Wine 环境再试</string>
+    <string name="saves_point_missing_prefix">未找到原存档所在的 Wine 环境</string>
+    <string name="saves_point_single_folder">请选择单款游戏的存档目录</string>
+    <string name="saves_point_mismatch">恢复点与所选游戏、Wine 环境或目录不匹配</string>
+    <string name="saves_point_invalid_record">恢复点目录记录无效</string>
+    <string name="saves_point_wrong_game">恢复点所属游戏不匹配</string>
+    <string name="saves_point_clear_failed">无法清除上次恢复点请求，请检查应用存储</string>
+    <string name="saves_point_local_changed">本机存档目录已变更</string>
+    <string name="saves_point_exit_first">请先结束正在运行或挂起的游戏</string>
+    <string name="saves_point_prefix_changed">此游戏的 Wine 环境已变更，请重新选择存档目录</string>
+    <string name="saves_point_missing_environment">未找到此游戏的 Wine 环境</string>
+    <string name="saves_point_folder_changed">存档目录已变更，请重新选择</string>
+    <string name="saves_point_invalid_folder">存档目录无效</string>
+    <string name="saves_point_link">存档目录不能是链接</string>
+    <string name="saves_point_unlink_first">请先解除之前的存档目录</string>
+    <string name="saves_point_pick_folder">请选择游戏的存档目录</string>
+    <string name="saves_point_session_changed">会话已变化，未创建恢复点</string>
+    <string name="saves_point_linked_missing">找不到已绑定的存档目录</string>
+    <string name="saves_point_unsupported">未找到存档，或目录中含有程序、脚本等不支持的文件</string>
+    <string name="saves_point_verification">恢复点校验失败</string>
+    <string name="saves_point_missing">本机尚未创建恢复点</string>
+    <string name="saves_point_damaged">恢复点损坏</string>
+    <string name="saves_point_changed">恢复点或本机存档已变更，请重新核对</string>
+    <string name="saves_point_not_created">未创建恢复点。%1$s</string>
+    <string name="saves_point_unlinked">存档目录已解除</string>
+    <string name="saves_point_exit_timeout">游戏退出超时，请在游戏设置中手动创建恢复点</string>
+    <plurals name="saves_point_created_toast">
+        <item quantity="other">已创建本机恢复点，共 %1$d 个文件</item>
+    </plurals>
+    <string name="saves_point_retry">请在游戏设置中重试</string>
+    <string name="saves_point_title">本机恢复点</string>
+    <string name="saves_point_working">正在处理存档，关闭此提示后操作仍会继续。</string>
+    <string name="saves_point_io_error">无法读取或写入存档</string>
+    <string name="saves_point_read_failed">无法读取本机恢复点目录记录</string>
+    <string name="saves_point_setup">设置本机恢复点</string>
+    <string name="saves_point_setup_desc">绑定存档目录后，退出游戏时可创建恢复点</string>
+    <string name="saves_point_choose">选择本机存档目录</string>
+    <string name="saves_point_choose_desc">仅选择这款游戏独占的存档目录。恢复点保存在本机，清除应用数据或卸载后会丢失。</string>
+    <string name="saves_point_confirm_folder">确认存档目录</string>
+    <string name="saves_point_confirm_folder_desc">仅记录目录。创建和还原都需要你手动选择，每个目录保留一份恢复点。</string>
+    <string name="saves_point_link_folder">绑定此目录</string>
+    <string name="saves_point_linked">已绑定存档目录。可在这里创建恢复点，或在游戏存档后打开游戏菜单，选择「结束并创建恢复点」。</string>
+    <string name="saves_point_how_to">要在本机保留一份恢复点，请先选择游戏所在环境，再选择“设置本机恢复点”。</string>
+    <string name="saves_point_review">查看并还原恢复点</string>
+    <string name="saves_point_review_desc">先核对存档和同名文件，再决定是否还原</string>
+    <string name="saves_point_create">创建本机恢复点</string>
+    <string name="saves_point_create_desc">请先在游戏内存档并退出</string>
+    <string name="saves_point_save_copy">保存当前存档副本</string>
+    <string name="saves_point_replace">只保留这个目录最近一次成功创建的恢复点。将替换先前的副本，不会更改游戏存档。</string>
+    <string name="saves_point_confirm_create">确认创建</string>
+    <plurals name="saves_point_created">
+        <item quantity="other">已创建本机恢复点，共 %1$d 个文件。</item>
+    </plurals>
+    <string name="saves_point_unlink">解除恢复点目录</string>
+    <string name="saves_point_unlink_desc">保留恢复点，重新绑定相同目录后可用</string>
+    <string name="saves_point_folder_unlinked">已解除目录</string>
+    <string name="saves_point_review_title">核对本机恢复点</string>
+    <string name="saves_point_preview">共 %1$d 个文件。将备份并覆盖 %2$d 个同名文件，新增 %3$d 个文件，保留其他文件。</string>
+    <string name="saves_point_sync_warning">这款游戏已开启自动同步。还原后的进度可能在下次同步时上传。</string>
+    <string name="saves_point_restore">备份并还原存档</string>
+    <plurals name="saves_point_restored">
+        <item quantity="other">已还原 %1$d 个文件，请重新打开游戏读取存档。</item>
+    </plurals>
+    <string name="saves_point_restore_backup">\n可在存档设置中选择“找回覆盖前的本机存档”。</string>
+</resources>

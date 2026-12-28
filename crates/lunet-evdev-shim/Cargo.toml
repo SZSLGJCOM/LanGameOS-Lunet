@@ -1,0 +1,15 @@
+[package]
+name = "lunet-evdev-shim"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "liblunet-evdev.so: the one guest LD_PRELOAD shim (lunet-evdevd gamepads as evdev nodes, plus the Android-sandbox compatibility hooks)"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+name = "lunet_evdev"
+crate-type = ["cdylib"]

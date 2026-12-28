@@ -1,0 +1,22 @@
+[package]
+name = "lunet-evdevd"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet guest daemon: serves the input-ring gamepads as evdev streams to liblunet-evdev.so"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+lunet-input-ring = { path = "../lunet-input-ring" }
+lunet-ipc-ring = { path = "../lunet-ipc-ring" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[bin]]
+name = "lunet-evdevd"
+path = "src/main.rs"

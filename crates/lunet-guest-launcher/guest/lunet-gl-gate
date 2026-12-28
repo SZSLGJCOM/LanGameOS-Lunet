@@ -1,0 +1,174 @@
+# lunet-gl-gate: GL gate shared by Lunet's X11 sessions (sourced by lunet-x11-echo-session and
+# lunet-steam once DISPLAY names the session's Xwayland). Installed into the rootfs by lunet-core
+# (guest_gl.rs) at /usr/lib/lunet/lunet-gl-gate; the probe is bound at $LUNET_GL_PROBE.
+#
+# Zink on the pinned Vulkan driver (PanVK on Mali) only when a GPU frame provably reaches this
+# Xwayland; otherwise Mesa's default (llvmpipe). This Xwayland has no DRI3 (glamor needs a DRM
+# render node + GBM), so Zink presents only through kopper's DRI2 path with Mesa's software WSI
+# (CPU readback copy). Without a Vulkan ICD, GALLIUM_DRIVER=zink does not fall back: GL fails.
+# The variables go to the session script's X11 clients only, never session-wide, so Wayland-native
+# clients keep dmabuf presentation (MESA_VK_WSI_DEBUG=sw would turn their WSI into wl_shm).
+# Known issue, recorded as "pbuffer" in the log: with these variables a GLX pbuffer client
+# loses its X connection (Xwayland survives).
+# LUNET_GUEST_GL=auto|zink|llvmpipe (zink/llvmpipe force the result for A/B tests).
+LUNET_GL_PROBE=/usr/lib/lunet/lunet-gpu-probe
+LUNET_GL_LOG=/run/lunet/gl-gate.jsonl
+LUNET_GL_ZINK_ENV="GALLIUM_DRIVER=zink LIBGL_KOPPER_DRI2=1 MESA_VK_WSI_DEBUG=sw"
+LUNET_GL=llvmpipe
+lunet_json_text() {
+  printf '%s' "$1" | tr -d '"\\' | tr '\t\r\n' '   '
+}
+# lunet_gl_gate <session>: decide, log, and export the Zink variables on success.
+lunet_gl_gate() {
+  local session="${1:-x11}" mode="${LUNET_GUEST_GL:-auto}" reason probe_line="" pbuffer=skipped rc t0 t1
+  local icd="${VK_ICD_FILENAMES:-${VK_DRIVER_FILES:-}}" limit="${LUNET_GL_GATE_TIMEOUT:-4}"
+  local icd_first="" icd_entry="" icd_rest=""
+  # Support colon-separated Dual-ICD lists (e.g. /run/lunet/vk-bridge/icd.json:/opt/lunet/vulkan/icd.json).
+  if [ -n "$icd" ]; then
+    icd_rest="$icd"
+    while [ -n "$icd_rest" ]; do
+      icd_entry="${icd_rest%%:*}"
+      if [ "$icd_entry" = "$icd_rest" ]; then icd_rest=""; else icd_rest="${icd_rest#*:}"; fi
+      if [ -n "$icd_entry" ] && [ -f "$icd_entry" ]; then
+        icd_first="$icd_entry"
+        break
+      fi
+    done
+  fi
+  t0=$(date +%s%3N)
+  LUNET_GL=llvmpipe
+  case "$mode" in
+    llvmpipe) reason=forced ;;
+    zink) LUNET_GL=zink; reason=forced ;;
+    *)
+      mode=auto
+      if [ -z "${DISPLAY:-}" ]; then
+        reason=no-x11-display
+      elif [ -z "$icd_first" ]; then
+        reason=no-vulkan-icd
+      elif [ ! -x "$LUNET_GL_PROBE" ]; then
+        reason=probe-missing
+      else
+        local cache_file="${LUNET_GL_GATE_CACHE:-}" cache_sig="" cached_sig=""
+        if [ -z "$cache_file" ]; then
+          if [ -d /opt/lunet/cache ]; then
+            cache_file=/opt/lunet/cache/gl-gate.cache
+          else
+            mkdir -p /var/lib/lunet 2>/dev/null || true
+            cache_file=/var/lib/lunet/gl-gate.cache
+          fi
+        fi
+        if [ "${LUNET_GL_GATE_NO_CACHE:-0}" != 1 ] && [ -d "${cache_file%/*}" ] && command -v stat >/dev/null 2>&1; then
+          cache_sig="${icd}|$(stat -c '%s:%Y' "$icd_first" 2>/dev/null || echo 0)|$(stat -c '%s:%Y' "$LUNET_GL_PROBE" 2>/dev/null || echo 0)"
+          [ -f "$cache_file" ] && IFS= read -r cached_sig < "$cache_file" 2>/dev/null || true
+        fi
+        if [ -n "$cache_sig" ] && [ "$cache_sig" = "$cached_sig" ]; then
+          LUNET_GL=zink
+          reason=cached-present-ok
+          probe_line="cached"
+        else
+          probe_line=$(env $LUNET_GL_ZINK_ENV timeout -k 1 "$limit" "$LUNET_GL_PROBE" glxpresent 30 64 64 2>>/run/lunet/gl-gate.stderr)
+          rc=$?
+          case "$rc" in
+            0) LUNET_GL=zink; reason=present-ok ;;
+            124|137) reason=timeout ;;
+            *) reason="probe-exit-$rc" ;;
+          esac
+          if [ "$LUNET_GL" = zink ] && [ -n "$cache_sig" ]; then
+            printf '%s\n' "$cache_sig" > "${cache_file}.tmp" 2>/dev/null && mv -f "${cache_file}.tmp" "$cache_file" 2>/dev/null || true
+          fi
+        fi
+        if [ "$LUNET_GL" = zink ] && [ "${LUNET_GL_GATE_PROBE_PBUFFER:-0}" = 1 ]; then
+          env $LUNET_GL_ZINK_ENV timeout -k 1 "$limit" "$LUNET_GL_PROBE" glx >>/run/lunet/gl-gate.stderr 2>&1
+          pbuffer="exit-$?"
+        fi
+      fi
+      ;;
+  esac
+  t1=$(date +%s%3N)
+  printf '{"event":"gl_gate","session":"%s","mode":"%s","decision":"%s","reason":"%s","ms":%s,"pbuffer":"%s","probe":"%s"}\n' \
+    "$session" "$mode" "$LUNET_GL" "$reason" "$((t1 - t0))" "$pbuffer" "$(lunet_json_text "$probe_line")" >>"$LUNET_GL_LOG"
+  echo "lunet-gl-gate: session=$session mode=$mode decision=$LUNET_GL reason=$reason pbuffer=$pbuffer" >&2
+  # Android checks the installed library digest. A generic icd.json can need a new
+  # report even when the previous driver left one behind. Never probe a replacement
+  # bridge manifest on behalf of that driver.
+  if [ -n "$icd_first" ] && [ -x "$LUNET_GL_PROBE" ]; then
+    local collect_icd="${LUNET_TURNIP_COLLECT_ICD:-}"
+    if [ -z "$collect_icd" ] && { [ "${LUNET_VK_COLLECT_FORCE:-0}" = 1 ] || [ ! -s /run/lunet/turnip-collect.txt ]; }; then
+      case "$icd_first" in
+        *freedreno*|*turnip*) collect_icd="$icd_first" ;;
+      esac
+    fi
+    if [ "$icd_first" = "$collect_icd" ]; then
+      timeout -k 1 8 "$LUNET_GL_PROBE" vkcollect "$icd_first" /run/lunet/turnip-collect.txt >/run/lunet/turnip-collect.probe 2>>/run/lunet/gl-gate.stderr || true
+    fi
+  fi
+  if [ "$LUNET_GL" = zink ]; then
+    export GALLIUM_DRIVER=zink LIBGL_KOPPER_DRI2=1
+    # Product default is still MESA_VK_WSI_DEBUG=sw (no DRI3). Session start
+    # re-copies this script from the APK, so a rootfs edit cannot stick.
+    # Engineering cef_exp.env is sourced before this gate; let its WSI value win:
+    # - LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG set (any non-empty): do not touch the
+    #   variable (so `unset MESA_VK_WSI_DEBUG` in cef_exp.env can stick).
+    # - MESA_VK_WSI_DEBUG already set, including empty: do not override.
+    # The probe above still uses LUNET_GL_ZINK_ENV (includes sw), so the zink
+    # decision itself is unchanged.
+    if [ -n "${LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG:-}" ]; then
+      echo "lunet-gl-gate: keeping MESA_VK_WSI_DEBUG (${MESA_VK_WSI_DEBUG-unset}) (LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG)" >&2
+    elif [ -n "${MESA_VK_WSI_DEBUG+x}" ]; then
+      echo "lunet-gl-gate: keeping already-set MESA_VK_WSI_DEBUG" >&2
+    else
+      export MESA_VK_WSI_DEBUG=sw
+    fi
+  fi
+}
+# lunet_gl_x86 <session> <FEX interpreter>: how x86 programs under FEX get GL. x86 Mesa in the FEX
+# rootfs has no Vulkan driver for this GPU, so Zink reaches x86 programs only through FEX's GL thunk
+# (x86 libGL -> host libGL), which needs ThunksDB.json at /usr/share/fex-emu (bound by lunet-core)
+# and the tree's host/guest thunk libraries. Sets LUNET_X86_GL (zink-thunk | zink-no-thunk |
+# llvmpipe-no-thunk | llvmpipe) and LUNET_X86_GL_ENV (FEX_THUNK* assignments, may be empty).
+# x86 Vulkan (DXVK / VKD3D-Proton under Wine) has no x86 ICD for this GPU either; with the GL thunk
+# the Vulkan thunk is enabled too when the tree ships it (x86 libvulkan -> host loader -> the pinned
+# ICD), recorded as LUNET_X86_VK=thunk (else none). Its X11 present needs MESA_VK_WSI_DEBUG=sw
+# (no DRI3), which the Zink path exports.
+# No thunk: lunet_x86_run drops the Zink variables and x86 GL stays on its own llvmpipe (forced
+# zink keeps them, to show that failure).
+lunet_gl_x86() {
+  local session="${1:-x11}" fex="${2:-}" tree
+  tree="${fex%/bin/*}"
+  LUNET_X86_GL_ENV=""
+  LUNET_X86_VK=none
+  if [ "$LUNET_GL" = zink ]; then
+    if [ -n "$fex" ] && [ -f /usr/share/fex-emu/ThunksDB.json ] &&
+      [ -f "$tree/lib/fex-emu/HostThunks/libGL-host.so" ] &&
+      [ -f "$tree/share/fex-emu/GuestThunks/libGL-guest.so" ]; then
+      if [ -f "$tree/lib/fex-emu/HostThunks/libvulkan-host.so" ] &&
+        [ -f "$tree/share/fex-emu/GuestThunks/libvulkan-guest.so" ]; then
+        LUNET_X86_VK=thunk
+        printf '{"ThunksDB":{"GL":1,"Vulkan":1}}\n' >/run/lunet/fex-thunks.json
+      else
+        printf '{"ThunksDB":{"GL":1}}\n' >/run/lunet/fex-thunks.json
+      fi
+      LUNET_X86_GL_ENV="FEX_THUNKHOSTLIBS=$tree/lib/fex-emu/HostThunks FEX_THUNKGUESTLIBS=$tree/share/fex-emu/GuestThunks FEX_THUNKCONFIG=/run/lunet/fex-thunks.json"
+      LUNET_X86_GL=zink-thunk
+    elif [ "${LUNET_GUEST_GL:-auto}" = zink ]; then
+      LUNET_X86_GL=zink-no-thunk
+    else
+      LUNET_X86_GL=llvmpipe-no-thunk
+    fi
+  else
+    LUNET_X86_GL=llvmpipe
+  fi
+  printf '{"event":"gl_gate_x86","session":"%s","decision":"%s","vulkan":"%s"}\n' "$session" "$LUNET_X86_GL" "$LUNET_X86_VK" >>"$LUNET_GL_LOG"
+}
+# lunet_x86_run <FEX interpreter> <x86 program> [args...]: start a translated program. liblunet-evdev.so
+# in LD_PRELOAD is an aarch64 glibc library the x86-64 loader cannot load, so it is dropped here.
+lunet_x86_run() {
+  local fex="$1"
+  shift
+  if [ "${LUNET_X86_GL:-llvmpipe}" = llvmpipe-no-thunk ]; then
+    env -u LD_PRELOAD -u GALLIUM_DRIVER -u LIBGL_KOPPER_DRI2 -u MESA_VK_WSI_DEBUG "$fex" "$@"
+  else
+    env -u LD_PRELOAD $LUNET_X86_GL_ENV "$fex" "$@"
+  fi
+}

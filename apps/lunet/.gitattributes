@@ -1,0 +1,6 @@
+/gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+/app/src/main/assets/xkb/** text eol=lf
+# The Linux builds hash recipe inputs and copy some scripts into the payload.
+/tools/x86-runtime-build/** text=auto eol=lf

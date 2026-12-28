@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_confirmation">【%1$s】\n%2$s</string>
+    <plurals name="storage_skipped">
+        <item quantity="other">%1$s：%2$d 项</item>
+    </plurals>
+    <string name="storage_calculating">正在统计各类文件占用的空间…</string>
+    <string name="storage_calculation_failed">没能统计存储占用：%1$s</string>
+    <string name="storage_capacity">可用 %1$s，共 %2$s。</string>
+    <string name="storage_usage">占用</string>
+    <string name="storage_usage_empty">还没有占用明显空间的数据。</string>
+    <string name="storage_safe_to_free">可安全释放</string>
+    <string name="storage_estimate_extra">约 %1$s 可以安全释放；另有未使用的组件版本，清理后才能算出大小。</string>
+    <string name="storage_estimate">约 %1$s 可以安全释放。</string>
+    <string name="storage_choose_cleanup">清理…</string>
+    <string name="storage_choose_cleanup_desc">先确认要清理的项目，默认只勾选安全的</string>
+    <string name="storage_manage_components">查看组件版本；Wine 前缀也在这里单独重置</string>
+    <string name="storage_manage_reports">查看、分享或删除诊断报告和会话日志</string>
+    <string name="storage_cleanup">清理存储</string>
+    <string name="storage_eligible">可以清理</string>
+    <string name="storage_approx_size">约 %1$s</string>
+    <string name="storage_size_later">清理后统计</string>
+    <string name="storage_unchecked">%1$s · 默认不勾选</string>
+    <string name="storage_kept">保留不动</string>
+    <string name="storage_clean_selected">清理所选（约 %1$s）</string>
+    <string name="storage_confirm">确认清理</string>
+    <string name="storage_clean">清理</string>
+    <string name="storage_cleaning">正在清理…</string>
+    <string name="storage_cleanup_failed">没有完成清理：%1$s</string>
+    <string name="storage_finished">清理完成</string>
+    <string name="storage_freed_desktop">已释放 %1$s。Linux 桌面的安装断点正在删除，下次安装会从头下载。</string>
+    <string name="storage_freed">已释放 %1$s。</string>
+    <string name="storage_kept_files">保留下来的文件</string>
+    <string name="storage_back_to_storage">返回存储空间</string>
+    <string name="storage_location_title">新游戏安装位置</string>
+    <string name="storage_location_description">选择以后导入的游戏放在手机存储还是 SD 卡</string>
+    <string name="storage_location_lab">开发者 / 实验</string>
+    <string name="storage_location_lab_switch">SD 卡安装位置（实验）</string>
+    <string name="storage_location_lab_on">已开启：上面多了「新游戏安装位置」。还没在真机上验证完，关闭后新导入改回手机存储，已导入的游戏不动</string>
+    <string name="storage_location_lab_off">已关闭：新游戏一律放在手机存储。开启后可以把以后导入的游戏放到 SD 卡（尚未在真机上验证）</string>
+    <string name="storage_location_future">只影响以后导入的游戏；已经导入的游戏留在原处，不会搬迁。</string>
+    <string name="storage_location_prefixes">存档和 Wine 前缀始终留在手机内部存储，换位置不会影响它们。</string>
+    <string name="storage_location_speed">SD 卡通常比手机存储慢，游戏加载可能更久。</string>
+    <string name="storage_location_removal">拔出 SD 卡后，装在卡上的游戏会暂时从列表里消失，新导入会自动改回手机存储；插回后恢复。</string>
+    <string name="storage_location_phone">手机存储</string>
+    <string name="storage_location_sd">SD 卡（%1$s）</string>
+    <string name="storage_location_other">其他存储（%1$s）</string>
+    <string name="storage_location_capacity">可用 %1$s，共 %2$s</string>
+    <string name="storage_location_fallback">之前选的存储（%1$s）现在不可用，新导入会先放到手机存储。</string>
+    <string name="storage_location_chosen">以后导入的游戏放在：%1$s</string>
+    <string name="storage_location_low_space">安装位置（%1$s）%2$s：只剩 %3$s，新游戏可能放不下。</string>
+    <string name="storage_location_options">存储位置</string>
+    <string name="storage_location_unavailable">现在没有可用的存储。</string>
+    <string name="storage_location_no_sd">没有检测到 SD 卡。插入后回到这里即可选择。</string>
+</resources>

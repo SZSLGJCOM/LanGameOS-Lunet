@@ -1,0 +1,2873 @@
+From: Grok Bot
+Subject: [PATCH 1/6] wsi: add lunet-hexp length-prefix framing and swapchain-v1 codec
+
+Isolated frame layer (le32 + JSON) and lunet-hexp-swapchain-v1 client.
+fd identified only by fd_count + SCM_RIGHTS order. Guest connects once.
+
+diff --git a/src/vulkan/wsi/lunet_acquire.h b/src/vulkan/wsi/lunet_acquire.h
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/lunet_acquire.h
+@@ -0,0 +1,109 @@
++/* SPDX-License-Identifier: MIT
++ * Also embedded in Mesa hostexport/0001. run_acquire_deadline.sh checks parity.
++ */
++#ifndef LUNET_ACQUIRE_H
++#define LUNET_ACQUIRE_H
++#include <errno.h>
++#include <poll.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++static inline uint64_t lunet_now_ns(void) {
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
++}
++
++/* UINT64_MAX alone denotes infinity. Never wrap a large finite budget to zero. */
++static inline uint64_t lunet_deadline(uint64_t timeout_ns) {
++    if (timeout_ns == UINT64_MAX || timeout_ns == 0) return timeout_ns;
++    uint64_t now = lunet_now_ns();
++    return timeout_ns >= UINT64_MAX - now ? UINT64_MAX - 1 : now + timeout_ns;
++}
++
++static inline uint64_t lunet_remaining(uint64_t deadline) {
++    if (deadline == UINT64_MAX || deadline == 0) return deadline;
++    uint64_t now = lunet_now_ns();
++    return deadline > now ? deadline - now : 0;
++}
++
++static inline struct timespec lunet_timespec(uint64_t ns) {
++    struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
++    return ts;
++}
++
++/* Even with no remaining time, check readiness once. Use a bounded slice for
++ * very long waits to avoid kernel ktime overflow on huge finite timeouts. */
++static inline int lunet_poll_until(struct pollfd *fds, nfds_t n, uint64_t deadline) {
++    const uint64_t slice = 3600ull * 1000000000ull;
++    for (;;) {
++        uint64_t left = lunet_remaining(deadline);
++        struct timespec ts = lunet_timespec(left > slice ? slice : left);
++        int r = ppoll(fds, n, deadline == UINT64_MAX ? NULL : &ts, NULL);
++        if (r < 0 && errno == EINTR) {
++            if (!lunet_remaining(deadline)) return 0;
++            continue;
++        }
++        if (r != 0 || left <= slice) return r;
++    }
++}
++
++/* A resize/retirement can arrive behind other slots while the display holds
++ * our fence. Keep those slots in wire order until the next acquire. */
++struct lunet_pending_slot { uint32_t id; int fd; };
++struct lunet_pending_slots {
++    struct lunet_pending_slot slots[8];
++    unsigned count;
++};
++
++static inline int lunet_defer_slot(struct lunet_pending_slots *q, uint32_t id, int fd) {
++    if (q->count == sizeof(q->slots) / sizeof(q->slots[0])) {
++        if (fd >= 0) close(fd);
++        return -1;
++    }
++    q->slots[q->count++] = (struct lunet_pending_slot){id, fd};
++    return 0;
++}
++
++static inline bool lunet_next_slot(struct lunet_pending_slots *q, uint32_t *id, int *fd) {
++    if (!q->count) return false;
++    *id = q->slots[0].id;
++    *fd = q->slots[0].fd;
++    memmove(q->slots, q->slots + 1, --q->count * sizeof(q->slots[0]));
++    return true;
++}
++
++static inline void lunet_clear_slots(struct lunet_pending_slots *q) {
++    while (q->count) {
++        int fd = q->slots[--q->count].fd;
++        if (fd >= 0) close(fd);
++    }
++}
++
++/* Returns 0 signaled, 1 timeout, 2 out of date, -1 error. The caller owns fd.
++ * receive() consumes one immediately available message, preserving partial
++ * reads and queuing other acquisitions. Never block on the socket alone here. */
++static inline int lunet_wait_sync_until(int fd, int sock, uint64_t deadline,
++                                        int (*receive)(void *), void *context,
++                                        bool buffered) {
++    struct pollfd p[2] = {{fd, POLLIN, 0}, {sock, POLLIN, 0}};
++    for (;;) {
++        if (buffered) {
++            int status = receive(context);
++            if (status < 0 || status == 2) return status;
++            buffered = status == 0;
++            if (buffered) continue;
++        }
++        int r = lunet_poll_until(p, 2, deadline);
++        if (r < 0 || (p[0].revents & (POLLERR | POLLNVAL))) return -1;
++        if (!r) return 1;
++        if (p[0].revents & POLLIN) return 0;
++        if (p[0].revents & POLLHUP) return -1;
++        if (!(p[1].revents & POLLIN)) return -1;
++        buffered = true;
++    }
++}
++#endif
+diff --git a/src/vulkan/wsi/lunet_hexp_frame.h b/src/vulkan/wsi/lunet_hexp_frame.h
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/lunet_hexp_frame.h
+@@ -0,0 +1,93 @@
++/* SPDX-License-Identifier: MIT
++ *
++ * Length-prefixed SOCK_STREAM framing for lunet-hexp-swapchain-v1.
++ * Isolated from JSON/protocol so it can be swapped if the host changes
++ * the transport. Brace matching is not used.
++ *
++ * Frame = le32 length (not including these 4 bytes) + UTF-8 JSON body.
++ * Body is at most LUNET_HEXP_FRAME_MAX_BODY bytes.
++ * SCM_RIGHTS travels on the first sendmsg of the frame, which must include
++ * the length prefix. One frame in flight at a time (caller serializes).
++ */
++#ifndef LUNET_HEXP_FRAME_H
++#define LUNET_HEXP_FRAME_H
++
++#include <stdint.h>
++#include <stddef.h>
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define LUNET_HEXP_FRAME_MAX_BODY  65536u
++#define LUNET_HEXP_FRAME_MAX_FDS   8
++
++enum lunet_hexp_frame_status {
++   LUNET_HEXP_FRAME_OK = 0,
++   LUNET_HEXP_FRAME_IO,
++   LUNET_HEXP_FRAME_TIMEOUT,
++   LUNET_HEXP_FRAME_OVERSIZE,   /* length > MAX_BODY */
++   LUNET_HEXP_FRAME_ZERO,       /* length == 0 */
++   LUNET_HEXP_FRAME_TRUNCATED,  /* peer closed mid-frame */
++   LUNET_HEXP_FRAME_NOMEM,
++};
++
++struct lunet_hexp_frame_rx {
++   uint8_t prefix[4];
++   size_t prefix_got;
++   uint32_t body_len;
++   bool have_len;
++   uint8_t *body;
++   size_t body_got;
++   int fds[LUNET_HEXP_FRAME_MAX_FDS];
++   uint32_t n_fds;
++   bool saw_data; /* true once any byte or fd of this frame arrived */
++   /* Bytes one read returned past the end of the current frame (any number
++    * of later frames), used before the socket is read again. */
++   uint8_t *pending;
++   size_t pending_len;
++   size_t pending_off;
++   /* fds from that read for the frame starting at pending_fds_at. */
++   int pending_fds[LUNET_HEXP_FRAME_MAX_FDS];
++   uint32_t pending_n_fds;
++   size_t pending_fds_at;
++};
++
++void lunet_hexp_frame_rx_init(struct lunet_hexp_frame_rx *rx);
++void lunet_hexp_frame_rx_reset(struct lunet_hexp_frame_rx *rx);
++
++const char *lunet_hexp_frame_status_str(enum lunet_hexp_frame_status s);
++
++/* Send one complete frame. SCM_RIGHTS (if n_fds>0) is attached to the first
++ * sendmsg, which always includes the 4-byte length prefix.
++ * Returns OVERSIZE without writing if body_len > MAX_BODY.
++ * Returns ZERO without writing if body_len == 0. */
++enum lunet_hexp_frame_status
++lunet_hexp_frame_send(int fd, const void *body, uint32_t body_len,
++                      const int *fds, uint32_t n_fds);
++
++/* Read one complete frame, assembling across short reads. timeout_ms < 0
++ * waits forever; 0 is non-blocking; >0 is milliseconds.
++ * On OK, *out_body is a NUL-terminated malloc copy of the body (the NUL is
++ * not part of the length); caller frees it. Received fds are copied to
++ * out_fds (up to max_fds); extras are closed. On any error except TIMEOUT,
++ * fds already collected for this frame are closed and the rx state is reset.
++ * TIMEOUT leaves rx state in place so the next call can continue.
++ * Frames that one read returns together are delivered one per call, in
++ * order, without touching the socket again. */
++enum lunet_hexp_frame_status
++lunet_hexp_frame_recv(int fd, struct lunet_hexp_frame_rx *rx, int timeout_ms,
++                      uint8_t **out_body, uint32_t *out_len,
++                      int *out_fds, uint32_t *out_n_fds, uint32_t max_fds);
++
++enum lunet_hexp_frame_status
++lunet_hexp_frame_recv_until(int fd, struct lunet_hexp_frame_rx *rx, uint64_t deadline,
++                            uint8_t **out_body, uint32_t *out_len,
++                            int *out_fds, uint32_t *out_n_fds, uint32_t max_fds);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+\ No newline at end of file
+diff --git a/src/vulkan/wsi/lunet_hexp_frame.c b/src/vulkan/wsi/lunet_hexp_frame.c
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/lunet_hexp_frame.c
+@@ -0,0 +1,528 @@
++/* SPDX-License-Identifier: MIT */
++#define _GNU_SOURCE
++#include "lunet_hexp_frame.h"
++#include "lunet_acquire.h"
++
++#include <errno.h>
++#include <poll.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++void
++lunet_hexp_frame_rx_init(struct lunet_hexp_frame_rx *rx)
++{
++   memset(rx, 0, sizeof(*rx));
++}
++
++void
++lunet_hexp_frame_rx_reset(struct lunet_hexp_frame_rx *rx)
++{
++   uint32_t i;
++   if (!rx)
++      return;
++   if (rx->body)
++      free(rx->body);
++   for (i = 0; i < rx->n_fds; i++) {
++      if (rx->fds[i] >= 0)
++         close(rx->fds[i]);
++   }
++   for (i = 0; i < rx->pending_n_fds; i++) {
++      if (rx->pending_fds[i] >= 0)
++         close(rx->pending_fds[i]);
++   }
++   free(rx->pending);
++   memset(rx, 0, sizeof(*rx));
++}
++
++const char *
++lunet_hexp_frame_status_str(enum lunet_hexp_frame_status s)
++{
++   switch (s) {
++   case LUNET_HEXP_FRAME_OK: return "ok";
++   case LUNET_HEXP_FRAME_IO: return "io";
++   case LUNET_HEXP_FRAME_TIMEOUT: return "timeout";
++   case LUNET_HEXP_FRAME_OVERSIZE: return "oversize";
++   case LUNET_HEXP_FRAME_ZERO: return "zero_length";
++   case LUNET_HEXP_FRAME_TRUNCATED: return "truncated";
++   case LUNET_HEXP_FRAME_NOMEM: return "nomem";
++   default: return "unknown";
++   }
++}
++
++static void
++harvest_fds(struct msghdr *mh, int *fds, uint32_t *n, uint32_t maxn)
++{
++   struct cmsghdr *c;
++   for (c = CMSG_FIRSTHDR(mh); c; c = CMSG_NXTHDR(mh, c)) {
++      unsigned nfd, i;
++      int *p;
++      if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS)
++         continue;
++      nfd = (unsigned)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
++      p = (int *)CMSG_DATA(c);
++      for (i = 0; i < nfd; i++) {
++         if (*n < maxn)
++            fds[(*n)++] = p[i];
++         else if (p[i] >= 0)
++            close(p[i]);
++      }
++   }
++}
++
++static ssize_t
++send_once(int fd, struct iovec *iov, int iovcnt,
++          const int *fds, uint32_t n_fds, bool with_rights)
++{
++   struct msghdr mh;
++   char cbuf[CMSG_SPACE(sizeof(int) * LUNET_HEXP_FRAME_MAX_FDS)];
++   memset(&mh, 0, sizeof(mh));
++   mh.msg_iov = iov;
++   mh.msg_iovlen = (size_t)iovcnt;
++   if (with_rights && n_fds > 0 && fds) {
++      struct cmsghdr *c;
++      uint32_t use = n_fds;
++      if (use > LUNET_HEXP_FRAME_MAX_FDS)
++         use = LUNET_HEXP_FRAME_MAX_FDS;
++      mh.msg_control = cbuf;
++      mh.msg_controllen = CMSG_SPACE(sizeof(int) * use);
++      memset(cbuf, 0, mh.msg_controllen);
++      c = CMSG_FIRSTHDR(&mh);
++      c->cmsg_level = SOL_SOCKET;
++      c->cmsg_type = SCM_RIGHTS;
++      c->cmsg_len = CMSG_LEN(sizeof(int) * use);
++      memcpy(CMSG_DATA(c), fds, sizeof(int) * use);
++   }
++   return sendmsg(fd, &mh, MSG_NOSIGNAL);
++}
++
++enum lunet_hexp_frame_status
++lunet_hexp_frame_send(int fd, const void *body, uint32_t body_len,
++                      const int *fds, uint32_t n_fds)
++{
++   uint8_t prefix[4];
++   const uint8_t *p;
++   size_t left;
++   bool first = true;
++   struct iovec iov[2];
++
++   if (fd < 0)
++      return LUNET_HEXP_FRAME_IO;
++   if (body_len == 0)
++      return LUNET_HEXP_FRAME_ZERO;
++   if (body_len > LUNET_HEXP_FRAME_MAX_BODY)
++      return LUNET_HEXP_FRAME_OVERSIZE;
++   if (!body)
++      return LUNET_HEXP_FRAME_IO;
++
++   prefix[0] = (uint8_t)(body_len);
++   prefix[1] = (uint8_t)(body_len >> 8);
++   prefix[2] = (uint8_t)(body_len >> 16);
++   prefix[3] = (uint8_t)(body_len >> 24);
++
++   /* First sendmsg includes the length prefix and (if any) SCM_RIGHTS.
++    * It may also carry all or part of the body. */
++   iov[0].iov_base = prefix;
++   iov[0].iov_len = 4;
++   iov[1].iov_base = (void *)body;
++   iov[1].iov_len = body_len;
++   for (;;) {
++      ssize_t wr = send_once(fd, iov, 2, fds, n_fds, first);
++      if (wr < 0) {
++         if (errno == EINTR)
++            continue;
++         return LUNET_HEXP_FRAME_IO;
++      }
++      if (wr == 0)
++         return LUNET_HEXP_FRAME_IO;
++      first = false;
++      /* Consume wr bytes from the iovecs. */
++      {
++         size_t remain = (size_t)wr;
++         int i;
++         for (i = 0; i < 2; i++) {
++            if (remain == 0)
++               break;
++            if (remain >= iov[i].iov_len) {
++               remain -= iov[i].iov_len;
++               iov[i].iov_base = (uint8_t *)iov[i].iov_base + iov[i].iov_len;
++               iov[i].iov_len = 0;
++            } else {
++               iov[i].iov_base = (uint8_t *)iov[i].iov_base + remain;
++               iov[i].iov_len -= remain;
++               remain = 0;
++            }
++         }
++      }
++      if (iov[0].iov_len == 0 && iov[1].iov_len == 0)
++         return LUNET_HEXP_FRAME_OK;
++      /* Subsequent sendmsg: remaining body only, no SCM_RIGHTS. */
++      /* Compact to skip empty prefix iovec. */
++      if (iov[0].iov_len == 0) {
++         iov[0] = iov[1];
++         iov[1].iov_len = 0;
++      }
++      p = iov[0].iov_base;
++      left = iov[0].iov_len;
++      /* collapse to a single iov of leftover */
++      iov[0].iov_base = (void *)p;
++      iov[0].iov_len = left;
++      iov[1].iov_len = 0;
++      /* loop uses iovcnt=2 but second is empty — use 1 if empty */
++      if (iov[1].iov_len == 0) {
++         ssize_t wr2;
++         for (;;) {
++            struct iovec one = iov[0];
++            wr2 = send_once(fd, &one, 1, NULL, 0, false);
++            if (wr2 < 0) {
++               if (errno == EINTR)
++                  continue;
++               return LUNET_HEXP_FRAME_IO;
++            }
++            if (wr2 == 0)
++               return LUNET_HEXP_FRAME_IO;
++            if ((size_t)wr2 >= iov[0].iov_len)
++               return LUNET_HEXP_FRAME_OK;
++            iov[0].iov_base = (uint8_t *)iov[0].iov_base + wr2;
++            iov[0].iov_len -= (size_t)wr2;
++         }
++      }
++   }
++}
++
++static int
++poll_fd(int fd, uint64_t deadline)
++{
++   struct pollfd pfd;
++   int pr;
++   pfd.fd = fd;
++   pfd.events = POLLIN;
++   pfd.revents = 0;
++   pr = lunet_poll_until(&pfd, 1, deadline);
++   if (pr == 0)
++      return 0;
++   if (pr < 0)
++      return -1;
++   if (pfd.revents & (POLLERR | POLLNVAL))
++      return -1;
++   if ((pfd.revents & POLLHUP) && !(pfd.revents & POLLIN))
++      return -2; /* hangup, no data */
++   if (pfd.revents & POLLIN)
++      return 1;
++   if (pfd.revents & POLLHUP)
++      return -2;
++   return -1;
++}
++
++static bool
++frame_complete(const struct lunet_hexp_frame_rx *rx)
++{
++   return rx->have_len && rx->body && rx->body_got >= rx->body_len;
++}
++
++/* Forget the delivered frame; keep bytes and fds queued for later frames. */
++static void
++frame_clear(struct lunet_hexp_frame_rx *rx)
++{
++   free(rx->body);
++   rx->body = NULL;
++   memset(rx->prefix, 0, sizeof(rx->prefix));
++   rx->prefix_got = 0;
++   rx->body_len = 0;
++   rx->have_len = false;
++   rx->body_got = 0;
++   rx->n_fds = 0;
++   rx->saw_data = false;
++}
++
++static void
++add_fds(struct lunet_hexp_frame_rx *rx, const int *fds, uint32_t n)
++{
++   uint32_t i;
++   for (i = 0; i < n; i++) {
++      if (rx->n_fds < LUNET_HEXP_FRAME_MAX_FDS)
++         rx->fds[rx->n_fds++] = fds[i];
++      else if (fds[i] >= 0)
++         close(fds[i]);
++   }
++   if (n)
++      rx->saw_data = true;
++}
++
++static void
++close_fds(const int *fds, uint32_t n)
++{
++   uint32_t i;
++   for (i = 0; i < n; i++) {
++      if (fds[i] >= 0)
++         close(fds[i]);
++   }
++}
++
++/* Offset in buf of the last frame that starts after the current one, or
++ * SIZE_MAX if buf only continues the current frame. SCM_RIGHTS rides on the
++ * sendmsg that starts a frame and the kernel ends a read at the message that
++ * carried fds, so fds from one read belong to that last-starting frame. */
++static size_t
++last_frame_start(const struct lunet_hexp_frame_rx *rx, const uint8_t *buf, size_t n)
++{
++   uint8_t prefix[4];
++   size_t prefix_got = rx->prefix_got, off = 0, last = SIZE_MAX;
++   bool have_len = rx->have_len;
++   size_t remain = have_len ? (size_t)rx->body_len - rx->body_got : 0;
++
++   memcpy(prefix, rx->prefix, sizeof(prefix));
++   while (off < n) {
++      if (!have_len) {
++         prefix[prefix_got++] = buf[off++];
++         if (prefix_got < 4)
++            continue;
++         remain = (size_t)((uint32_t)prefix[0] | ((uint32_t)prefix[1] << 8) |
++                           ((uint32_t)prefix[2] << 16) | ((uint32_t)prefix[3] << 24));
++         if (remain == 0 || remain > LUNET_HEXP_FRAME_MAX_BODY)
++            break;
++         have_len = true;
++         continue;
++      }
++      {
++         size_t take = n - off < remain ? n - off : remain;
++         off += take;
++         remain -= take;
++         if (remain == 0) {
++            have_len = false;
++            prefix_got = 0;
++            if (off < n)
++               last = off;
++         }
++      }
++   }
++   return last;
++}
++
++/* Feed bytes into the current frame only, stopping at its end. *used is how
++ * many bytes it took; the rest belong to later frames. */
++static enum lunet_hexp_frame_status
++feed(struct lunet_hexp_frame_rx *rx, const uint8_t *q, size_t n, size_t *used)
++{
++   size_t off = 0;
++   *used = 0;
++   if (n)
++      rx->saw_data = true;
++   while (off < n && !frame_complete(rx)) {
++      if (!rx->have_len) {
++         size_t need = 4 - rx->prefix_got;
++         size_t take = n - off < need ? n - off : need;
++         memcpy(rx->prefix + rx->prefix_got, q + off, take);
++         rx->prefix_got += take;
++         off += take;
++         if (rx->prefix_got < 4)
++            break;
++         rx->body_len = (uint32_t)rx->prefix[0] |
++                        ((uint32_t)rx->prefix[1] << 8) |
++                        ((uint32_t)rx->prefix[2] << 16) |
++                        ((uint32_t)rx->prefix[3] << 24);
++         rx->have_len = true;
++         *used = off;
++         if (rx->body_len == 0)
++            return LUNET_HEXP_FRAME_ZERO;
++         if (rx->body_len > LUNET_HEXP_FRAME_MAX_BODY)
++            return LUNET_HEXP_FRAME_OVERSIZE;
++         rx->body = malloc(rx->body_len);
++         if (!rx->body)
++            return LUNET_HEXP_FRAME_NOMEM;
++         rx->body_got = 0;
++         continue;
++      }
++      {
++         size_t need = (size_t)rx->body_len - rx->body_got;
++         size_t take = n - off < need ? n - off : need;
++         memcpy(rx->body + rx->body_got, q + off, take);
++         rx->body_got += take;
++         off += take;
++      }
++   }
++   *used = off;
++   return LUNET_HEXP_FRAME_OK;
++}
++
++static enum lunet_hexp_frame_status
++deliver(struct lunet_hexp_frame_rx *rx, uint8_t **out_body, uint32_t *out_len,
++        int *out_fds, uint32_t *out_n_fds, uint32_t max_fds)
++{
++   uint32_t i, ncopy;
++   uint8_t *hold = malloc((size_t)rx->body_len + 1);
++   if (!hold) {
++      lunet_hexp_frame_rx_reset(rx);
++      return LUNET_HEXP_FRAME_NOMEM;
++   }
++   memcpy(hold, rx->body, rx->body_len);
++   hold[rx->body_len] = 0;
++   if (out_body)
++      *out_body = hold;
++   else
++      free(hold);
++   if (out_len)
++      *out_len = rx->body_len;
++   ncopy = out_fds ? rx->n_fds : 0;
++   if (ncopy > max_fds)
++      ncopy = max_fds;
++   for (i = 0; i < ncopy; i++)
++      out_fds[i] = rx->fds[i];
++   for (i = ncopy; i < rx->n_fds; i++) {
++      if (rx->fds[i] >= 0)
++         close(rx->fds[i]);
++   }
++   if (out_n_fds)
++      *out_n_fds = ncopy;
++   frame_clear(rx);
++   return LUNET_HEXP_FRAME_OK;
++}
++
++enum lunet_hexp_frame_status
++lunet_hexp_frame_recv(int fd, struct lunet_hexp_frame_rx *rx, int timeout_ms,
++                      uint8_t **out_body, uint32_t *out_len,
++                      int *out_fds, uint32_t *out_n_fds, uint32_t max_fds)
++{
++   uint64_t deadline = lunet_deadline(timeout_ms < 0 ? UINT64_MAX : (uint64_t)timeout_ms * 1000000);
++   return lunet_hexp_frame_recv_until(fd, rx, deadline, out_body, out_len,
++                                      out_fds, out_n_fds, max_fds);
++}
++
++enum lunet_hexp_frame_status
++lunet_hexp_frame_recv_until(int fd, struct lunet_hexp_frame_rx *rx, uint64_t deadline,
++                            uint8_t **out_body, uint32_t *out_len,
++                            int *out_fds, uint32_t *out_n_fds, uint32_t max_fds)
++{
++   if (!rx || fd < 0)
++      return LUNET_HEXP_FRAME_IO;
++   if (out_body)
++      *out_body = NULL;
++   if (out_len)
++      *out_len = 0;
++   if (out_n_fds)
++      *out_n_fds = 0;
++
++   for (;;) {
++      enum lunet_hexp_frame_status st;
++      int pr;
++      ssize_t n;
++      size_t used, start;
++      uint8_t tmp[4096];
++      struct iovec iov;
++      struct msghdr mh;
++      char ctl[CMSG_SPACE(sizeof(int) * LUNET_HEXP_FRAME_MAX_FDS)];
++      int fds[LUNET_HEXP_FRAME_MAX_FDS];
++      uint32_t n_fds = 0;
++
++      if (frame_complete(rx))
++         return deliver(rx, out_body, out_len, out_fds, out_n_fds, max_fds);
++
++      /* Frames an earlier read returned past the delivered one come before
++       * anything still in the socket. */
++      if (rx->pending_off < rx->pending_len) {
++         if (rx->pending_n_fds && rx->pending_off >= rx->pending_fds_at &&
++             !rx->have_len && rx->prefix_got == 0) {
++            add_fds(rx, rx->pending_fds, rx->pending_n_fds);
++            rx->pending_n_fds = 0;
++         }
++         st = feed(rx, rx->pending + rx->pending_off,
++                   rx->pending_len - rx->pending_off, &used);
++         rx->pending_off += used;
++         if (rx->pending_off >= rx->pending_len) {
++            free(rx->pending);
++            rx->pending = NULL;
++            rx->pending_len = 0;
++            rx->pending_off = 0;
++         }
++         if (st != LUNET_HEXP_FRAME_OK) {
++            lunet_hexp_frame_rx_reset(rx);
++            return st;
++         }
++         continue;
++      }
++      if (rx->pending_n_fds) {
++         add_fds(rx, rx->pending_fds, rx->pending_n_fds);
++         rx->pending_n_fds = 0;
++      }
++
++      pr = poll_fd(fd, deadline);
++      if (pr == 0)
++         return LUNET_HEXP_FRAME_TIMEOUT;
++      if (pr == -2) {
++         /* hangup */
++         if (rx->saw_data || rx->prefix_got || rx->have_len) {
++            lunet_hexp_frame_rx_reset(rx);
++            return LUNET_HEXP_FRAME_TRUNCATED;
++         }
++         lunet_hexp_frame_rx_reset(rx);
++         return LUNET_HEXP_FRAME_IO;
++      }
++      if (pr < 0) {
++         lunet_hexp_frame_rx_reset(rx);
++         return LUNET_HEXP_FRAME_IO;
++      }
++
++      memset(&mh, 0, sizeof(mh));
++      iov.iov_base = tmp;
++      iov.iov_len = sizeof(tmp);
++      mh.msg_iov = &iov;
++      mh.msg_iovlen = 1;
++      mh.msg_control = ctl;
++      mh.msg_controllen = sizeof(ctl);
++      n = recvmsg(fd, &mh, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
++      if (n < 0) {
++         if (errno == EINTR || errno == EAGAIN) {
++            if (!lunet_remaining(deadline))
++               return LUNET_HEXP_FRAME_TIMEOUT;
++            continue;
++         }
++         lunet_hexp_frame_rx_reset(rx);
++         return LUNET_HEXP_FRAME_IO;
++      }
++      if (n == 0) {
++         if (rx->saw_data || rx->prefix_got || rx->have_len) {
++            lunet_hexp_frame_rx_reset(rx);
++            return LUNET_HEXP_FRAME_TRUNCATED;
++         }
++         lunet_hexp_frame_rx_reset(rx);
++         return LUNET_HEXP_FRAME_IO;
++      }
++      harvest_fds(&mh, fds, &n_fds, LUNET_HEXP_FRAME_MAX_FDS);
++      start = n_fds ? last_frame_start(rx, tmp, (size_t)n) : SIZE_MAX;
++      if (start == SIZE_MAX) {
++         add_fds(rx, fds, n_fds);
++         n_fds = 0;
++      }
++
++      /* One read may hold the end of this frame and any number of whole or
++       * partial later frames; keep all of them, in order. */
++      st = feed(rx, tmp, (size_t)n, &used);
++      if (st != LUNET_HEXP_FRAME_OK) {
++         close_fds(fds, n_fds);
++         lunet_hexp_frame_rx_reset(rx);
++         return st;
++      }
++      if (used < (size_t)n) {
++         rx->pending = malloc((size_t)n - used);
++         if (!rx->pending) {
++            close_fds(fds, n_fds);
++            lunet_hexp_frame_rx_reset(rx);
++            return LUNET_HEXP_FRAME_NOMEM;
++         }
++         memcpy(rx->pending, tmp + used, (size_t)n - used);
++         rx->pending_len = (size_t)n - used;
++         rx->pending_off = 0;
++      }
++      if (n_fds) {
++         if (start >= used && used < (size_t)n) {
++            memcpy(rx->pending_fds, fds, sizeof(int) * n_fds);
++            rx->pending_n_fds = n_fds;
++            rx->pending_fds_at = start - used;
++         } else {
++            add_fds(rx, fds, n_fds);
++         }
++      }
++   }
++}
+\ No newline at end of file
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.h b/src/vulkan/wsi/lunet_hexp_proto.h
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/lunet_hexp_proto.h
+@@ -0,0 +1,273 @@
++/* SPDX-License-Identifier: MIT
++ *
++ * lunet-hexp-swapchain-v1 protocol client (no Vulkan types).
++ *
++ * Control plane: JSON, proto_version=1. Framing is isolated in lunet_hexp_frame.h
++ * (INTERFACE.md 12.2.5): SOCK_STREAM, le32 length + UTF-8 JSON body (length
++ * excludes the 4-byte prefix, max 64 KiB). SCM_RIGHTS is attached to the first
++ * sendmsg of the frame, which includes the length prefix. JSON uses fd_count
++ * for fd cardinality and order. Host listens first at {runtime_dir}/host-export.sock
++ * (typically the app files dir .../files/run, same inode as the guest path
++ * /run/lunet/host-export.sock). LUNET_HOST_EXPORT_SOCKET overrides both sides.
++ * The guest never listens and makes at most one connect attempt per session.
++ *
++ * This is not lunet-hexp-import-v1 and not lunet_host_dmabuf_v1
++ * (REQ_CREATE/EVT_BUFFER). LHD1 v1 is unchanged; LHD1 v2 is only used if
++ * caps.wire_meta contains "lhd1v2". The default is wire_meta=["json"].
++ */
++#ifndef LUNET_HEXP_PROTO_H
++#define LUNET_HEXP_PROTO_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define LUNET_HEXP_PROTO_NAME        "lunet-hexp-swapchain-v1"
++#define LUNET_HEXP_PROTO_VERSION     1
++#define LUNET_HEXP_DEFAULT_SOCK      "/run/lunet/host-export.sock"
++#define LUNET_HEXP_HELLO_TIMEOUT_MS  3000
++#define LUNET_HEXP_MAX_BUFFERS       8
++#define LUNET_HEXP_MAX_PLANES        4
++#define LUNET_HEXP_MAX_DAMAGE        16
++#define LUNET_HEXP_MAX_FEATURES      16
++#define LUNET_HEXP_MAX_FDS           8
++
++enum lunet_hexp_status {
++   LUNET_HEXP_OK = 0,
++   LUNET_HEXP_DISABLED,     /* LUNET_HOST_EXPORT=0/false/off: must never enable */
++   LUNET_HEXP_UNAVAILABLE,  /* no socket, timeout, or caps mismatch */
++   LUNET_HEXP_PROTOCOL,     /* malformed / missing required fields */
++   LUNET_HEXP_IMPORT,       /* import / validation failed */
++   LUNET_HEXP_SIZE,         /* extent or alloc_size mismatch */
++   LUNET_HEXP_IO,
++   LUNET_HEXP_TIMEOUT,
++   LUNET_HEXP_NOMEM,
++};
++
++enum lunet_hexp_log_level {
++   LUNET_HEXP_LOG_INFO = 0,
++   LUNET_HEXP_LOG_WARN,
++   LUNET_HEXP_LOG_ERROR,
++};
++
++enum lunet_hexp_msg_type {
++   LUNET_HEXP_MSG_HELLO = 1,
++   LUNET_HEXP_MSG_CAPS,
++   LUNET_HEXP_MSG_POOL_REQUEST,
++   LUNET_HEXP_MSG_POOL_OFFERED,
++   LUNET_HEXP_MSG_ACQUIRE,
++   LUNET_HEXP_MSG_PRESENT,
++   LUNET_HEXP_MSG_RESIZE,
++   LUNET_HEXP_MSG_ERROR,
++   LUNET_HEXP_MSG_BYE,
++};
++
++typedef void (*lunet_hexp_log_fn)(void *ctx, enum lunet_hexp_log_level level,
++                                  const char *msg);
++
++struct lunet_hexp_buffer {
++   uint32_t buffer_id;
++   uint32_t header_align;
++   uint64_t body_offset;
++   uint64_t alloc_size;
++   uint32_t width;
++   uint32_t height;
++   uint32_t layers;
++   uint32_t fourcc;
++   uint64_t modifier;
++   uint32_t num_planes;
++   uint32_t offsets[LUNET_HEXP_MAX_PLANES];
++   uint32_t strides[LUNET_HEXP_MAX_PLANES];
++   uint32_t sizes[LUNET_HEXP_MAX_PLANES];
++   char vk_format[64];
++   uint32_t ahb_format;
++   uint64_t usage;
++   uint32_t pool_generation;
++   int dmabuf_fd; /* owned by the session until closed/destroyed; -1 if none */
++   bool has_header_align;
++   bool has_body_offset;
++   bool has_buffer_id;
++   bool has_pool_generation;
++};
++
++struct lunet_hexp_caps {
++   bool header_align_explicit;
++   bool body_offset_explicit;
++   bool strict_import;
++   bool damage;
++   bool explicit_sync;
++   bool wire_json;
++   bool wire_lhd1v2;
++   uint32_t max_buffers;
++   uint64_t usage;
++   uint32_t header_align_default; /* informational only; never a silent fallback */
++   uint64_t modifiers[8];
++   uint32_t n_modifiers;
++   uint32_t fourccs[8];
++   uint32_t n_fourccs;
++};
++
++struct lunet_hexp_damage {
++   int32_t x, y;
++   uint32_t w, h;
++};
++
++struct lunet_hexp_msg {
++   enum lunet_hexp_msg_type type;
++   /* hello */
++   char client[64];
++   char surface_kind[16];
++   char wanted_caps[8][48];
++   uint32_t n_wanted_caps;
++   /* caps */
++   struct lunet_hexp_caps caps;
++   /* pool_request / resize */
++   uint32_t width, height;
++   char format[16];
++   char vk_format[64];
++   uint64_t usage;
++   uint32_t count;
++   uint64_t modifiers[8];
++   uint32_t n_modifiers;
++   bool has_x_window;
++   uint32_t x_window;
++   /* pool_offered / acquire / present / error */
++   uint32_t pool_generation;
++   bool has_pool_generation;
++   struct lunet_hexp_buffer buffers[LUNET_HEXP_MAX_BUFFERS];
++   uint32_t n_buffers;
++   uint32_t buffer_id;
++   bool has_buffer_id;
++   bool has_acquire;
++   bool has_release;
++   struct lunet_hexp_damage damage[LUNET_HEXP_MAX_DAMAGE];
++   uint32_t n_damage;
++   bool has_damage;
++   char error_code[64];
++   char message[256];
++   char reason[64];
++   /* ancillary fds captured with this message (not yet assigned) */
++   int fds[LUNET_HEXP_MAX_FDS];
++   uint32_t n_fds;
++   /* Declared by the JSON fd_count on messages that may carry fds. */
++   uint32_t fd_count;
++   bool has_fd_count;
++};
++
++struct lunet_hexp_session;
++
++/* Disabled when LUNET_HOST_EXPORT is 0 / false / off (any case). Unset => enabled. */
++bool lunet_hexp_env_enabled(void);
++bool lunet_hexp_env_value_enabled(const char *val);
++
++/* LUNET_HOST_EXPORT_SOCKET if set, else LUNET_HEXP_DEFAULT_SOCK. */
++const char *lunet_hexp_socket_path(void);
++
++/* 0 if the last connect() succeeded, the errno if it failed, -1 if
++ * connect was never attempted on this session. */
++int lunet_hexp_session_connect_errno(const struct lunet_hexp_session *s);
++
++
++const char *lunet_hexp_status_str(enum lunet_hexp_status s);
++
++/* Codec, exported so offline tests can round-trip against host JSON. */
++int lunet_hexp_msg_encode(const struct lunet_hexp_msg *msg, char *out, size_t out_sz);
++enum lunet_hexp_status lunet_hexp_msg_decode(const char *json, struct lunet_hexp_msg *out);
++void lunet_hexp_msg_init(struct lunet_hexp_msg *msg);
++
++/* Validate one offered buffer. Missing/zero header_align or body_offset is
++ * PROTOCOL, never a silent default of 128. buffer_id 0 is invalid. */
++enum lunet_hexp_status
++lunet_hexp_validate_buffer(const struct lunet_hexp_buffer *b,
++                           uint32_t expect_w, uint32_t expect_h,
++                           char *err, size_t err_sz);
++
++/* Same formula the host uses (non-TILED ARM AFBC): ALIGN_POT(blocks*16, align). */
++bool lunet_hexp_infer_afbc_body_offset(uint32_t width, uint32_t height,
++                                       uint64_t modifier, uint32_t header_align,
++                                       uint64_t *out_body_offset);
++
++struct lunet_hexp_session *lunet_hexp_session_create(lunet_hexp_log_fn log,
++                                                     void *log_ctx);
++void lunet_hexp_session_destroy(struct lunet_hexp_session *s);
++
++void lunet_hexp_session_set_log(struct lunet_hexp_session *s,
++                                lunet_hexp_log_fn log, void *log_ctx);
++
++/* Optional: override socket path (tests). NULL => env/default. */
++void lunet_hexp_session_set_socket_path(struct lunet_hexp_session *s,
++                                        const char *path);
++
++/* Connect + hello + wait for caps (3s). Returns DISABLED/UNAVAILABLE on
++ * the documented fallback paths; never hangs vkQueuePresent. */
++enum lunet_hexp_status
++lunet_hexp_handshake(struct lunet_hexp_session *s,
++                     const char *surface_kind /* "wayland" or "x11" */);
++
++const struct lunet_hexp_caps *lunet_hexp_session_caps(const struct lunet_hexp_session *s);
++
++enum lunet_hexp_status
++lunet_hexp_pool_request(struct lunet_hexp_session *s,
++                        uint32_t width, uint32_t height,
++                        const char *format, /* e.g. "AB24" */
++                        const char *vk_format,
++                        uint64_t usage,
++                        uint32_t count,
++                        const uint64_t *modifiers, uint32_t n_modifiers,
++                        const char *surface_kind,
++                        const uint32_t *x_window /* NULL if unused */);
++
++uint32_t lunet_hexp_pool_count(const struct lunet_hexp_session *s);
++uint32_t lunet_hexp_pool_generation(const struct lunet_hexp_session *s);
++const struct lunet_hexp_buffer *
++lunet_hexp_pool_buffer(const struct lunet_hexp_session *s, uint32_t index);
++
++/* Both acquisition stages share one absolute CLOCK_MONOTONIC deadline. */
++enum lunet_hexp_status
++lunet_hexp_wait_acquire_until(struct lunet_hexp_session *s, uint64_t deadline,
++                              uint32_t *buffer_id, int *acquire_fd);
++enum lunet_hexp_status
++lunet_hexp_wait_fence_until(struct lunet_hexp_session *s, int fd, uint64_t deadline);
++
++/* Wait for type=acquire. timeout_ns == UINT64_MAX waits forever.
++ * acquire_fd is -1 if has_acquire is false; caller owns the fd if >= 0. */
++enum lunet_hexp_status
++lunet_hexp_wait_acquire(struct lunet_hexp_session *s, uint64_t timeout_ns,
++                        uint32_t *buffer_id, int *acquire_fd);
++
++/* Give back an acquire from lunet_hexp_wait_acquire that could not be used
++ * yet (its acquire_fd had not signaled within the caller's timeout). The
++ * session owns acquire_fd from here on and the next lunet_hexp_wait_acquire
++ * returns the same buffer, so the buffer is not lost from the ring. One
++ * acquire can be parked at a time; a second one, or buffer_id 0, is refused
++ * with PROTOCOL and its fd closed. A new pool drops a parked acquire. */
++enum lunet_hexp_status
++lunet_hexp_park_acquire(struct lunet_hexp_session *s, uint32_t buffer_id,
++                        int acquire_fd);
++
++/* release_fd is required (>=0). It is dup'd for sendmsg; caller retains ownership. */
++enum lunet_hexp_status
++lunet_hexp_present(struct lunet_hexp_session *s,
++                   uint32_t buffer_id, int release_fd,
++                   const struct lunet_hexp_damage *damage,
++                   uint32_t damage_count);
++
++/* Non-blocking: true if a resize was received (stores pending w/h). */
++bool lunet_hexp_poll_resize(struct lunet_hexp_session *s,
++                            uint32_t *width, uint32_t *height);
++
++void lunet_hexp_send_error(struct lunet_hexp_session *s,
++                           const char *code, const char *message,
++                           const uint32_t *buffer_id,
++                           const uint32_t *pool_generation);
++void lunet_hexp_bye(struct lunet_hexp_session *s, const char *reason);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* LUNET_HEXP_PROTO_H */
+\ No newline at end of file
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.c b/src/vulkan/wsi/lunet_hexp_proto.c
+new file mode 100644
+--- /dev/null
++++ b/src/vulkan/wsi/lunet_hexp_proto.c
+@@ -0,0 +1,1836 @@
++/* SPDX-License-Identifier: MIT */
++#define _GNU_SOURCE
++#include "lunet_hexp_proto.h"
++#include "lunet_hexp_frame.h"
++#include "lunet_acquire.h"
++
++#include <ctype.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <inttypes.h>
++#include <limits.h>
++#include <poll.h>
++#include <pthread.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#define RECV_MAX 65536
++#define JSON_MAX 16384
++
++#ifndef DRM_FORMAT_MOD_VENDOR_ARM
++#define DRM_FORMAT_MOD_VENDOR_ARM 0x08
++#endif
++#define AFBC_BLOCK_SIZE_MASK 0xfu
++#define AFBC_BLOCK_SIZE_16x16 0x1u
++#define AFBC_BLOCK_SIZE_32x8 0x2u
++#define AFBC_FORMAT_MOD_TILED (1ull << 8)
++
++struct lunet_hexp_session {
++   int fd;
++   char sock_path[256];
++   bool sock_override;
++   lunet_hexp_log_fn log;
++   void *log_ctx;
++   struct lunet_hexp_caps caps;
++   bool have_caps;
++   struct lunet_hexp_buffer buffers[LUNET_HEXP_MAX_BUFFERS];
++   uint32_t n_buffers;
++   uint32_t pool_generation;
++   struct lunet_hexp_frame_rx rx;
++   struct lunet_pending_slots deferred;
++   bool have_pending_resize;
++   uint32_t pending_w, pending_h;
++   pthread_mutex_t lock;
++   bool connect_attempted; /* one connect per session; never loop reconnect */
++   int connect_errno;     /* -1 not attempted, 0 ok, else errno */
++   /* An acquire handed back by lunet_hexp_park_acquire, returned before the
++    * socket is read again. */
++   bool have_parked;
++   uint32_t parked_id;
++   int parked_fd;
++};
++
++static void
++hexp_log(struct lunet_hexp_session *s, enum lunet_hexp_log_level lvl,
++         const char *fmt, ...)
++{
++   char buf[512];
++   va_list ap;
++   va_start(ap, fmt);
++   vsnprintf(buf, sizeof(buf), fmt, ap);
++   va_end(ap);
++   if (s && s->log)
++      s->log(s->log_ctx, lvl, buf);
++   else
++      fprintf(stderr, "lunet-hexp: %s\n", buf);
++}
++
++const char *
++lunet_hexp_status_str(enum lunet_hexp_status s)
++{
++   switch (s) {
++   case LUNET_HEXP_OK: return "ok";
++   case LUNET_HEXP_DISABLED: return "disabled";
++   case LUNET_HEXP_UNAVAILABLE: return "unavailable";
++   case LUNET_HEXP_PROTOCOL: return "protocol";
++   case LUNET_HEXP_IMPORT: return "import_failed";
++   case LUNET_HEXP_SIZE: return "size_mismatch";
++   case LUNET_HEXP_IO: return "io";
++   case LUNET_HEXP_TIMEOUT: return "timeout";
++   case LUNET_HEXP_NOMEM: return "nomem";
++   default: return "unknown";
++   }
++}
++
++bool
++lunet_hexp_env_value_enabled(const char *val)
++{
++   if (!val || !val[0])
++      return true;
++   if (strcmp(val, "0") == 0)
++      return false;
++   if (strcasecmp(val, "false") == 0 || strcasecmp(val, "off") == 0)
++      return false;
++   return true;
++}
++
++bool
++lunet_hexp_env_enabled(void)
++{
++   return lunet_hexp_env_value_enabled(getenv("LUNET_HOST_EXPORT"));
++}
++
++
++int
++lunet_hexp_session_connect_errno(const struct lunet_hexp_session *s)
++{
++   return s ? s->connect_errno : -1;
++}
++
++const char *
++lunet_hexp_socket_path(void)
++{
++   const char *p = getenv("LUNET_HOST_EXPORT_SOCKET");
++   if (p && p[0])
++      return p;
++   return LUNET_HEXP_DEFAULT_SOCK;
++}
++
++void
++lunet_hexp_msg_init(struct lunet_hexp_msg *msg)
++{
++   uint32_t i;
++   memset(msg, 0, sizeof(*msg));
++   for (i = 0; i < LUNET_HEXP_MAX_FDS; i++)
++      msg->fds[i] = -1;
++   for (i = 0; i < LUNET_HEXP_MAX_BUFFERS; i++)
++      msg->buffers[i].dmabuf_fd = -1;
++}
++
++/* ---------- tiny JSON helpers (compatible with host encode_json) ---------- */
++
++static void
++js_esc(char *dst, size_t dst_sz, const char *src)
++{
++   size_t o = 0;
++   for (; src && *src && o + 2 < dst_sz; src++) {
++      if (*src == '\\' || *src == '"') {
++         if (o + 3 >= dst_sz)
++            break;
++         dst[o++] = '\\';
++      }
++      dst[o++] = *src;
++   }
++   dst[o] = 0;
++}
++
++static int
++js_put(char *out, size_t sz, size_t *o, const char *s)
++{
++   size_t n = strlen(s);
++   if (*o + n >= sz)
++      return -1;
++   memcpy(out + *o, s, n);
++   *o += n;
++   out[*o] = 0;
++   return 0;
++}
++
++static int
++js_key_str(char *out, size_t sz, size_t *o, const char *k, const char *v)
++{
++   char esc[256], buf[320];
++   js_esc(esc, sizeof(esc), v ? v : "");
++   snprintf(buf, sizeof(buf), ",\"%s\":\"%s\"", k, esc);
++   return js_put(out, sz, o, buf);
++}
++
++static int
++js_key_u64(char *out, size_t sz, size_t *o, const char *k, uint64_t v)
++{
++   char buf[80];
++   snprintf(buf, sizeof(buf), ",\"%s\":%" PRIu64, k, v);
++   return js_put(out, sz, o, buf);
++}
++
++static int
++js_key_hex(char *out, size_t sz, size_t *o, const char *k, uint64_t v)
++{
++   /* Host push_hex: "0x{v:x}" (no leading zeros beyond the value). */
++   char buf[80];
++   snprintf(buf, sizeof(buf), ",\"%s\":\"0x%" PRIx64 "\"", k, v);
++   return js_put(out, sz, o, buf);
++}
++
++static int
++js_key_bool(char *out, size_t sz, size_t *o, const char *k, bool v)
++{
++   char buf[48];
++   snprintf(buf, sizeof(buf), ",\"%s\":%s", k, v ? "true" : "false");
++   return js_put(out, sz, o, buf);
++}
++
++static int
++js_key_str_arr(char *out, size_t sz, size_t *o, const char *k,
++               char (*vals)[48], uint32_t n)
++{
++   char buf[160], esc[80];
++   uint32_t i;
++   snprintf(buf, sizeof(buf), ",\"%s\":[", k);
++   if (js_put(out, sz, o, buf) < 0)
++      return -1;
++   for (i = 0; i < n; i++) {
++      js_esc(esc, sizeof(esc), vals[i]);
++      snprintf(buf, sizeof(buf), "%s\"%s\"", i ? "," : "", esc);
++      if (js_put(out, sz, o, buf) < 0)
++         return -1;
++   }
++   return js_put(out, sz, o, "]");
++}
++
++static const char *
++skip_ws(const char *s)
++{
++   while (s && (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r'))
++      s++;
++   return s;
++}
++
++static const char *
++find_key(const char *s, const char *key)
++{
++   char pat[80];
++   const char *p = s;
++   size_t klen;
++   snprintf(pat, sizeof(pat), "\"%s\"", key);
++   klen = strlen(pat);
++   while ((p = strstr(p, pat))) {
++      const char *after = skip_ws(p + klen);
++      if (*after == ':')
++         return skip_ws(after + 1);
++      p += klen;
++   }
++   return NULL;
++}
++
++static bool
++parse_string(const char *s, char *out, size_t out_sz, const char **end)
++{
++   size_t o = 0;
++   s = skip_ws(s);
++   if (!s || *s != '"')
++      return false;
++   s++;
++   while (*s && *s != '"') {
++      if (*s == '\\' && s[1]) {
++         s++;
++         if (o + 1 < out_sz)
++            out[o++] = *s;
++         s++;
++         continue;
++      }
++      if (o + 1 < out_sz)
++         out[o++] = *s;
++      s++;
++   }
++   if (*s != '"')
++      return false;
++   if (out_sz)
++      out[o] = 0;
++   if (end)
++      *end = s + 1;
++   return true;
++}
++
++static bool
++parse_u64(const char *s, uint64_t *out, const char **end)
++{
++   char tmp[128];
++   const char *e = NULL;
++   s = skip_ws(s);
++   if (!s || !*s)
++      return false;
++   if (*s == '"') {
++      if (!parse_string(s, tmp, sizeof(tmp), &e))
++         return false;
++      if (tmp[0] == '0' && (tmp[1] == 'x' || tmp[1] == 'X')) {
++         *out = strtoull(tmp + 2, NULL, 16);
++      } else {
++         *out = strtoull(tmp, NULL, 10);
++      }
++      if (end)
++         *end = e;
++      return true;
++   }
++   if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
++      *out = strtoull(s + 2, (char **)&e, 16);
++      if (end)
++         *end = e;
++      return e != s + 2;
++   }
++   *out = strtoull(s, (char **)&e, 10);
++   if (end)
++      *end = e;
++   return e != s;
++}
++
++static bool
++parse_i64(const char *s, int64_t *out)
++{
++   uint64_t u;
++   const char *t = skip_ws(s);
++   bool neg = false;
++   if (t && *t == '-') {
++      neg = true;
++      t++;
++   }
++   if (!parse_u64(t, &u, NULL))
++      return false;
++   *out = neg ? -(int64_t)u : (int64_t)u;
++   return true;
++}
++
++static bool
++parse_bool(const char *s, bool *out)
++{
++   s = skip_ws(s);
++   if (strncmp(s, "true", 4) == 0) {
++      *out = true;
++      return true;
++   }
++   if (strncmp(s, "false", 5) == 0) {
++      *out = false;
++      return true;
++   }
++   return false;
++}
++
++static bool
++has_key(const char *s, const char *key)
++{
++   return find_key(s, key) != NULL;
++}
++
++static bool
++get_str(const char *s, const char *key, char *out, size_t out_sz)
++{
++   const char *v = find_key(s, key);
++   if (!v)
++      return false;
++   return parse_string(v, out, out_sz, NULL);
++}
++
++static bool
++get_u64(const char *s, const char *key, uint64_t *out)
++{
++   const char *v = find_key(s, key);
++   if (!v)
++      return false;
++   return parse_u64(v, out, NULL);
++}
++
++static bool
++get_bool(const char *s, const char *key, bool *out)
++{
++   const char *v = find_key(s, key);
++   if (!v)
++      return false;
++   return parse_bool(v, out);
++}
++
++static int
++match_obj(const char *s)
++{
++   int depth = 0, in_str = 0, esc = 0;
++   const char *p;
++   if (!s)
++      return -1;
++   s = skip_ws(s);
++   if (*s != '{')
++      return -1;
++   for (p = s; *p; p++) {
++      if (in_str) {
++         if (esc)
++            esc = 0;
++         else if (*p == '\\')
++            esc = 1;
++         else if (*p == '"')
++            in_str = 0;
++         continue;
++      }
++      if (*p == '"')
++         in_str = 1;
++      else if (*p == '{')
++         depth++;
++      else if (*p == '}') {
++         depth--;
++         if (depth == 0)
++            return (int)(p - s);
++      }
++   }
++   return -1;
++}
++
++static uint32_t
++parse_fourcc_str(const char *s)
++{
++   if (!s || !s[0])
++      return 0;
++   if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
++      return (uint32_t)strtoul(s, NULL, 16);
++   if (strlen(s) == 4)
++      return (uint32_t)(uint8_t)s[0] | ((uint32_t)(uint8_t)s[1] << 8) |
++             ((uint32_t)(uint8_t)s[2] << 16) | ((uint32_t)(uint8_t)s[3] << 24);
++   return (uint32_t)strtoul(s, NULL, 0);
++}
++
++static void
++fourcc_to_str(uint32_t fourcc, char *out, size_t n)
++{
++   char b[5];
++   int i, graphic = 1;
++   b[0] = (char)(fourcc & 0xff);
++   b[1] = (char)((fourcc >> 8) & 0xff);
++   b[2] = (char)((fourcc >> 16) & 0xff);
++   b[3] = (char)((fourcc >> 24) & 0xff);
++   b[4] = 0;
++   for (i = 0; i < 4; i++) {
++      if (b[i] < 0x20 || b[i] > 0x7e)
++         graphic = 0;
++   }
++   if (graphic)
++      snprintf(out, n, "%s", b);
++   else
++      snprintf(out, n, "0x%08x", fourcc);
++}
++
++static void
++mod_to_str(uint64_t mod, char *out, size_t n)
++{
++   snprintf(out, n, "0x%016" PRIx64, mod);
++}
++
++bool
++lunet_hexp_infer_afbc_body_offset(uint32_t width, uint32_t height,
++                                  uint64_t modifier, uint32_t header_align,
++                                  uint64_t *out_body_offset)
++{
++   uint64_t vendor, val, bw, bh, bx, by, header, align;
++   if (!out_body_offset || width == 0 || height == 0 || header_align == 0)
++      return false;
++   vendor = modifier >> 56;
++   val = modifier & 0x00ffffffffffffffull;
++   /* ARM AFBC fourcc_mod_code: vendor 0x08, typ typically in high bits of val.
++    * The observed modifier 0x0800000000000072 is vendor ARM, val 0x72. */
++   if (vendor != DRM_FORMAT_MOD_VENDOR_ARM)
++      return false;
++   if (val & AFBC_FORMAT_MOD_TILED)
++      return false;
++   if ((val & AFBC_BLOCK_SIZE_MASK) == AFBC_BLOCK_SIZE_32x8) {
++      bw = 32;
++      bh = 8;
++   } else if ((val & AFBC_BLOCK_SIZE_MASK) == AFBC_BLOCK_SIZE_16x16 ||
++              (val & AFBC_BLOCK_SIZE_MASK) == 0) {
++      /* 0 would be unusual; don't invent a layout. */
++      if ((val & AFBC_BLOCK_SIZE_MASK) == 0)
++         return false;
++      bw = 16;
++      bh = 16;
++   } else {
++      return false;
++   }
++   bx = (width + bw - 1) / bw;
++   by = (height + bh - 1) / bh;
++   header = bx * by * 16ull;
++   align = header_align;
++   *out_body_offset = ((header + align - 1) / align) * align;
++   return true;
++}
++
++enum lunet_hexp_status
++lunet_hexp_validate_buffer(const struct lunet_hexp_buffer *b,
++                           uint32_t expect_w, uint32_t expect_h,
++                           char *err, size_t err_sz)
++{
++   uint32_t i;
++   uint64_t inferred;
++#define SETERR(...) do { if (err && err_sz) snprintf(err, err_sz, __VA_ARGS__); } while (0)
++   if (!b->has_header_align || b->header_align == 0) {
++      SETERR("missing or zero header_align (refusing silent 128)");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (!b->has_body_offset || b->body_offset == 0) {
++      SETERR("missing or zero body_offset (refusing silent default)");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (!b->has_buffer_id || b->buffer_id == 0) {
++      SETERR("missing or zero buffer_id");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (!b->has_pool_generation) {
++      SETERR("missing pool_generation");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (b->alloc_size == 0) {
++      SETERR("alloc_size is 0");
++      return LUNET_HEXP_SIZE;
++   }
++   if (expect_w && expect_h && (b->width != expect_w || b->height != expect_h)) {
++      SETERR("offered %ux%u != requested %ux%u", b->width, b->height,
++             expect_w, expect_h);
++      return LUNET_HEXP_SIZE;
++   }
++   if (b->body_offset >= b->alloc_size) {
++      SETERR("body_offset %" PRIu64 " >= alloc_size %" PRIu64,
++             b->body_offset, b->alloc_size);
++      return LUNET_HEXP_SIZE;
++   }
++   if ((b->header_align & (b->header_align - 1)) != 0) {
++      SETERR("header_align %u is not a power of two", b->header_align);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (b->body_offset % b->header_align) {
++      SETERR("body_offset %" PRIu64 " is not aligned to header_align %u",
++             b->body_offset, b->header_align);
++      return LUNET_HEXP_SIZE;
++   }
++   for (i = 0; i < b->num_planes && i < LUNET_HEXP_MAX_PLANES; i++) {
++      if (b->offsets[i] != 0) {
++         SETERR("plane %u offset %u must stay 0", i, b->offsets[i]);
++         return LUNET_HEXP_PROTOCOL;
++      }
++   }
++   if (lunet_hexp_infer_afbc_body_offset(b->width, b->height, b->modifier,
++                                         b->header_align, &inferred)) {
++      if (inferred != b->body_offset) {
++         SETERR("body_offset %" PRIu64 " != formula %" PRIu64
++                " (header_align=%u, not guessing from modifier alone)",
++                b->body_offset, inferred, b->header_align);
++         return LUNET_HEXP_SIZE;
++      }
++      if (b->body_offset > UINT64_MAX - (b->alloc_size - b->body_offset)) {
++         SETERR("body_offset overflow");
++         return LUNET_HEXP_SIZE;
++      }
++      /* body_size is not on the wire; alloc_size is the hard cap. */
++      if (b->body_offset >= b->alloc_size) {
++         SETERR("body would not fit in alloc_size");
++         return LUNET_HEXP_SIZE;
++      }
++   }
++   return LUNET_HEXP_OK;
++#undef SETERR
++}
++/* ---- encode (host-compatible JSON) ---- */
++static int
++enc_offered(const struct lunet_hexp_buffer *b, char *out, size_t sz, size_t *o)
++{
++   char fcc[16], mod[32], buf[160];
++   uint32_t i;
++   fourcc_to_str(b->fourcc, fcc, sizeof(fcc));
++   mod_to_str(b->modifier, mod, sizeof(mod));
++   snprintf(buf, sizeof(buf), "{\"buffer_id\":%u", b->buffer_id);
++   if (js_put(out, sz, o, buf) < 0) return -1;
++   if (js_key_u64(out, sz, o, "width", b->width) ||
++       js_key_u64(out, sz, o, "height", b->height) ||
++       js_key_u64(out, sz, o, "layers", b->layers ? b->layers : 1) ||
++       js_key_str(out, sz, o, "drm_fourcc", fcc) ||
++       js_key_str(out, sz, o, "modifier", mod) ||
++       js_key_u64(out, sz, o, "alloc_size", b->alloc_size) ||
++       js_key_u64(out, sz, o, "num_planes", b->num_planes))
++      return -1;
++   if (js_put(out, sz, o, ",\"offsets\":[")) return -1;
++   for (i = 0; i < b->num_planes; i++) {
++      snprintf(buf, sizeof(buf), "%s%u", i ? "," : "", b->offsets[i]);
++      if (js_put(out, sz, o, buf)) return -1;
++   }
++   if (js_put(out, sz, o, "],\"strides\":[")) return -1;
++   for (i = 0; i < b->num_planes; i++) {
++      snprintf(buf, sizeof(buf), "%s%u", i ? "," : "", b->strides[i]);
++      if (js_put(out, sz, o, buf)) return -1;
++   }
++   if (js_put(out, sz, o, "],\"sizes\":[")) return -1;
++   for (i = 0; i < b->num_planes; i++) {
++      snprintf(buf, sizeof(buf), "%s%u", i ? "," : "", b->sizes[i]);
++      if (js_put(out, sz, o, buf)) return -1;
++   }
++   if (js_put(out, sz, o, "]")) return -1;
++   if (js_key_str(out, sz, o, "vk_format", b->vk_format) ||
++       js_key_u64(out, sz, o, "ahb_format", b->ahb_format) ||
++       js_key_hex(out, sz, o, "usage", b->usage) ||
++       js_key_u64(out, sz, o, "header_align", b->header_align) ||
++       js_key_u64(out, sz, o, "body_offset", b->body_offset))
++      return -1;
++   return js_put(out, sz, o, "}");
++}
++
++int
++lunet_hexp_msg_encode(const struct lunet_hexp_msg *msg, char *out, size_t out_sz)
++{
++   size_t o = 0;
++   char buf[256];
++   const char *tn = NULL;
++   uint32_t i;
++   if (!msg || !out || out_sz < 8) return -1;
++   switch (msg->type) {
++   case LUNET_HEXP_MSG_HELLO: tn = "hello"; break;
++   case LUNET_HEXP_MSG_CAPS: tn = "caps"; break;
++   case LUNET_HEXP_MSG_POOL_REQUEST: tn = "pool_request"; break;
++   case LUNET_HEXP_MSG_POOL_OFFERED: tn = "pool_offered"; break;
++   case LUNET_HEXP_MSG_ACQUIRE: tn = "acquire"; break;
++   case LUNET_HEXP_MSG_PRESENT: tn = "present"; break;
++   case LUNET_HEXP_MSG_RESIZE: tn = "resize"; break;
++   case LUNET_HEXP_MSG_ERROR: tn = "error"; break;
++   case LUNET_HEXP_MSG_BYE: tn = "bye"; break;
++   default: return -1;
++   }
++   snprintf(buf, sizeof(buf),
++            "{\"protocol\":\"%s\",\"proto_version\":%u,\"type\":\"%s\"",
++            LUNET_HEXP_PROTO_NAME, LUNET_HEXP_PROTO_VERSION, tn);
++   if (js_put(out, out_sz, &o, buf)) return -1;
++   if (msg->type == LUNET_HEXP_MSG_HELLO) {
++      if (js_key_str(out, out_sz, &o, "client", msg->client) ||
++          js_key_str(out, out_sz, &o, "surface_kind", msg->surface_kind) ||
++          js_key_str_arr(out, out_sz, &o, "wanted_caps",
++                         (char (*)[48])msg->wanted_caps, msg->n_wanted_caps))
++         return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_CAPS) {
++      char feats[8][48], wire[4][48], mods[8][48], fccs[8][48];
++      uint32_t nf = 0, nw = 0, nm = 0, ncc = 0;
++      const struct lunet_hexp_caps *c = &msg->caps;
++      if (c->header_align_explicit) snprintf(feats[nf++], 48, "header_align_explicit");
++      if (c->body_offset_explicit) snprintf(feats[nf++], 48, "body_offset_explicit");
++      if (c->strict_import) snprintf(feats[nf++], 48, "strict_import");
++      if (c->damage) snprintf(feats[nf++], 48, "damage");
++      if (c->explicit_sync) snprintf(feats[nf++], 48, "explicit_sync");
++      if (c->wire_json) snprintf(wire[nw++], 48, "json");
++      if (c->wire_lhd1v2) snprintf(wire[nw++], 48, "lhd1v2");
++      if (!nw) snprintf(wire[nw++], 48, "json");
++      for (i = 0; i < c->n_modifiers && nm < 8; i++)
++         mod_to_str(c->modifiers[i], mods[nm++], 48);
++      for (i = 0; i < c->n_fourccs && ncc < 8; i++)
++         fourcc_to_str(c->fourccs[i], fccs[ncc++], 48);
++      if (js_key_str_arr(out, out_sz, &o, "features", feats, nf) ||
++          js_key_str_arr(out, out_sz, &o, "wire_meta", wire, nw) ||
++          js_key_u64(out, out_sz, &o, "max_buffers", c->max_buffers) ||
++          js_key_hex(out, out_sz, &o, "usage", c->usage) ||
++          js_key_str_arr(out, out_sz, &o, "modifiers", mods, nm) ||
++          js_key_str_arr(out, out_sz, &o, "fourccs", fccs, ncc) ||
++          js_key_u64(out, out_sz, &o, "header_align_default", c->header_align_default))
++         return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_POOL_REQUEST) {
++      char mods[8][48];
++      uint32_t nm = 0;
++      for (i = 0; i < msg->n_modifiers && nm < 8; i++)
++         mod_to_str(msg->modifiers[i], mods[nm++], 48);
++      if (js_key_u64(out, out_sz, &o, "width", msg->width) ||
++          js_key_u64(out, out_sz, &o, "height", msg->height) ||
++          js_key_str(out, out_sz, &o, "format", msg->format) ||
++          js_key_str(out, out_sz, &o, "vk_format", msg->vk_format) ||
++          js_key_hex(out, out_sz, &o, "usage", msg->usage) ||
++          js_key_u64(out, out_sz, &o, "count", msg->count) ||
++          js_key_str_arr(out, out_sz, &o, "modifiers", mods, nm) ||
++          js_key_str(out, out_sz, &o, "surface_kind", msg->surface_kind))
++         return -1;
++      if (msg->has_x_window && js_key_u64(out, out_sz, &o, "x_window", msg->x_window))
++         return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_POOL_OFFERED) {
++      if (js_key_u64(out, out_sz, &o, "pool_generation", msg->pool_generation))
++         return -1;
++      if (js_key_u64(out, out_sz, &o, "fd_count",
++                     msg->has_fd_count ? msg->fd_count : msg->n_buffers))
++         return -1;
++      if (js_put(out, out_sz, &o, ",\"buffers\":[")) return -1;
++      for (i = 0; i < msg->n_buffers; i++) {
++         if (i && js_put(out, out_sz, &o, ",")) return -1;
++         if (enc_offered(&msg->buffers[i], out, out_sz, &o)) return -1;
++      }
++      if (js_put(out, out_sz, &o, "]")) return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_ACQUIRE) {
++      uint32_t fdc = msg->has_fd_count ? msg->fd_count : (msg->has_acquire ? 1u : 0u);
++      if (js_key_u64(out, out_sz, &o, "pool_generation", msg->pool_generation) ||
++          js_key_u64(out, out_sz, &o, "buffer_id", msg->buffer_id) ||
++          js_key_bool(out, out_sz, &o, "has_acquire", msg->has_acquire) ||
++          js_key_u64(out, out_sz, &o, "fd_count", fdc))
++         return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_PRESENT) {
++      uint32_t fdc = msg->has_fd_count ? msg->fd_count : (msg->has_release ? 1u : 0u);
++      if (js_key_u64(out, out_sz, &o, "pool_generation", msg->pool_generation) ||
++          js_key_u64(out, out_sz, &o, "buffer_id", msg->buffer_id) ||
++          js_key_bool(out, out_sz, &o, "has_release", msg->has_release) ||
++          js_key_u64(out, out_sz, &o, "fd_count", fdc))
++         return -1;
++      if (msg->has_damage) {
++         if (js_put(out, out_sz, &o, ",\"damage\":[")) return -1;
++         for (i = 0; i < msg->n_damage; i++) {
++            snprintf(buf, sizeof(buf),
++                     "%s{\"x\":%d,\"y\":%d,\"w\":%u,\"h\":%u}",
++                     i ? "," : "", msg->damage[i].x, msg->damage[i].y,
++                     msg->damage[i].w, msg->damage[i].h);
++            if (js_put(out, out_sz, &o, buf)) return -1;
++         }
++         if (js_put(out, out_sz, &o, "]")) return -1;
++      }
++   } else if (msg->type == LUNET_HEXP_MSG_RESIZE) {
++      if (js_key_u64(out, out_sz, &o, "width", msg->width) ||
++          js_key_u64(out, out_sz, &o, "height", msg->height) ||
++          js_key_str(out, out_sz, &o, "reason",
++                     msg->reason[0] ? msg->reason : "output"))
++         return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_ERROR) {
++      if (js_key_str(out, out_sz, &o, "code", msg->error_code) ||
++          js_key_str(out, out_sz, &o, "message", msg->message))
++         return -1;
++      if (msg->has_buffer_id &&
++          js_key_u64(out, out_sz, &o, "buffer_id", msg->buffer_id))
++         return -1;
++      if (msg->has_pool_generation &&
++          js_key_u64(out, out_sz, &o, "pool_generation", msg->pool_generation))
++         return -1;
++   } else if (msg->type == LUNET_HEXP_MSG_BYE) {
++      if (js_key_str(out, out_sz, &o, "reason",
++                     msg->reason[0] ? msg->reason : "session_stop"))
++         return -1;
++   }
++   if (js_put(out, out_sz, &o, "}")) return -1;
++   return (int)o;
++}
++/* ---- decode (host-compatible JSON) ---- */
++static enum lunet_hexp_status
++dec_offered(const char *obj, struct lunet_hexp_buffer *b)
++{
++   char tmp[128];
++   uint64_t u;
++   const char *p, *rest;
++   uint32_t i;
++   memset(b, 0, sizeof(*b));
++   b->dmabuf_fd = -1;
++   b->layers = 1;
++   if (get_u64(obj, "buffer_id", &u)) { b->has_buffer_id = true; b->buffer_id = (uint32_t)u; }
++   if (get_u64(obj, "header_align", &u)) { b->has_header_align = true; b->header_align = (uint32_t)u; }
++   if (get_u64(obj, "body_offset", &u)) { b->has_body_offset = true; b->body_offset = u; }
++   if (get_u64(obj, "pool_generation", &u)) { b->has_pool_generation = true; b->pool_generation = (uint32_t)u; }
++   if (get_u64(obj, "width", &u)) b->width = (uint32_t)u;
++   if (get_u64(obj, "height", &u)) b->height = (uint32_t)u;
++   if (get_u64(obj, "layers", &u)) b->layers = (uint32_t)u;
++   if (get_u64(obj, "alloc_size", &u)) b->alloc_size = u;
++   if (get_u64(obj, "num_planes", &u)) b->num_planes = (uint32_t)u;
++   if (get_u64(obj, "ahb_format", &u)) b->ahb_format = (uint32_t)u;
++   if (get_u64(obj, "usage", &u)) b->usage = u;
++   if (get_str(obj, "drm_fourcc", tmp, sizeof(tmp))) b->fourcc = parse_fourcc_str(tmp);
++   if (get_str(obj, "modifier", tmp, sizeof(tmp))) {
++      b->modifier = (tmp[0]=='0' && (tmp[1]=='x'||tmp[1]=='X')) ? strtoull(tmp+2,NULL,16) : strtoull(tmp,NULL,0);
++   } else if (get_u64(obj, "modifier", &u)) {
++      b->modifier = u;
++   }
++   get_str(obj, "vk_format", b->vk_format, sizeof(b->vk_format));
++   p = find_key(obj, "offsets");
++   if (p && *skip_ws(p) == '[') {
++      rest = skip_ws(p) + 1; i = 0;
++      while (i < LUNET_HEXP_MAX_PLANES) {
++         rest = skip_ws(rest);
++         if (*rest == ']') break;
++         if (!parse_u64(rest, &u, &rest)) break;
++         b->offsets[i++] = (uint32_t)u;
++         rest = skip_ws(rest);
++         if (*rest == ',') rest++;
++      }
++   }
++   p = find_key(obj, "strides");
++   if (p && *skip_ws(p) == '[') {
++      rest = skip_ws(p) + 1; i = 0;
++      while (i < LUNET_HEXP_MAX_PLANES) {
++         rest = skip_ws(rest);
++         if (*rest == ']') break;
++         if (!parse_u64(rest, &u, &rest)) break;
++         b->strides[i++] = (uint32_t)u;
++         rest = skip_ws(rest);
++         if (*rest == ',') rest++;
++      }
++   }
++   p = find_key(obj, "sizes");
++   if (p && *skip_ws(p) == '[') {
++      rest = skip_ws(p) + 1; i = 0;
++      while (i < LUNET_HEXP_MAX_PLANES) {
++         rest = skip_ws(rest);
++         if (*rest == ']') break;
++         if (!parse_u64(rest, &u, &rest)) break;
++         b->sizes[i++] = (uint32_t)u;
++         rest = skip_ws(rest);
++         if (*rest == ',') rest++;
++      }
++   }
++   if (b->num_planes == 0) b->num_planes = 1;
++   return LUNET_HEXP_OK;
++}
++
++static void
++feature_set(struct lunet_hexp_caps *c, const char *f)
++{
++   if (!strcmp(f, "header_align_explicit")) c->header_align_explicit = true;
++   else if (!strcmp(f, "body_offset_explicit")) c->body_offset_explicit = true;
++   else if (!strcmp(f, "strict_import")) c->strict_import = true;
++   else if (!strcmp(f, "damage")) c->damage = true;
++   else if (!strcmp(f, "explicit_sync")) c->explicit_sync = true;
++}
++
++static void
++parse_str_arr_cb(const char *s, const char *key,
++                 void (*cb)(void *, const char *), void *ctx)
++{
++   const char *p = find_key(s, key), *end;
++   char tmp[128];
++   if (!p) return;
++   p = skip_ws(p);
++   if (*p != '[') return;
++   p++;
++   for (;;) {
++      p = skip_ws(p);
++      if (*p == ']' || !*p) break;
++      if (!parse_string(p, tmp, sizeof(tmp), &end)) break;
++      cb(ctx, tmp);
++      p = skip_ws(end);
++      if (*p == ',') p++;
++   }
++}
++
++struct cap_ctx { struct lunet_hexp_caps *c; int kind; };
++
++static void
++cap_cb(void *ctx, const char *s)
++{
++   struct cap_ctx *c = ctx;
++   uint64_t u;
++   if (c->kind == 0) {
++      feature_set(c->c, s);
++   } else if (c->kind == 1) {
++      if (!strcmp(s, "json")) c->c->wire_json = true;
++      else if (!strcmp(s, "lhd1v2")) c->c->wire_lhd1v2 = true;
++   } else if (c->kind == 2 && c->c->n_modifiers < 8) {
++      u = (s[0]=='0' && (s[1]=='x'||s[1]=='X')) ? strtoull(s+2,NULL,16) : strtoull(s,NULL,0);
++      c->c->modifiers[c->c->n_modifiers++] = u;
++   } else if (c->kind == 3 && c->c->n_fourccs < 8) {
++      c->c->fourccs[c->c->n_fourccs++] = parse_fourcc_str(s);
++   }
++}
++
++static bool
++parse_mod_arr(const char *json, uint64_t *mods, uint32_t *n, uint32_t maxn)
++{
++   const char *p = find_key(json, "modifiers"), *e, *rest;
++   char tmp[128];
++   uint64_t u;
++   if (!p) return true;
++   p = skip_ws(p);
++   if (*p != '[') return false;
++   rest = p + 1;
++   while (*n < maxn) {
++      rest = skip_ws(rest);
++      if (*rest == ']') break;
++      if (*rest == '"') {
++         if (!parse_string(rest, tmp, sizeof(tmp), &e)) return false;
++         u = (tmp[0]=='0' && (tmp[1]=='x'||tmp[1]=='X')) ? strtoull(tmp+2,NULL,16) : strtoull(tmp,NULL,0);
++         mods[(*n)++] = u;
++         rest = e;
++      } else if (parse_u64(rest, &u, &e)) {
++         mods[(*n)++] = u;
++         rest = e;
++      } else {
++         return false;
++      }
++      rest = skip_ws(rest);
++      if (*rest == ',') rest++;
++   }
++   return true;
++}
++
++enum lunet_hexp_status
++lunet_hexp_msg_decode(const char *json, struct lunet_hexp_msg *out)
++{
++   char typ[32], proto[64];
++   uint64_t ver, u;
++   const char *bufs, *rest;
++   int end;
++   struct cap_ctx cc;
++
++   lunet_hexp_msg_init(out);
++   if (!json) return LUNET_HEXP_PROTOCOL;
++   json = skip_ws(json);
++   if (!get_str(json, "protocol", proto, sizeof(proto)) ||
++       strcmp(proto, LUNET_HEXP_PROTO_NAME) != 0)
++      return LUNET_HEXP_PROTOCOL;
++   if (!get_u64(json, "proto_version", &ver) || ver != LUNET_HEXP_PROTO_VERSION)
++      return LUNET_HEXP_PROTOCOL;
++   if (!get_str(json, "type", typ, sizeof(typ)))
++      return LUNET_HEXP_PROTOCOL;
++
++   if (!strcmp(typ, "hello")) {
++      const char *p, *e;
++      out->type = LUNET_HEXP_MSG_HELLO;
++      get_str(json, "client", out->client, sizeof(out->client));
++      get_str(json, "surface_kind", out->surface_kind, sizeof(out->surface_kind));
++      p = find_key(json, "wanted_caps");
++      if (p && *skip_ws(p) == '[') {
++         rest = skip_ws(p) + 1;
++         while (out->n_wanted_caps < 8) {
++            rest = skip_ws(rest);
++            if (*rest == ']') break;
++            if (!parse_string(rest, out->wanted_caps[out->n_wanted_caps], 48, &e)) break;
++            out->n_wanted_caps++;
++            rest = skip_ws(e);
++            if (*rest == ',') rest++;
++         }
++      }
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "caps")) {
++      out->type = LUNET_HEXP_MSG_CAPS;
++      memset(&out->caps, 0, sizeof(out->caps));
++      cc.c = &out->caps;
++      cc.kind = 0; parse_str_arr_cb(json, "features", cap_cb, &cc);
++      cc.kind = 1; parse_str_arr_cb(json, "wire_meta", cap_cb, &cc);
++      cc.kind = 2; parse_str_arr_cb(json, "modifiers", cap_cb, &cc);
++      cc.kind = 3; parse_str_arr_cb(json, "fourccs", cap_cb, &cc);
++      if (get_u64(json, "max_buffers", &u)) out->caps.max_buffers = (uint32_t)u;
++      if (get_u64(json, "usage", &u)) out->caps.usage = u;
++      if (get_u64(json, "header_align_default", &u)) out->caps.header_align_default = (uint32_t)u;
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "pool_request")) {
++      out->type = LUNET_HEXP_MSG_POOL_REQUEST;
++      if (get_u64(json, "width", &u)) out->width = (uint32_t)u;
++      if (get_u64(json, "height", &u)) out->height = (uint32_t)u;
++      get_str(json, "format", out->format, sizeof(out->format));
++      get_str(json, "vk_format", out->vk_format, sizeof(out->vk_format));
++      if (get_u64(json, "usage", &u)) out->usage = u;
++      if (get_u64(json, "count", &u)) out->count = (uint32_t)u;
++      get_str(json, "surface_kind", out->surface_kind, sizeof(out->surface_kind));
++      if (has_key(json, "x_window") && get_u64(json, "x_window", &u)) {
++         out->has_x_window = true;
++         out->x_window = (uint32_t)u;
++      }
++      if (!parse_mod_arr(json, out->modifiers, &out->n_modifiers, 8))
++         return LUNET_HEXP_PROTOCOL;
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "pool_offered")) {
++      out->type = LUNET_HEXP_MSG_POOL_OFFERED;
++      if (get_u64(json, "pool_generation", &u)) {
++         out->has_pool_generation = true;
++         out->pool_generation = (uint32_t)u;
++      }
++      if (get_u64(json, "fd_count", &u)) {
++         out->has_fd_count = true;
++         out->fd_count = (uint32_t)u;
++      }
++      bufs = find_key(json, "buffers");
++      if (!bufs) return LUNET_HEXP_PROTOCOL;
++      bufs = skip_ws(bufs);
++      if (*bufs != '[') return LUNET_HEXP_PROTOCOL;
++      rest = bufs + 1;
++      while (out->n_buffers < LUNET_HEXP_MAX_BUFFERS) {
++         char *onebuf;
++         rest = skip_ws(rest);
++         if (*rest == ']') break;
++         if (*rest != '{') return LUNET_HEXP_PROTOCOL;
++         end = match_obj(rest);
++         if (end < 0) return LUNET_HEXP_PROTOCOL;
++         onebuf = malloc((size_t)end + 2);
++         if (!onebuf) return LUNET_HEXP_NOMEM;
++         memcpy(onebuf, rest, (size_t)end + 1);
++         onebuf[end + 1] = 0;
++         dec_offered(onebuf, &out->buffers[out->n_buffers]);
++         if (out->has_pool_generation) {
++            out->buffers[out->n_buffers].pool_generation = out->pool_generation;
++            out->buffers[out->n_buffers].has_pool_generation = true;
++         }
++         out->n_buffers++;
++         free(onebuf);
++         rest = rest + end + 1;
++         rest = skip_ws(rest);
++         if (*rest == ',') rest++;
++      }
++      if (!out->has_fd_count)
++         return LUNET_HEXP_PROTOCOL;
++      if (out->fd_count != out->n_buffers)
++         return LUNET_HEXP_PROTOCOL;
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "acquire")) {
++      out->type = LUNET_HEXP_MSG_ACQUIRE;
++      if (get_u64(json, "pool_generation", &u)) {
++         out->has_pool_generation = true;
++         out->pool_generation = (uint32_t)u;
++      }
++      if (get_u64(json, "buffer_id", &u)) {
++         out->has_buffer_id = true;
++         out->buffer_id = (uint32_t)u;
++      }
++      if (!get_bool(json, "has_acquire", &out->has_acquire))
++         return LUNET_HEXP_PROTOCOL;
++      if (!get_u64(json, "fd_count", &u))
++         return LUNET_HEXP_PROTOCOL;
++      out->has_fd_count = true;
++      out->fd_count = (uint32_t)u;
++      if (out->fd_count != (out->has_acquire ? 1u : 0u))
++         return LUNET_HEXP_PROTOCOL;
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "present")) {
++      out->type = LUNET_HEXP_MSG_PRESENT;
++      if (get_u64(json, "pool_generation", &u)) {
++         out->has_pool_generation = true;
++         out->pool_generation = (uint32_t)u;
++      }
++      if (get_u64(json, "buffer_id", &u)) {
++         out->has_buffer_id = true;
++         out->buffer_id = (uint32_t)u;
++      }
++      if (!get_bool(json, "has_release", &out->has_release) || !out->has_release)
++         return LUNET_HEXP_PROTOCOL;
++      if (!out->has_buffer_id || out->buffer_id == 0)
++         return LUNET_HEXP_PROTOCOL;
++      if (!get_u64(json, "fd_count", &u))
++         return LUNET_HEXP_PROTOCOL;
++      out->has_fd_count = true;
++      out->fd_count = (uint32_t)u;
++      if (out->fd_count != 1)
++         return LUNET_HEXP_PROTOCOL;
++      if (has_key(json, "damage")) {
++         const char *p = find_key(json, "damage");
++         int e;
++         int64_t iv;
++         out->has_damage = true;
++         p = skip_ws(p);
++         if (*p != '[') return LUNET_HEXP_PROTOCOL;
++         rest = p + 1;
++         while (out->n_damage < LUNET_HEXP_MAX_DAMAGE) {
++            char *rb;
++            rest = skip_ws(rest);
++            if (*rest == ']') break;
++            if (*rest != '{') return LUNET_HEXP_PROTOCOL;
++            e = match_obj(rest);
++            if (e < 0) return LUNET_HEXP_PROTOCOL;
++            rb = malloc((size_t)e + 2);
++            if (!rb) return LUNET_HEXP_NOMEM;
++            memcpy(rb, rest, (size_t)e + 1);
++            rb[e + 1] = 0;
++            if (find_key(rb, "x") && parse_i64(find_key(rb, "x"), &iv))
++               out->damage[out->n_damage].x = (int32_t)iv;
++            if (find_key(rb, "y") && parse_i64(find_key(rb, "y"), &iv))
++               out->damage[out->n_damage].y = (int32_t)iv;
++            if (get_u64(rb, "w", &u)) out->damage[out->n_damage].w = (uint32_t)u;
++            if (get_u64(rb, "h", &u)) out->damage[out->n_damage].h = (uint32_t)u;
++            out->n_damage++;
++            free(rb);
++            rest = rest + e + 1;
++            rest = skip_ws(rest);
++            if (*rest == ',') rest++;
++         }
++      }
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "resize")) {
++      out->type = LUNET_HEXP_MSG_RESIZE;
++      if (get_u64(json, "width", &u)) out->width = (uint32_t)u;
++      if (get_u64(json, "height", &u)) out->height = (uint32_t)u;
++      if (!get_str(json, "reason", out->reason, sizeof(out->reason)))
++         snprintf(out->reason, sizeof(out->reason), "output");
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "error")) {
++      out->type = LUNET_HEXP_MSG_ERROR;
++      get_str(json, "code", out->error_code, sizeof(out->error_code));
++      get_str(json, "message", out->message, sizeof(out->message));
++      if (has_key(json, "buffer_id") && get_u64(json, "buffer_id", &u)) {
++         out->has_buffer_id = true;
++         out->buffer_id = (uint32_t)u;
++      }
++      if (has_key(json, "pool_generation") && get_u64(json, "pool_generation", &u)) {
++         out->has_pool_generation = true;
++         out->pool_generation = (uint32_t)u;
++      }
++      return LUNET_HEXP_OK;
++   }
++   if (!strcmp(typ, "bye")) {
++      out->type = LUNET_HEXP_MSG_BYE;
++      if (!get_str(json, "reason", out->reason, sizeof(out->reason)))
++         snprintf(out->reason, sizeof(out->reason), "session_stop");
++      return LUNET_HEXP_OK;
++   }
++   return LUNET_HEXP_PROTOCOL;
++}
++/* ---- session / socket ---- */
++
++static void
++session_reset_pool(struct lunet_hexp_session *s)
++{
++   uint32_t i;
++   for (i = 0; i < s->n_buffers; i++) {
++      if (s->buffers[i].dmabuf_fd >= 0)
++         close(s->buffers[i].dmabuf_fd);
++      s->buffers[i].dmabuf_fd = -1;
++   }
++   s->n_buffers = 0;
++   s->pool_generation = 0;
++   lunet_clear_slots(&s->deferred);
++   if (s->have_parked && s->parked_fd >= 0)
++      close(s->parked_fd);
++   s->have_parked = false;
++   s->parked_fd = -1;
++}
++
++static void
++session_close_sock(struct lunet_hexp_session *s)
++{
++   if (s->fd >= 0) {
++      close(s->fd);
++      s->fd = -1;
++   }
++   lunet_hexp_frame_rx_reset(&s->rx);
++   /* recv state lives in s->rx */
++   s->have_caps = false;
++}
++
++struct lunet_hexp_session *
++lunet_hexp_session_create(lunet_hexp_log_fn log, void *log_ctx)
++{
++   struct lunet_hexp_session *s = calloc(1, sizeof(*s));
++   uint32_t i;
++   if (!s)
++      return NULL;
++   s->fd = -1;
++   s->connect_errno = -1;
++   s->parked_fd = -1;
++   s->log = log;
++   s->log_ctx = log_ctx;
++   pthread_mutex_init(&s->lock, NULL);
++   lunet_hexp_frame_rx_init(&s->rx);
++   (void)i;
++   return s;
++}
++
++void
++lunet_hexp_session_set_log(struct lunet_hexp_session *s,
++                           lunet_hexp_log_fn log, void *log_ctx)
++{
++   if (!s) return;
++   s->log = log;
++   s->log_ctx = log_ctx;
++}
++
++void
++lunet_hexp_session_set_socket_path(struct lunet_hexp_session *s, const char *path)
++{
++   if (!s) return;
++   if (!path || !path[0]) {
++      s->sock_override = false;
++      s->sock_path[0] = 0;
++      return;
++   }
++   snprintf(s->sock_path, sizeof(s->sock_path), "%s", path);
++   s->sock_override = true;
++}
++
++void
++lunet_hexp_session_destroy(struct lunet_hexp_session *s)
++{
++   if (!s) return;
++   session_reset_pool(s);
++   session_close_sock(s);
++   pthread_mutex_destroy(&s->lock);
++   free(s);
++}
++
++const struct lunet_hexp_caps *
++lunet_hexp_session_caps(const struct lunet_hexp_session *s)
++{
++   return (s && s->have_caps) ? &s->caps : NULL;
++}
++
++uint32_t
++lunet_hexp_pool_count(const struct lunet_hexp_session *s)
++{
++   return s ? s->n_buffers : 0;
++}
++
++uint32_t
++lunet_hexp_pool_generation(const struct lunet_hexp_session *s)
++{
++   return s ? s->pool_generation : 0;
++}
++
++const struct lunet_hexp_buffer *
++lunet_hexp_pool_buffer(const struct lunet_hexp_session *s, uint32_t index)
++{
++   if (!s || index >= s->n_buffers)
++      return NULL;
++   return &s->buffers[index];
++}
++
++static enum lunet_hexp_status
++hexp_send(struct lunet_hexp_session *s, const struct lunet_hexp_msg *msg,
++          const int *fds, uint32_t nfds);
++
++static enum lunet_hexp_status
++hexp_send_error_unlocked(struct lunet_hexp_session *s,
++                         const char *code, const char *message)
++{
++   struct lunet_hexp_msg m;
++   lunet_hexp_msg_init(&m);
++   m.type = LUNET_HEXP_MSG_ERROR;
++   snprintf(m.error_code, sizeof(m.error_code), "%s", code ? code : "protocol");
++   snprintf(m.message, sizeof(m.message), "%s", message ? message : "");
++   if (s->fd < 0)
++      return LUNET_HEXP_IO;
++   return hexp_send(s, &m, NULL, 0);
++}
++
++static void
++close_msg_fds(struct lunet_hexp_msg *m)
++{
++   uint32_t i;
++   for (i = 0; i < m->n_fds; i++) {
++      if (m->fds[i] >= 0)
++         close(m->fds[i]);
++      m->fds[i] = -1;
++   }
++   m->n_fds = 0;
++}
++
++static enum lunet_hexp_status
++hexp_send(struct lunet_hexp_session *s, const struct lunet_hexp_msg *msg,
++          const int *fds, uint32_t nfds)
++{
++   char json[JSON_MAX];
++   int n;
++   enum lunet_hexp_frame_status fs;
++
++   if (s->fd < 0)
++      return LUNET_HEXP_IO;
++   n = lunet_hexp_msg_encode(msg, json, sizeof(json));
++   if (n < 0)
++      return LUNET_HEXP_NOMEM;
++   fs = lunet_hexp_frame_send(s->fd, json, (uint32_t)n, fds, nfds);
++   if (fs == LUNET_HEXP_FRAME_OVERSIZE) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "outgoing frame exceeds 64 KiB");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (fs == LUNET_HEXP_FRAME_ZERO) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "refusing to send a zero-length frame");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (fs != LUNET_HEXP_FRAME_OK) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "frame send failed: %s",
++               lunet_hexp_frame_status_str(fs));
++      return LUNET_HEXP_IO;
++   }
++   return LUNET_HEXP_OK;
++}
++
++/* Partial reads retain the same deadline and RX state. */
++static enum lunet_hexp_status
++hexp_recv_one(struct lunet_hexp_session *s, uint64_t deadline,
++              struct lunet_hexp_msg *out)
++{
++   uint8_t *body = NULL;
++   uint32_t len = 0;
++   int fds[LUNET_HEXP_FRAME_MAX_FDS];
++   uint32_t nfds = 0;
++   enum lunet_hexp_frame_status fs;
++   enum lunet_hexp_status st;
++   uint32_t i, expect = 0;
++   const char *mismatch = NULL;
++
++   fs = lunet_hexp_frame_recv_until(s->fd, &s->rx, deadline, &body, &len,
++                              fds, &nfds, LUNET_HEXP_FRAME_MAX_FDS);
++   if (fs == LUNET_HEXP_FRAME_TIMEOUT)
++      return LUNET_HEXP_TIMEOUT;
++   if (fs == LUNET_HEXP_FRAME_OVERSIZE) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "incoming frame larger than 64 KiB — error and disconnect");
++      hexp_send_error_unlocked(s, "protocol", "frame exceeds 64 KiB");
++      session_close_sock(s);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (fs == LUNET_HEXP_FRAME_ZERO) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "zero-length frame — error and disconnect");
++      hexp_send_error_unlocked(s, "protocol", "zero-length frame");
++      session_close_sock(s);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (fs == LUNET_HEXP_FRAME_TRUNCATED) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "peer closed mid-frame");
++      session_close_sock(s);
++      return LUNET_HEXP_IO;
++   }
++   if (fs != LUNET_HEXP_FRAME_OK) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "frame recv failed: %s",
++               lunet_hexp_frame_status_str(fs));
++      session_close_sock(s);
++      return LUNET_HEXP_IO;
++   }
++
++   lunet_hexp_msg_init(out);
++   st = lunet_hexp_msg_decode((const char *)body, out);
++   free(body);
++   for (i = 0; i < nfds && i < LUNET_HEXP_MAX_FDS; i++)
++      out->fds[out->n_fds++] = fds[i];
++   for (; i < nfds; i++) {
++      if (fds[i] >= 0)
++         close(fds[i]);
++   }
++
++   if (st != LUNET_HEXP_OK) {
++      close_msg_fds(out);
++      hexp_send_error_unlocked(s, "protocol", "malformed JSON frame");
++      session_close_sock(s);
++      return st;
++   }
++
++   /* Messages that may carry fds must declare fd_count. Others default to 0. */
++   if (out->type == LUNET_HEXP_MSG_POOL_OFFERED ||
++       out->type == LUNET_HEXP_MSG_ACQUIRE ||
++       out->type == LUNET_HEXP_MSG_PRESENT) {
++      if (!out->has_fd_count)
++         mismatch = "missing fd_count";
++      else
++         expect = out->fd_count;
++   } else {
++      expect = out->has_fd_count ? out->fd_count : 0;
++   }
++   if (!mismatch && expect != out->n_fds)
++      mismatch = "fd_count does not match SCM_RIGHTS";
++   if (!mismatch && out->type == LUNET_HEXP_MSG_PRESENT && out->fd_count != 1)
++      mismatch = "present requires fd_count=1";
++   if (mismatch) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "%s (json fd_count has=%d value=%u actual=%u) — "
++               "closing every fd, error, disconnect",
++               mismatch, (int)out->has_fd_count, out->fd_count, out->n_fds);
++      close_msg_fds(out);
++      hexp_send_error_unlocked(s, "protocol", mismatch);
++      session_close_sock(s);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   return LUNET_HEXP_OK;
++}
++
++static enum lunet_hexp_status
++connect_sock(struct lunet_hexp_session *s)
++{
++   const char *path = s->sock_override ? s->sock_path : lunet_hexp_socket_path();
++   struct sockaddr_un addr;
++   int fd, flags;
++   if (!path || !path[0] || strlen(path) >= sizeof(addr.sun_path)) {
++      s->connect_errno = EINVAL;
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "invalid socket path");
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   fd = socket(AF_UNIX, SOCK_STREAM, 0);
++   if (fd < 0) {
++      s->connect_errno = errno;
++      return LUNET_HEXP_IO;
++   }
++   memset(&addr, 0, sizeof(addr));
++   addr.sun_family = AF_UNIX;
++   snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
++   if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
++      s->connect_errno = errno;
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "connect(%s) failed: %s — falling back", path, strerror(errno));
++      close(fd);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   flags = fcntl(fd, F_GETFD);
++   if (flags >= 0)
++      fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
++   s->fd = fd;
++   s->connect_errno = 0;
++   hexp_log(s, LUNET_HEXP_LOG_INFO, "connected to %s", path);
++   return LUNET_HEXP_OK;
++}
++
++static void
++fill_hello(struct lunet_hexp_msg *m, const char *kind)
++{
++   lunet_hexp_msg_init(m);
++   m->type = LUNET_HEXP_MSG_HELLO;
++   snprintf(m->client, sizeof(m->client), "panvk-wsi");
++   snprintf(m->surface_kind, sizeof(m->surface_kind), "%s",
++            kind && kind[0] ? kind : "wayland");
++   snprintf(m->wanted_caps[0], 48, "header_align_explicit");
++   snprintf(m->wanted_caps[1], 48, "body_offset_explicit");
++   snprintf(m->wanted_caps[2], 48, "strict_import");
++   snprintf(m->wanted_caps[3], 48, "damage");
++   snprintf(m->wanted_caps[4], 48, "explicit_sync");
++   m->n_wanted_caps = 5;
++}
++
++enum lunet_hexp_status
++lunet_hexp_handshake(struct lunet_hexp_session *s, const char *surface_kind)
++{
++   struct lunet_hexp_msg hello, reply;
++   enum lunet_hexp_status st;
++
++   if (!s)
++      return LUNET_HEXP_NOMEM;
++   pthread_mutex_lock(&s->lock);
++   if (!lunet_hexp_env_enabled()) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "LUNET_HOST_EXPORT disables host-export; using existing WSI");
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_DISABLED;
++   }
++   if (s->connect_attempted) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "already attempted one connect on this session — not retrying");
++      pthread_mutex_unlock(&s->lock);
++      return s->have_caps ? LUNET_HEXP_OK : LUNET_HEXP_UNAVAILABLE;
++   }
++   session_reset_pool(s);
++   session_close_sock(s);
++   s->connect_attempted = true;
++   st = connect_sock(s);
++   if (st != LUNET_HEXP_OK) {
++      pthread_mutex_unlock(&s->lock);
++      return st;
++   }
++   lunet_hexp_msg_init(&reply);
++   fill_hello(&hello, surface_kind);
++   st = hexp_send(s, &hello, NULL, 0);
++   if (st != LUNET_HEXP_OK) {
++      session_close_sock(s);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   st = hexp_recv_one(s, lunet_deadline(LUNET_HEXP_HELLO_TIMEOUT_MS * 1000000ull), &reply);
++   if (st == LUNET_HEXP_TIMEOUT) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "no caps within %d ms — protocol unavailable, falling back",
++               LUNET_HEXP_HELLO_TIMEOUT_MS);
++      session_close_sock(s);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   if (st != LUNET_HEXP_OK) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "hello/caps failed: %s — falling back",
++               lunet_hexp_status_str(st));
++      session_close_sock(s);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   if (reply.type != LUNET_HEXP_MSG_CAPS) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "hello reply is not caps (type=%d) — falling back",
++               (int)reply.type);
++      session_close_sock(s);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   if (!reply.caps.header_align_explicit ||
++       !reply.caps.body_offset_explicit ||
++       !reply.caps.strict_import) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "caps missing required features "
++               "(header_align_explicit/body_offset_explicit/strict_import) — falling back");
++      session_close_sock(s);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   if (!reply.caps.wire_json) {
++      /* Default is json. We do not speak lhd1v2 alone on v1. */
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "caps.wire_meta has no json — falling back");
++      session_close_sock(s);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   if (reply.caps.wire_lhd1v2) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO,
++               "host offers lhd1v2; guest v1 stays on JSON (default wire_meta)");
++   }
++   s->caps = reply.caps;
++   s->have_caps = true;
++   pthread_mutex_unlock(&s->lock);
++   hexp_log(s, LUNET_HEXP_LOG_INFO,
++            "caps ok (max_buffers=%u usage=0x%" PRIx64 " header_align_default=%u)",
++            s->caps.max_buffers, s->caps.usage, s->caps.header_align_default);
++   return LUNET_HEXP_OK;
++}
++
++enum lunet_hexp_status
++lunet_hexp_pool_request(struct lunet_hexp_session *s,
++                        uint32_t width, uint32_t height,
++                        const char *format, const char *vk_format,
++                        uint64_t usage, uint32_t count,
++                        const uint64_t *modifiers, uint32_t n_modifiers,
++                        const char *surface_kind, const uint32_t *x_window)
++{
++   struct lunet_hexp_msg req, reply;
++   enum lunet_hexp_status st;
++   uint32_t i, want;
++   char err[192];
++
++   if (!s)
++      return LUNET_HEXP_NOMEM;
++   pthread_mutex_lock(&s->lock);
++   if (s->fd < 0 || !s->have_caps) {
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   lunet_hexp_msg_init(&req);
++   req.type = LUNET_HEXP_MSG_POOL_REQUEST;
++   req.width = width;
++   req.height = height;
++   snprintf(req.format, sizeof(req.format), "%s", format ? format : "AB24");
++   snprintf(req.vk_format, sizeof(req.vk_format), "%s",
++            vk_format ? vk_format : "VK_FORMAT_R8G8B8A8_UNORM");
++   req.usage = usage;
++   req.count = count;
++   snprintf(req.surface_kind, sizeof(req.surface_kind), "%s",
++            surface_kind ? surface_kind : "wayland");
++   if (x_window) {
++      req.has_x_window = true;
++      req.x_window = *x_window;
++   }
++   for (i = 0; i < n_modifiers && i < 8; i++)
++      req.modifiers[req.n_modifiers++] = modifiers[i];
++   st = hexp_send(s, &req, NULL, 0);
++   if (st != LUNET_HEXP_OK) {
++      pthread_mutex_unlock(&s->lock);
++      return st;
++   }
++   st = hexp_recv_one(s, lunet_deadline(5000000000ull), &reply);
++   if (st != LUNET_HEXP_OK) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "pool_offered wait failed: %s",
++               lunet_hexp_status_str(st));
++      pthread_mutex_unlock(&s->lock);
++      return (st == LUNET_HEXP_TIMEOUT) ? LUNET_HEXP_UNAVAILABLE : st;
++   }
++   if (reply.type == LUNET_HEXP_MSG_ERROR) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "host error %s: %s",
++               reply.error_code, reply.message);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_UNAVAILABLE;
++   }
++   if (reply.type != LUNET_HEXP_MSG_POOL_OFFERED) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "expected pool_offered, got type %d",
++               (int)reply.type);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   want = count ? count : reply.n_buffers;
++   if (reply.n_buffers == 0 || reply.n_buffers != want ||
++       reply.n_fds != reply.n_buffers) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "pool_offered has %u buffers and %u fds (wanted %u) — rejecting",
++               reply.n_buffers, reply.n_fds, want);
++      /* close unexpected fds */
++      for (i = 0; i < reply.n_fds; i++)
++         if (reply.fds[i] >= 0)
++            close(reply.fds[i]);
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   session_reset_pool(s);
++   s->pool_generation = reply.pool_generation;
++   for (i = 0; i < reply.n_buffers; i++) {
++      st = lunet_hexp_validate_buffer(&reply.buffers[i], width, height,
++                                      err, sizeof(err));
++      if (st != LUNET_HEXP_OK) {
++         uint32_t j;
++         hexp_log(s, LUNET_HEXP_LOG_ERROR,
++                  "offered buffer[%u] rejected: %s", i, err);
++         for (j = i; j < reply.n_fds; j++)
++            if (reply.fds[j] >= 0)
++               close(reply.fds[j]);
++         session_reset_pool(s);
++         pthread_mutex_unlock(&s->lock);
++         return st;
++      }
++      s->buffers[i] = reply.buffers[i];
++      s->buffers[i].dmabuf_fd = reply.fds[i];
++      s->n_buffers++;
++   }
++   pthread_mutex_unlock(&s->lock);
++   hexp_log(s, LUNET_HEXP_LOG_INFO,
++            "pool_offered generation=%u count=%u align=%u body=%" PRIu64,
++            s->pool_generation, s->n_buffers,
++            s->buffers[0].header_align, s->buffers[0].body_offset);
++   return LUNET_HEXP_OK;
++}
++
++static enum lunet_hexp_status
++handle_async(struct lunet_hexp_session *s, struct lunet_hexp_msg *m)
++{
++   if (m->type == LUNET_HEXP_MSG_RESIZE) {
++      s->have_pending_resize = true;
++      s->pending_w = m->width;
++      s->pending_h = m->height;
++      hexp_log(s, LUNET_HEXP_LOG_INFO, "resize %ux%u (%s)",
++               m->width, m->height, m->reason);
++      return LUNET_HEXP_OK;
++   }
++   if (m->type == LUNET_HEXP_MSG_ERROR) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "host error %s: %s",
++               m->error_code, m->message);
++      return LUNET_HEXP_IO;
++   }
++   if (m->type == LUNET_HEXP_MSG_BYE) {
++      hexp_log(s, LUNET_HEXP_LOG_INFO, "host bye (%s)", m->reason);
++      return !strcmp(m->reason, "swapchain_retired") ? LUNET_HEXP_SIZE : LUNET_HEXP_IO;
++   }
++   return LUNET_HEXP_PROTOCOL;
++}
++
++/* The RX lock protects partial frames and slots read while waiting on a fence. */
++static enum lunet_hexp_status
++receive_slot_locked(struct lunet_hexp_session *s, uint64_t deadline,
++                    uint32_t *buffer_id, int *acquire_fd)
++{
++   struct lunet_hexp_msg m;
++   enum lunet_hexp_status st = hexp_recv_one(s, deadline, &m);
++   if (st != LUNET_HEXP_OK)
++      return st;
++   if (m.type != LUNET_HEXP_MSG_ACQUIRE) {
++      st = handle_async(s, &m);
++      close_msg_fds(&m);
++      return s->have_pending_resize ? LUNET_HEXP_SIZE : st;
++   }
++   if (!m.has_pool_generation || m.pool_generation != s->pool_generation ||
++       !m.has_buffer_id || !m.buffer_id ||
++       m.n_fds != (uint32_t)m.has_acquire || (m.has_acquire && m.fds[0] < 0)) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR, "invalid acquire generation=%u id=%u fds=%u",
++               m.pool_generation, m.buffer_id, m.n_fds);
++      close_msg_fds(&m);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   *buffer_id = m.buffer_id;
++   *acquire_fd = m.has_acquire ? m.fds[0] : -1;
++   return LUNET_HEXP_OK;
++}
++
++enum lunet_hexp_status
++lunet_hexp_wait_acquire_until(struct lunet_hexp_session *s, uint64_t deadline,
++                              uint32_t *buffer_id, int *acquire_fd)
++{
++   enum lunet_hexp_status st = LUNET_HEXP_OK;
++   if (!s || !buffer_id || !acquire_fd)
++      return LUNET_HEXP_PROTOCOL;
++   *acquire_fd = -1;
++   pthread_mutex_lock(&s->lock);
++   if (s->have_parked) {
++      *buffer_id = s->parked_id;
++      *acquire_fd = s->parked_fd;
++      s->have_parked = false;
++      s->parked_fd = -1;
++   } else if (!lunet_next_slot(&s->deferred, buffer_id, acquire_fd)) {
++      st = s->fd < 0 ? LUNET_HEXP_IO :
++           receive_slot_locked(s, deadline, buffer_id, acquire_fd);
++   }
++   pthread_mutex_unlock(&s->lock);
++   return st;
++}
++
++enum lunet_hexp_status
++lunet_hexp_wait_acquire(struct lunet_hexp_session *s, uint64_t timeout_ns,
++                        uint32_t *buffer_id, int *acquire_fd)
++{
++   return lunet_hexp_wait_acquire_until(s, lunet_deadline(timeout_ns), buffer_id, acquire_fd);
++}
++
++static int
++receive_during_sync_locked(struct lunet_hexp_session *s)
++{
++   uint32_t id;
++   int fd;
++   enum lunet_hexp_status st = receive_slot_locked(s, 0, &id, &fd);
++   if (st == LUNET_HEXP_OK)
++      return lunet_defer_slot(&s->deferred, id, fd);
++   return st == LUNET_HEXP_TIMEOUT ? 1 : st == LUNET_HEXP_SIZE ? 2 : -1;
++}
++
++static int
++receive_during_sync(void *ctx)
++{
++   struct lunet_hexp_session *s = ctx;
++   pthread_mutex_lock(&s->lock);
++   int rc = receive_during_sync_locked(s);
++   pthread_mutex_unlock(&s->lock);
++   return rc;
++}
++
++enum lunet_hexp_status
++lunet_hexp_wait_fence_until(struct lunet_hexp_session *s, int fd, uint64_t deadline)
++{
++   /* Present uses this mutex too. Do not hold it over the fence wait. */
++   pthread_mutex_lock(&s->lock);
++   int sock = s->fd;
++   bool buffered = s->rx.pending_off < s->rx.pending_len;
++   pthread_mutex_unlock(&s->lock);
++   if (sock < 0)
++      return LUNET_HEXP_IO;
++   int rc = lunet_wait_sync_until(fd, sock, deadline, receive_during_sync, s, buffered);
++   return rc == 0 ? LUNET_HEXP_OK : rc == 1 ? LUNET_HEXP_TIMEOUT :
++          rc == 2 ? LUNET_HEXP_SIZE : LUNET_HEXP_IO;
++}
++
++enum lunet_hexp_status
++lunet_hexp_park_acquire(struct lunet_hexp_session *s, uint32_t buffer_id,
++                        int acquire_fd)
++{
++   if (!s) {
++      if (acquire_fd >= 0)
++         close(acquire_fd);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   pthread_mutex_lock(&s->lock);
++   if (buffer_id == 0 || s->have_parked) {
++      pthread_mutex_unlock(&s->lock);
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "cannot park acquire for buffer %u (%s)", buffer_id,
++               buffer_id == 0 ? "zero id" : "one already parked");
++      if (acquire_fd >= 0)
++         close(acquire_fd);
++      return LUNET_HEXP_PROTOCOL;
++   }
++   s->have_parked = true;
++   s->parked_id = buffer_id;
++   s->parked_fd = acquire_fd;
++   pthread_mutex_unlock(&s->lock);
++   return LUNET_HEXP_OK;
++}
++
++enum lunet_hexp_status
++lunet_hexp_present(struct lunet_hexp_session *s,
++                   uint32_t buffer_id, int release_fd,
++                   const struct lunet_hexp_damage *damage,
++                   uint32_t damage_count)
++{
++   struct lunet_hexp_msg m;
++   int dupfd;
++   enum lunet_hexp_status st;
++   uint32_t i;
++
++   if (!s || buffer_id == 0)
++      return LUNET_HEXP_PROTOCOL;
++   if (release_fd < 0) {
++      hexp_log(s, LUNET_HEXP_LOG_ERROR,
++               "present requires a release sync_fd");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   pthread_mutex_lock(&s->lock);
++   if (s->fd < 0) {
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_IO;
++   }
++   lunet_hexp_msg_init(&m);
++   m.type = LUNET_HEXP_MSG_PRESENT;
++   m.pool_generation = s->pool_generation;
++   m.has_pool_generation = true;
++   m.buffer_id = buffer_id;
++   m.has_buffer_id = true;
++   m.has_release = true;
++   m.has_fd_count = true;
++   m.fd_count = 1;
++   if (damage && damage_count) {
++      m.has_damage = true;
++      m.n_damage = damage_count < LUNET_HEXP_MAX_DAMAGE ? damage_count
++                                                        : LUNET_HEXP_MAX_DAMAGE;
++      for (i = 0; i < m.n_damage; i++)
++         m.damage[i] = damage[i];
++   }
++   dupfd = dup(release_fd);
++   if (dupfd < 0) {
++      pthread_mutex_unlock(&s->lock);
++      return LUNET_HEXP_IO;
++   }
++   st = hexp_send(s, &m, &dupfd, 1);
++   close(dupfd);
++   pthread_mutex_unlock(&s->lock);
++   return st;
++}
++
++bool
++lunet_hexp_poll_resize(struct lunet_hexp_session *s,
++                       uint32_t *width, uint32_t *height)
++{
++   bool has;
++   if (!s) return false;
++   pthread_mutex_lock(&s->lock);
++   /* Opportunistically drain a pending message if one is already buffered
++    * or readable without blocking. */
++   if (s->fd >= 0 && !s->have_pending_resize)
++      (void)receive_during_sync_locked(s);
++   has = s->have_pending_resize;
++   if (has) {
++      if (width) *width = s->pending_w;
++      if (height) *height = s->pending_h;
++      s->have_pending_resize = false;
++   }
++   pthread_mutex_unlock(&s->lock);
++   return has;
++}
++
++void
++lunet_hexp_send_error(struct lunet_hexp_session *s,
++                      const char *code, const char *message,
++                      const uint32_t *buffer_id,
++                      const uint32_t *pool_generation)
++{
++   struct lunet_hexp_msg m;
++   if (!s) return;
++   lunet_hexp_msg_init(&m);
++   m.type = LUNET_HEXP_MSG_ERROR;
++   snprintf(m.error_code, sizeof(m.error_code), "%s", code ? code : "internal");
++   snprintf(m.message, sizeof(m.message), "%s", message ? message : "");
++   if (buffer_id) { m.has_buffer_id = true; m.buffer_id = *buffer_id; }
++   if (pool_generation) { m.has_pool_generation = true; m.pool_generation = *pool_generation; }
++   pthread_mutex_lock(&s->lock);
++   if (s->fd >= 0)
++      hexp_send(s, &m, NULL, 0);
++   pthread_mutex_unlock(&s->lock);
++}
++
++void
++lunet_hexp_bye(struct lunet_hexp_session *s, const char *reason)
++{
++   struct lunet_hexp_msg m;
++   if (!s) return;
++   lunet_hexp_msg_init(&m);
++   m.type = LUNET_HEXP_MSG_BYE;
++   snprintf(m.reason, sizeof(m.reason), "%s", reason ? reason : "client_fallback");
++   pthread_mutex_lock(&s->lock);
++   if (s->fd >= 0)
++      hexp_send(s, &m, NULL, 0);
++   session_close_sock(s);
++   pthread_mutex_unlock(&s->lock);
++}

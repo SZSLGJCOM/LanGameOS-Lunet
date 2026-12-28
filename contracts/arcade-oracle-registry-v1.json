@@ -1,0 +1,41 @@
+{
+  "schema": "langame.arcade-oracle-registry.v1",
+  "snapshot_id": "arcade-mame-oracle-2026-08-09",
+  "invariants": [
+    "An external oracle is never a Cargo dependency, submodule, vendor, product runtime component, or release artifact.",
+    "The MAME aggregate oracle record is external black-box research only; this record does not authorize product compatibility, media acceptance, performance, or launch claims.",
+    "This registry covers observations of the MAME program as a whole. Individual BSD-3-Clause file references and adaptations are recorded separately in arcade-bsd3-source-attribution-v1.json. Their copyright notices and license terms accompany the source and the app in apps/lunet/licenses/arcade-notices.txt.",
+    "The observation recorder records operator-attested identities and outcomes only. It never executes MAME, hashes its executable, opens media, or reads external artifacts.",
+    "Observation, specification review, and implementation review are separate roles for every strict clean-room record."
+  ],
+  "records": [
+    {
+      "oracle_id": "mame",
+      "display_name": "MAME",
+      "remote": "https://github.com/mamedev/mame.git",
+      "source_commit": "dbc26ce206b0fbb866abced2d383c1076916f756",
+      "aggregate_license": "GPL-2.0-or-later",
+      "trademark_policy": "External research provenance only; no MAME name, logo, or trademarked presentation asset is authorized for LanGame product use by this record.",
+      "allowed_observation": [
+        "Public user documentation describing audit, dependency, archive, and launch-failure behavior.",
+        "Legally supplied local-media black-box observations of audit outcomes, launch outcomes, cabinet input, audio/video availability, and coarse timing.",
+        "Public hardware documentation and independently authored LanGame fixtures used to formulate an implementation-independent behavior specification."
+      ],
+      "forbidden_material": [
+        "The aggregate MAME source, generic driver or device tables, runtime, debugger dumps and code without a separately recorded license and attribution.",
+        "Generated XML, listing output, generic ROM, hash or compatibility databases, generic media manifests and layout data outside the identified file-level references.",
+        "Game images, BIOS files, firmware, game keys, decrypted programs, artwork, screenshots, audio captures, save states and raw external test artifacts. Numeric observations in the timing, frame digest and ymfm tests describe individual comparisons.",
+        "MAME executables, build artifacts and launch wrappers in the workspace, CI, installer or runtime."
+      ],
+      "execution_policy": {
+        "external_black_box_only": true,
+        "recorder_executes_oracle": false,
+        "product_runtime_allowed": false,
+        "ci_execution_allowed": false,
+        "workspace_media_allowed": false,
+        "raw_artifacts_in_repository_allowed": false
+      },
+      "observation_schema": "langame.arcade-oracle-observation.v1"
+    }
+  ]
+}

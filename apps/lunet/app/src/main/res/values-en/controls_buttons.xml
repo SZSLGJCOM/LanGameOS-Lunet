@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="controls_chord_unset">Not set</string>
+    <string name="controls_chord_title">Button combos</string>
+    <string name="controls_chord_slide">One-finger combos</string>
+    <string name="controls_chord_slide_hint">Hold the edge between two action buttons or slide from one to the next. Lift your finger to release both.</string>
+    <string name="controls_chord_inactive">This layout is missing buttons. The saved combo is disabled for now.</string>
+    <string name="controls_chord_not_enough">A combo needs at least two action buttons.</string>
+    <string name="controls_chord_empty">No combo set. Select two or more buttons to add a combo button.</string>
+    <string name="controls_chord_select_more">%1$s selected. Choose another button or clear the selection.</string>
+    <string name="controls_chord_preview">Combo: %1$s · Original buttons stay available</string>
+    <string name="controls_action_button">Action button %1$s</string>
+    <string name="controls_clear">Clear</string>
+    <string name="controls_dpad_eight_way">Controller eight-way D-pad</string>
+    <string name="controls_stick_first">Stick first</string>
+    <string name="controls_dpad_first">D-pad first</string>
+    <string name="controls_try_full_screen">Full-screen test</string>
+    <string name="controls_close_settings">Close controller settings</string>
+    <string name="controls_button_size">Button size</string>
+    <string name="controls_opacity">Opacity</string>
+    <string name="controls_haptics">Haptic feedback</string>
+    <string name="controls_gyro_aim">Gyro aiming</string>
+    <string name="controls_sensitivity">Sensitivity</string>
+    <string name="controls_gyro_sensitivity">Gyro sensitivity</string>
+    <string name="controls_invert_y">Invert Y axis</string>
+    <string name="controls_gyro_invert_y">Invert gyro Y axis</string>
+    <string name="controls_stick">Stick</string>
+    <string name="controls_dpad">D-pad</string>
+    <string name="controls_open_test">Test the controller in full screen</string>
+    <string name="controls_test_prompt">Try the buttons and sticks</string>
+    <string name="controls_back_to_settings">Back to controller settings</string>
+    <string name="controls_gamepad_stick">Controller %1$s stick</string>
+    <string name="controls_virtual_gamepad">Virtual controller</string>
+    <string name="controls_gamepad_up">Controller D-pad up</string>
+    <string name="controls_gamepad_down">Controller D-pad down</string>
+    <string name="controls_gamepad_left">Controller D-pad left</string>
+    <string name="controls_gamepad_right">Controller D-pad right</string>
+    <string name="controls_gamepad_button">Controller %1$s</string>
+    <string name="controls_off">Off</string>
+    <string name="controls_gyro_lt">Hold LT</string>
+    <string name="controls_gyro_always">Always</string>
+    <string name="controls_right_stick">Right stick</string>
+    <string name="controls_relative_mouse">Relative mouse</string>
+    <string name="controls_keyboard">Keyboard</string>
+    <string name="controls_hide_keyboard">Hide keyboard</string>
+</resources>

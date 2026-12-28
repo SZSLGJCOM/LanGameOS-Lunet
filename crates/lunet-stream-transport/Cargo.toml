@@ -1,0 +1,26 @@
+[package]
+name = "lunet-stream-transport"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Direct QUIC transport, pairing and media delivery for the Lunet Android receiver and Windows host"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+async-trait.workspace = true
+lunet-stream-protocol = { path = "../lunet-stream-protocol" }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+rustls = { version = "0.23.45", default-features = false, features = ["std", "ring", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2 = "0.6.5"
+thiserror = "2.0.21"
+tokio.workspace = true
+tokio-util.workspace = true
+zeroize.workspace = true

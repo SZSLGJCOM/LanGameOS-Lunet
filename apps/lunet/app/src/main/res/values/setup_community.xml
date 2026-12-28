@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_community_invalid_url">请填写可信的 HTTPS 站点根地址，不含账号、参数或特殊路径。</string>
+    <string name="setup_community_no_id">此游戏没有可用的查询标识</string>
+    <string name="setup_community_cancelled">已取消查询</string>
+    <string name="setup_community_timeout">兼容库查询超时，请稍后重试。</string>
+    <string name="setup_community_missing">此站点还没有这款游戏的记录，请检查地址或稍后重试。</string>
+    <string name="setup_community_http_error">兼容库查询失败（HTTP %1$d），请使用无需跳转的站点根地址。</string>
+    <string name="setup_community_encoding">兼容库需要返回未压缩的 JSON。</string>
+    <string name="setup_community_response_size">兼容库响应为空或超过 128 KiB。</string>
+    <string name="setup_community_read_failed">无法读取兼容库，请检查站点地址和网络连接。</string>
+    <string name="setup_community_interrupted">兼容性文件读取中断</string>
+    <string name="setup_community_file_size">兼容性文件为空或超过 128 KiB</string>
+    <string name="setup_community_length_mismatch">兼容性文件长度与响应不符</string>
+    <string name="setup_community_utf8">兼容性文件需要使用 UTF-8 编码</string>
+    <string name="setup_community_bad_format">兼容性文件格式无效</string>
+    <string name="setup_community_unknown_fields">兼容库包含未知字段</string>
+    <string name="setup_community_invalid_reports">兼容库记录格式无效</string>
+    <string name="setup_community_unsupported_version">站点返回的兼容库版本不受支持</string>
+    <string name="setup_community_report_count">兼容性库需要 1 到 32 条记录</string>
+    <string name="setup_community_invalid_report">记录格式无效</string>
+    <string name="setup_community_wrong_game">记录与此游戏不匹配</string>
+    <string name="setup_community_invalid_result">系统版本或实玩结果无效</string>
+    <string name="setup_community_missing_device">缺少设备或版本信息</string>
+    <string name="setup_community_invalid_device">设备或版本信息无效</string>
+    <string name="setup_community_missing_settings">缺少游戏配置</string>
+    <string name="setup_community_unsupported_settings">有不支持的配置项</string>
+    <string name="setup_community_url">HTTPS 站点根地址</string>
+    <string name="setup_community_title">查询社区兼容库</string>
+    <string name="setup_community_description">请使用可信站点。查询成功后会记住地址，最多保留 32 条记录。应用前可预览设置。</string>
+    <string name="setup_community_review">检查查询地址</string>
+    <string name="setup_community_steam_id">Steam 游戏编号</string>
+    <string name="setup_community_game_hash">游戏标识的哈希值</string>
+    <string name="setup_community_privacy">站点将收到游戏平台和%1$s，也能看到你的网络地址。不会上传设备型号、实玩记录、存档或配置。</string>
+    <string name="setup_community_fetch">查询并保留记录</string>
+    <string name="setup_community_change">修改站点</string>
+    <string name="setup_community_loading">正在查询兼容性记录</string>
+    <string name="setup_community_cancel">取消查询</string>
+    <string name="setup_community_failed">未获取到兼容性记录</string>
+    <string name="setup_community_retry">请检查站点地址和网络连接。</string>
+</resources>

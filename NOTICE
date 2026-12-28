@@ -1,0 +1,24 @@
+LanGameOS Lunet
+
+Lunet 的原创部分适用根目录 LICENSE 中的非商用许可。
+Third-party material retains its own terms, including material adapted
+from upstream projects. The Lunet license does not replace those terms.
+
+Android
+  apps/lunet/licenses/ contains the arcade source credits, library licenses,
+  XKB data notices, icon attribution and the source references for PRoot
+  and talloc. The APK includes notices under assets/licenses/.
+
+Windows
+  The Host uses third-party Rust and web packages listed in Cargo.lock and
+  crates/lunet-host-ui/ui/package-lock.json. Each upstream license applies
+  to its respective contribution.
+
+Runtime components
+  Linux packages, translation tools, graphics drivers and their patches
+  are covered by their respective upstream terms. Building or downloading
+  a component does not change its license. Keep the notices and applicable
+  corresponding sources with any redistribution.
+
+The names of games, services, devices and third-party products identify
+compatibility targets. They do not imply sponsorship or endorsement.

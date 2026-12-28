@@ -1,0 +1,58 @@
+xinput: Defer enumeration under the loader lock and ignore stale HID events.
+
+Lunet implementation for Wine 11.21 and Valve Wine 957ac7cfa4f5.
+Reference: DroidDeck-Proton 11-19.9, xinput-avoid-blocking-on-stale-read-event
+and xinput-dont-wait-for-update-thread-under-loader-lock (GloriousEggroll).
+Check the lock before InitOnce so that a concurrent initializer cannot block
+the loader, including when it is another thread that requests enumeration.
+
+--- a/dlls/xinput1_3/main.c
++++ b/dlls/xinput1_3/main.c
+@@ -568,7 +568,15 @@
+     BOOL ret;
+
+-    if (!GetOverlappedResult(controller->device, &controller->hid.read_ovl, &read_len, TRUE))
+-    {
+-        if (GetLastError() == ERROR_OPERATION_ABORTED) return;
++    if (!controller->enabled) return;
++
++    /* The slot may have been re-enabled after MsgWaitForMultipleObjectsEx.
++     * A manual-reset event for a previous request must not make us wait on
++     * the replacement read. Recheck completion after clearing the event so
++     * a report arriving during the reset is consumed exactly once. */
++    if (!HasOverlappedIoCompleted(&controller->hid.read_ovl))
++        ResetEvent(controller->hid.read_ovl.hEvent);
++    if (!GetOverlappedResult(controller->device, &controller->hid.read_ovl, &read_len, FALSE))
++    {
++        if (GetLastError() == ERROR_IO_INCOMPLETE || GetLastError() == ERROR_OPERATION_ABORTED) return;
+         if (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_INVALID_HANDLE ||
+             GetLastError() == ERROR_DEVICE_NOT_CONNECTED)
+@@ -756,8 +764,12 @@
+
+     thread = CreateThread(NULL, 0, hid_update_thread_proc, NULL, 0, NULL);
+-    if (!thread) ERR("failed to create update thread, error %lu\n", GetLastError());
+-    CloseHandle(thread);
+-
+-    WaitForSingleObject(start_event, INFINITE);
++    if (thread)
++    {
++        CloseHandle(thread);
++        /* A slow desktop or HID backend must not stall the first poll.
++         * Keep the worker alive for late devices and hotplug. */
++        if (start_event) WaitForSingleObject(start_event, 250);
++    }
++    else ERR("failed to create update thread, error %lu\n", GetLastError());
+     return TRUE;
+ }
+@@ -766,5 +778,10 @@
+ {
+     static INIT_ONCE init_once = INIT_ONCE_STATIC_INIT;
+-    InitOnceExecuteOnce(&init_once, start_update_thread_once, NULL, NULL);
++    /* DllMain can query XInput while loading Steam or a game DLL.
++     * Neither a new thread nor another caller inside InitOnce can finish
++     * initialization while this thread owns the loader lock. Defer the
++     * first enumeration until a normal call; existing slots remain usable. */
++    if (!RtlIsCriticalSectionLockedByThread(NtCurrentTeb()->Peb->LoaderLock))
++        InitOnceExecuteOnce(&init_once, start_update_thread_once, NULL, NULL);
+ }
+

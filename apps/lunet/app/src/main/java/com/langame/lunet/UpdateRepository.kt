@@ -1,0 +1,140 @@
+package com.langame.lunet
+
+import android.content.Context
+import java.io.File
+import java.net.URI
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class UpdateRepository(
+    private val app: Context,
+    private val config: UpdateConfig,
+    private val cancelled: () -> Boolean,
+) {
+    private val preferences = UpdateSources.prefs(app)
+    private val channel = UpdateSources.channel(app, config)
+    private val abi = ComponentManager.abi(app)
+    private val key = "$abi.$channel." + config.publicKey
+    private val offline = UpdateSources.folder(app)
+    private val transfer = UpdateTransfer({ UpdateSources.allowed(app, config, it) }, cancelled)
+    private val cache = File(app.cacheDir, "updates")
+    private val endpoints = config.feeds.getValue(channel)
+
+    private fun decode(text: String) = UpdateProtocol.release(text, config, channel, abi) { publicKey, manifest, signature ->
+        val request = JSONObject().put("op", "verifyUpdate").put("root", ComponentManager.root(app).absolutePath)
+            .put("catalog", manifest).put("signature", signature)
+            .put("trustedKeys", JSONArray().put(publicKey).toString())
+        JSONObject(ComponentNative.call(request.toString())).getBoolean("verified")
+    }
+
+    private data class Response(val release: UpdateRelease, val index: Int, val elapsed: Long)
+
+    private fun query(): List<Response> {
+        if (offline != null) {
+            val name = UpdateProtocol.fileName(endpoints.first())
+            val text = UpdateSources.child(app, offline, name).use {
+                UpdateTransfer.readDocument(it).decodeToString(throwOnInvalidSequence = true)
+            }
+            return listOf(Response(decode(text), -1, 0L))
+        }
+        val addresses = UpdateSources.order(app, endpoints)
+        val requests = addresses.map { url ->
+            Callable {
+                val start = System.nanoTime()
+                val release = decode(transfer.document(url))
+                Response(release, endpoints.indexOf(url), System.nanoTime() - start)
+            }
+        }
+        // Strictly bounded checks include both feeds, so a fast, outdated mirror never wins.
+        val pool = Executors.newFixedThreadPool(minOf(4, requests.size))
+        try {
+            return pool.invokeAll(requests, 18, TimeUnit.SECONDS).mapNotNull {
+                if (it.isCancelled) null else try {
+                    it.get()
+                } catch (_: java.util.concurrent.ExecutionException) {
+                    // Only independently verified successes can be candidates.
+                    null
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    fun checkRelease(): UpdateRelease {
+        val results = query()
+        synchronized(history) {
+            if (cancelled()) throw DownloadCancelled()
+            val best = UpdateProtocol.select(results.map { it.release },
+                preferences.getLong(key, 0L), preferences.getString("$key.digest", null),
+                preferences.getLong("$key.code", 0L), preferences.getString("$key.apk", null))
+            val editor = preferences.edit().putLong(key, best.revision).putString("$key.digest", best.fingerprint)
+            best.app?.let { editor.putLong("$key.code", it.code).putString("$key.apk", it.file.sha256) }
+            results.filter { it.index >= 0 && it.release == best }.minByOrNull { it.elapsed }?.let {
+                editor.putInt("fastest", it.index)
+            }
+            check(editor.commit()) { uiText(R.string.update_record_failed) }
+            return best
+        }
+    }
+
+    fun requireCurrent(release: UpdateRelease) {
+        check(channel == UpdateSources.channel(app, config) && release.channel == channel &&
+            release.fingerprint == preferences.getString("$key.digest", null)) { uiText(R.string.update_version_changed) }
+    }
+
+    fun hasNewSetup(release: UpdateRelease): Boolean {
+        val spec = release.components ?: return false
+        val active = File(ComponentManager.root(app), "setup.json")
+        return !active.isFile || active.length() != spec.size || UpdateProtocol.sha(active.readBytes()) != spec.sha256
+    }
+
+    private fun obtain(spec: UpdateFile, progress: (Long) -> Unit): File {
+        val suffix = if (spec.name.endsWith(".apk")) ".apk" else ".json"
+        val file = File(cache, spec.sha256 + suffix)
+        val source = offline?.let { tree -> { UpdateSources.child(app, tree, spec.name) } }
+        transfer.obtain(spec, file, UpdateSources.order(app, spec.urls), progress, source)
+        return file
+    }
+
+    fun apk(release: UpdateRelease, progress: (Long) -> Unit): File {
+        requireCurrent(release)
+        val apk = requireNotNull(release.app)
+        val file = obtain(apk.file, progress)
+        requireCurrent(release)
+        ApkUpdate.validate(app, file, apk)
+        return file
+    }
+
+    fun review(release: UpdateRelease): Pair<String, JSONObject> {
+        requireCurrent(release)
+        val file = obtain(requireNotNull(release.components)) {}
+        val bundle = file.inputStream().use(SetupConfigInput::read)
+        check(ComponentManager.hasProductKeys(app)) { uiText(R.string.update_no_key) }
+        val summary = ComponentManager.previewSetup(app, bundle)
+        check(summary.getString("signature") == "verified" && summary.optString("proxyHost").isBlank() &&
+            !summary.optBoolean("offline")) { uiText(R.string.update_invalid_source) }
+        val hosts = summary.getJSONArray("hosts")
+        check(hosts.length() > 0 && (0 until hosts.length()).all {
+            val value = hosts.getString(it)
+            config.allows(if ("://" in value) value else "https://$value/")
+        }) { uiText(R.string.update_untrusted_component) }
+        val sources = JSONObject(JSONObject(bundle).getString("sources"))
+        val bases = sources.getJSONObject("sources")
+        val mirrors = sources.optJSONObject("mirrors")
+        for (source in bases.keys()) {
+            val urls = mutableListOf(bases.getString(source))
+            mirrors?.optJSONArray(source)?.let { items -> for (i in 0 until items.length()) urls += items.getString(i) }
+            require(urls.all(config::allows) && urls.map { URI(it).host.lowercase() }.distinct().size >= 2)
+        }
+        requireCurrent(release)
+        return bundle to summary
+    }
+
+    companion object {
+        private val history = Any()
+    }
+}

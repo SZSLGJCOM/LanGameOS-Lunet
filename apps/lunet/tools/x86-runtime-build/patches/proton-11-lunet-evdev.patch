@@ -1,0 +1,30 @@
+--- a/dlls/winebus.sys/bus_udev.c
++++ b/dlls/winebus.sys/bus_udev.c
+@@ -1721,6 +1721,15 @@
+     desc->pid = 0x028e;
+ }
+ 
++/* lunet-input-ring publishes PHYS=lunet/inputN for its evdev slots.
++ * SDL cannot enumerate these via udevd in the Android guest. */
++static BOOL is_lunet_input(struct udev_device *dev)
++{
++    struct udev_device *parent = udev_device_get_parent_with_subsystem_devtype(dev, "input", NULL);
++    const char *phys = parent ? udev_device_get_sysattr_value(parent, "phys") : NULL;
++    return phys && !strncmp(phys, "lunet/input", 11);
++}
++
+ static void udev_add_device(struct udev_device *dev, int fd)
+ {
+     struct device_desc desc = { .input = -1 };
+@@ -1762,6 +1771,11 @@
+         fixup_steaminput_vidpid( &desc );
+         desc.is_gamepad = TRUE;
+     }
++    else if (!strcmp(subsystem, "input") && bus == BUS_VIRTUAL && is_lunet_input(dev))
++    {
++        TRACE("evdev %s: Lunet virtual controller\n", debugstr_a(devnode));
++        desc.is_gamepad = TRUE;
++    }
+     else if (is_sdl_ignored_device(desc.vid, desc.pid))
+     {
+         TRACE("evdev %s: ignoring %s, in SDL ignore list\n", debugstr_a(devnode), debugstr_device_desc(&desc));

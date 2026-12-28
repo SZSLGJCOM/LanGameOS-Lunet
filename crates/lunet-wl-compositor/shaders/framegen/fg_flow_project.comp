@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MIT
+// Project forward and backward motion to the requested time.
+// Evaluate trajectories one at a time and prefer consistent foreground motion.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uFlowFwd;   // L0: Prev -> Curr (L0 texels)
+layout(set = 0, binding = 1) uniform sampler2D uFlowBwd;   // L0: Curr -> Prev (L0 texels)
+layout(set = 0, binding = 2) uniform sampler2D uFlowMeta;  // L0: (occ_fwd, occ_bwd, hud_mask, conf)
+layout(set = 0, binding = 3) uniform sampler2D uPyrPrev;   // L0: (luma, Cb, Cr, grad)
+layout(set = 0, binding = 4) uniform sampler2D uPyrCurr;   // L0: (luma, Cb, Cr, grad)
+layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D uFlowProj; // (uv_off_prev.xy, uv_off_curr.xy)
+layout(std430, set = 0, binding = 6) readonly buffer SceneCutBlock {
+    float mean_diff;
+    float high_diff_fraction;
+    float global_luma_jump;
+    float ncc;
+    uint is_cut;
+    uint frame_seq;
+    uint _pad0;
+    uint _pad1;
+} sc;
+
+layout(push_constant) uniform FlowProjectPC {
+    uvec2 size;
+    vec2 inv_size;
+    float alpha;
+    float _pad;
+} pc;
+
+shared uint s_tile_has_motion;
+
+const vec2 PROJ_OFFS_FWD[6] = vec2[6](
+    vec2( 3.0,  0.0), vec2(-3.0,  0.0), vec2( 0.0,  3.0), vec2( 0.0, -3.0),
+    vec2(-6.0,  0.0), vec2( 6.0,  0.0)
+);
+
+const vec2 HOLE_OFFS[12] = vec2[12](
+    vec2( 4.0,  0.0), vec2(-4.0,  0.0), vec2( 0.0,  4.0), vec2( 0.0, -4.0),
+    vec2( 8.0,  0.0), vec2(-8.0,  0.0), vec2( 0.0,  8.0), vec2( 0.0, -8.0),
+    vec2(12.0,  0.0), vec2(-12.0, 0.0), vec2( 0.0, 12.0), vec2( 0.0, -12.0)
+);
+
+float score_mutual_trajectory(vec2 p, float t, float omt, vec2 v) {
+    vec2 x0 = p - t * v;
+    vec2 x1 = p + omt * v;
+    vec2 uv0 = clamp(x0 * pc.inv_size, vec2(0.0), vec2(1.0));
+    vec2 uv1 = clamp(x1 * pc.inv_size, vec2(0.0), vec2(1.0));
+
+    vec2 f01_at_0 = texture(uFlowFwd, uv0).rg;
+    vec2 f10_at_1 = texture(uFlowBwd, uv1).rg;
+    vec4 m0 = texture(uFlowMeta, uv0);
+    vec4 m1 = texture(uFlowMeta, uv1);
+
+    float err0 = length(f01_at_0 - v);
+    float err1 = length(f10_at_1 + v);
+    float o0 = m0.r;
+    float o1 = m1.g;
+
+    vec3 ycc0 = texture(uPyrPrev, uv0).rgb;
+    vec3 ycc1 = texture(uPyrCurr, uv1).rgb;
+    vec3 d_ycc = abs(ycc0 - ycc1);
+    float adj_luma = max(0.0, d_ycc.r - sc.global_luma_jump * 1.05);
+    float photo_err = adj_luma + 0.85 * (d_ycc.g + d_ycc.b);
+
+    float fg_bonus = min(length(v), 16.0) * 0.035;
+    float conf_bonus = 0.5 * (m0.a + m1.a) * 0.45;
+    bool oob0 = (x0.x < 0.0 || x0.x > float(pc.size.x) || x0.y < 0.0 || x0.y > float(pc.size.y));
+    bool oob1 = (x1.x < 0.0 || x1.x > float(pc.size.x) || x1.y < 0.0 || x1.y > float(pc.size.y));
+    float oob_pen = (oob0 ? 2.5 : 0.0) + (oob1 ? 2.5 : 0.0);
+
+    return -0.5 * (err0 + err1) * 1.35 - photo_err * 4.5 - (o0 + o1) * 2.2 - oob_pen + fg_bonus + conf_bonus;
+}
+
+float score_hole_background(vec2 p, float t, float omt, vec2 v, vec3 ref_ycc, bool has_ref) {
+    vec2 x0 = p - t * v;
+    vec2 x1 = p + omt * v;
+    bool oob0 = (x0.x < 0.0 || x0.x > float(pc.size.x) || x0.y < 0.0 || x0.y > float(pc.size.y));
+    bool oob1 = (x1.x < 0.0 || x1.x > float(pc.size.x) || x1.y < 0.0 || x1.y > float(pc.size.y));
+    if (oob0 && oob1) {
+        return -1e6;
+    }
+    vec2 uv0 = clamp(x0 * pc.inv_size, vec2(0.0), vec2(1.0));
+    vec2 uv1 = clamp(x1 * pc.inv_size, vec2(0.0), vec2(1.0));
+    vec4 m0 = oob0 ? vec4(0.0) : texture(uFlowMeta, uv0);
+    vec4 m1 = oob1 ? vec4(0.0) : texture(uFlowMeta, uv1);
+    float o0 = max(m0.r, m1.b);
+    float o1 = max(m1.g, m0.b);
+    float prefer_prev = oob1 ? 1.0 : (o0 * (1.0 - o1));
+    float prefer_curr = oob0 ? 1.0 : (o1 * (1.0 - o0));
+    float asym = max(prefer_prev, prefer_curr);
+
+    vec3 visible_ycc = (prefer_prev >= prefer_curr)
+        ? texture(uPyrPrev, uv0).rgb
+        : texture(uPyrCurr, uv1).rgb;
+    vec3 dc = abs(visible_ycc - ref_ycc);
+    float app_err = has_ref ? (dc.r + 0.85 * (dc.g + dc.b)) : 0.22;
+
+    return asym * 3.0 - app_err * 3.5 - min(length(v), 24.0) * 0.06;
+}
+
+void try_candidate(vec2 p, float t, float omt, vec2 cand, inout vec2 best_v, inout float best_score) {
+    vec2 dv = cand - best_v;
+    if (dot(dv, dv) > 0.25) {
+        float sc = score_mutual_trajectory(p, t, omt, cand);
+        if (sc > best_score) {
+            best_score = sc;
+            best_v = cand;
+        }
+    }
+}
+
+void main() {
+    uint tid = gl_LocalInvocationIndex;
+    if (tid == 0u) {
+        s_tile_has_motion = 0u;
+    }
+    barrier();
+
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    bool in_bounds = (gid.x < pc.size.x && gid.y < pc.size.y);
+
+    vec2 p = vec2(gid) + 0.5;
+    vec2 uv = clamp(p * pc.inv_size, vec2(0.0), vec2(1.0));
+    vec2 f01_c = in_bounds ? texture(uFlowFwd, uv).rg : vec2(0.0);
+    vec2 f10_c = in_bounds ? texture(uFlowBwd, uv).rg : vec2(0.0);
+
+    // Probe the tile and corners of a six-texel halo for motion entering from nearby pixels.
+    bool local_active = (dot(f01_c, f01_c) > 0.04 || dot(f10_c, f10_c) > 0.04);
+    if (!local_active && tid < 8u) {
+        const vec2 HALO_CORNERS[8] = vec2[8](
+            vec2(-6.0, -6.0), vec2( 4.0, -6.0), vec2(14.0, -6.0),
+            vec2(-6.0,  4.0),                   vec2(14.0,  4.0),
+            vec2(-6.0, 14.0), vec2( 4.0, 14.0), vec2(14.0, 14.0)
+        );
+        vec2 hp = vec2(gl_WorkGroupID.xy * uvec2(8u, 8u)) + HALO_CORNERS[tid];
+        vec2 huv = clamp(hp * pc.inv_size, vec2(0.0), vec2(1.0));
+        vec2 hf = texture(uFlowFwd, huv).rg;
+        vec2 hb = texture(uFlowBwd, huv).rg;
+        local_active = (dot(hf, hf) > 0.04 || dot(hb, hb) > 0.04);
+    }
+    if (local_active) {
+        atomicOr(s_tile_has_motion, 1u);
+    }
+    barrier();
+
+    if (!in_bounds) {
+        return;
+    }
+    if (sc.is_cut != 0u || s_tile_has_motion == 0u) {
+        imageStore(uFlowProj, ivec2(gid), vec4(0.0));
+        return;
+    }
+
+    float t = clamp(pc.alpha, 0.0, 1.0);
+    float omt = 1.0 - t;
+
+    // Check foreground trajectories first.
+    vec2 best_v = vec2(0.0);
+    float best_score = score_mutual_trajectory(p, t, omt, best_v);
+
+    try_candidate(p, t, omt, f01_c, best_v, best_score);
+    try_candidate(p, t, omt, -f10_c, best_v, best_score);
+
+    if (dot(f01_c, f01_c) > 0.04) {
+        vec2 f01_1 = texture(uFlowFwd, clamp((p - t * f01_c) * pc.inv_size, vec2(0.0), vec2(1.0))).rg;
+        try_candidate(p, t, omt, f01_1, best_v, best_score);
+        if (dot(f01_1 - f01_c, f01_1 - f01_c) > 0.16) {
+            vec2 f01_2 = texture(uFlowFwd, clamp((p - t * f01_1) * pc.inv_size, vec2(0.0), vec2(1.0))).rg;
+            try_candidate(p, t, omt, f01_2, best_v, best_score);
+        }
+    }
+    if (dot(f10_c, f10_c) > 0.04) {
+        vec2 f10_1 = texture(uFlowBwd, clamp((p - omt * f10_c) * pc.inv_size, vec2(0.0), vec2(1.0))).rg;
+        try_candidate(p, t, omt, -f10_1, best_v, best_score);
+        if (dot(f10_1 - f10_c, f10_1 - f10_c) > 0.16) {
+            vec2 f10_2 = texture(uFlowBwd, clamp((p - omt * f10_1) * pc.inv_size, vec2(0.0), vec2(1.0))).rg;
+            try_candidate(p, t, omt, -f10_2, best_v, best_score);
+        }
+    }
+
+    // Symmetric spatial neighborhood probes (radius 3 & 6 L0 texels) streamed one by one.
+    for (int i = 0; i < 6; ++i) {
+        vec2 suv = clamp((p + PROJ_OFFS_FWD[i]) * pc.inv_size, vec2(0.0), vec2(1.0));
+        vec2 qf = texture(uFlowFwd, suv).rg;
+        try_candidate(p, t, omt, qf, best_v, best_score);
+        vec2 qb = -texture(uFlowBwd, suv).rg;
+        try_candidate(p, t, omt, qb, best_v, best_score);
+    }
+
+    // Stage 5B: Single-sided occlusion / disocclusion background-layer recovery.
+    if (best_score < -1.15) {
+        vec2 hole_v = vec2(0.0);
+        float hole_score = score_hole_background(p, t, omt, vec2(0.0), vec3(0.0), false);
+        for (int i = 0; i < 12; ++i) {
+            vec2 quv = clamp((p + HOLE_OFFS[i]) * pc.inv_size, vec2(0.0), vec2(1.0));
+            vec4 qm = texture(uFlowMeta, quv);
+            if (qm.r < 0.30) {
+                vec2 qv = texture(uFlowFwd, quv).rg;
+                vec2 d = qv - hole_v;
+                if (dot(d, d) > 0.25 || hole_score < 0.0) {
+                    vec3 qy = texture(uPyrPrev, quv).rgb;
+                    float sc_h = score_hole_background(p, t, omt, qv, qy, true);
+                    if (sc_h > hole_score) {
+                        hole_score = sc_h;
+                        hole_v = qv;
+                    }
+                }
+            }
+            if (qm.g < 0.30) {
+                vec2 qv = -texture(uFlowBwd, quv).rg;
+                vec2 d = qv - hole_v;
+                if (dot(d, d) > 0.25 || hole_score < 0.0) {
+                    vec3 qy = texture(uPyrCurr, quv).rgb;
+                    float sc_h = score_hole_background(p, t, omt, qv, qy, true);
+                    if (sc_h > hole_score) {
+                        hole_score = sc_h;
+                        hole_v = qv;
+                    }
+                }
+            }
+        }
+        best_v = hole_v;
+    }
+
+    vec2 uv_off_prev = -t * best_v * pc.inv_size;
+    vec2 uv_off_curr = omt * best_v * pc.inv_size;
+    imageStore(uFlowProj, ivec2(gid), vec4(uv_off_prev, uv_off_curr));
+}

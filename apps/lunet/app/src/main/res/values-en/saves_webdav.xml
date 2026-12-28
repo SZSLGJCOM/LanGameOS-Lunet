@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="saves_dav_allow_lan">Allow local network access for NAS</string>
+    <string name="saves_dav_allow_lan_desc">Only needed to connect to devices on your home network</string>
+    <string name="saves_dav_allowed">Local network access allowed</string>
+    <string name="saves_dav_username">WebDAV username</string>
+    <string name="saves_dav_password">App password</string>
+    <string name="saves_dav_title">WebDAV saves</string>
+    <string name="saves_dav_folder">Create a private folder with only the permissions needed for saves. Use the same URL on both devices.</string>
+    <string name="saves_dav_privacy">Requires a trusted HTTPS certificate and Basic authentication. Lunet writes a temporary file to check for conflict protection. It stores your URL and credentials encrypted on this device and uses them only for save sync.</string>
+    <string name="saves_dav_connect">Verify and enable auto-sync</string>
+    <string name="saves_dav_checking">Checking folder permissions and protection against concurrent writes…</string>
+    <string name="saves_dav_failed">Couldn’t connect. Check the folder URL and access permissions.</string>
+    <string name="saves_dav_expired">The device key is no longer valid. Turn off sync and reconnect WebDAV.</string>
+    <string name="saves_dav_decrypt_failed">Couldn’t decrypt WebDAV credentials. Turn off sync and reconnect.</string>
+    <string name="saves_dav_random_failed">The device couldn’t generate a secure random value for encryption</string>
+    <string name="saves_dav_damaged">WebDAV credentials are damaged</string>
+    <string name="saves_dav_invalid_url">Enter an HTTPS folder URL without credentials, parameters or relative paths.</string>
+    <string name="saves_dav_check_login">Check your WebDAV username and app password.</string>
+    <string name="saves_dav_read_test_failed">WebDAV couldn’t read back the test file</string>
+    <string name="saves_dav_read_new_failed">WebDAV couldn’t read the file it just wrote</string>
+    <string name="saves_dav_unsupported">This WebDAV service doesn’t support conditional writes. Syncing would be unsafe.</string>
+    <string name="saves_dav_denied">WebDAV access denied. Check folder permissions, username and app password.</string>
+    <string name="saves_dav_missing">WebDAV folder or version not found. Check the folder URL.</string>
+    <string name="saves_dav_redirect">The WebDAV address redirected. Enter the final HTTPS folder URL directly.</string>
+    <string name="saves_dav_http_error">WebDAV request failed (HTTP %1$d). Check the service and folder, then try again.</string>
+    <string name="saves_dav_weak_etag">This WebDAV service didn’t return a strong ETag. Syncing would be unsafe.</string>
+    <string name="saves_dav_invalid_index">Invalid WebDAV save index. Check the shared folder.</string>
+    <string name="saves_dav_conflict">Another device updated the saves. Review them before syncing again.</string>
+    <string name="saves_dav_tls_failed">Couldn’t verify the WebDAV connection. Check the certificate and server name.</string>
+    <string name="saves_dav_interrupted">WebDAV sync interrupted. Check your network, free space and folder permissions.</string>
+</resources>

@@ -1,0 +1,1525 @@
+#!/bin/bash
+# Start the native ARM64 Steam client in the Linux guest.
+# Keep the default arguments and paths in sync with src/steam_session.rs.
+# The Steam client is Valve's proprietary software, downloaded on the device; never shipped.
+#
+# Arguments: the session plan /run/lunet/steam-session.args (one per line, written by the
+# app at session start). Without a plan the same defaults are built here. User args only
+# extend: /var/lib/lunet/steam_args (comma/space separated) and $LUNET_STEAM_USER_ARGS
+# (legacy dev name $P26_STEAM_ARGS). CEF GPU-off flags stay unless the explicit opt-out
+# /var/lib/lunet/steam_cef_gpu exists. A missing args file never drops a default.
+#
+# The Steam updater and vgui2 require an X display. Use gamescope on the session's
+# Wayland display when possible. Otherwise reuse a live X11 socket or start Xwayland.
+S=/opt/steam
+PLAN=/run/lunet/steam-session.args
+USER_ARGS_FILE=/var/lib/lunet/steam_args
+CEF_GPU_OPT_OUT=/var/lib/lunet/steam_cef_gpu
+CEF_GPU_FAILED=/var/lib/lunet/steam_cef_gpu_failed
+# GPU path: opt-out file or LUNET_STEAM_CEF_GPU=1, unless the failed marker exists.
+lunet_cef_gpu_wanted() {
+  [ -f "$CEF_GPU_FAILED" ] && return 1
+  [ "${LUNET_STEAM_CEF_GPU:-}" = 1 ] && return 0
+  [ -f "$CEF_GPU_OPT_OUT" ] && return 0
+  return 1
+}
+# CEF GPU gate fallback: when the GPU path was on and the webhelper log shows the Vulkan device
+# was lost (PanVK CSF fatal error / zink DEVICE LOST), write $CEF_GPU_FAILED so the next session
+# keeps the GPU-off flags (steam_session.rs honours it too). Only the reason class is recorded,
+# never log text (the log carries account ids). Pure bash: no grep dependency.
+cef_gpu_check() {
+  lunet_cef_gpu_wanted || return 0
+  local log=$S/logs/steamwebhelper.log line why=
+  [ -r "$log" ] || return 0
+  while IFS= read -r line; do
+    case $line in
+      *"DEVICE LOST"*|*"VK_ERROR_DEVICE_LOST"*) why=device-lost; break ;;
+      *"kbase: CSF group "*" fatal error"*) why=csf-fatal; break ;;
+      *"Failed to initialize GrContext for Vulkan"*) why=vk-grcontext; break ;;
+    esac
+  done < "$log"
+  [ -n "$why" ] || return 0
+  mkdir -p "${CEF_GPU_FAILED%/*}" && echo "reason=$why at=$(date +%s 2>/dev/null)" > "$CEF_GPU_FAILED"
+  echo "lunet-steam: cef-gpu-gate fallback ($why): wrote $CEF_GPU_FAILED, next session uses CEF software"
+}
+export HOME=/home/lunet; mkdir -p "$HOME"
+# Preserve the pre-Steam LD_LIBRARY_PATH so lunet-proton can restore a clean loader path
+# before running FEXInterpreter / PanVK / Wine (Steam's arm64 runtime libs can shadow system libs).
+export LUNET_CLEAN_LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+# Preserve pre-Steam LUNET_HOST_EXPORT for games (restored by lunet-proton) and keep
+# LUNET_HOST_EXPORT=0 for the Steam client itself so tiny 1x1/32x32/480x156 helper X11 windows
+# never hammer host-export.sock or spam frame send errors.
+export LUNET_CLEAN_HOST_EXPORT="${LUNET_HOST_EXPORT-}"
+export LUNET_HOST_EXPORT=0
+export LD_LIBRARY_PATH=$S/steamrtarm64:$S/steamrtarm64/libs:$S/linuxarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+UID_NOW=$(id -u 2>/dev/null || echo 0)
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$UID_NOW}; mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+mkdir -p "$HOME/.steam"; ln -sfn $S "$HOME/.steam/root"; ln -sfn $S "$HOME/.steam/steam"
+# Steam starts games through $HOME/.steam/sdkarm64/steam-launch-wrapper; steam.sh would link
+# sdkarm64 -> linuxarm64, but this script runs the client directly. Idempotent: a correct link is
+# kept, a stale symlink is repointed, a real file or directory there is never replaced.
+lunet_steam_sdk_link() {
+  local link="$HOME/.steam/sdkarm64" target="$S/linuxarm64"
+  if [ ! -d "$target" ]; then echo "lunet-steam: sdkarm64 skip: $target missing"; return 0; fi
+  if [ -L "$link" ]; then
+    [ "$(readlink "$link")" = "$target" ] && return 0
+  elif [ -e "$link" ]; then
+    echo "lunet-steam: sdkarm64 kept: $link is not a symlink"; return 0
+  fi
+  ln -sfn "$target" "$link" && echo "lunet-steam: sdkarm64 -> $target"
+}
+lunet_steam_sdk_link
+mkdir -p $S/package; echo publicbeta > $S/package/beta
+touch $S/.steam-enable-steamrt64-client
+# steamwebhelper needs the system bus at /run/dbus/system_bus_socket.
+# The guest has dbus-daemon and system.conf but no
+# dbus user and nothing starts the system bus. Use a lunet-owned config
+# (no <user>dbus</user>) listening on the well-known path. Opt out:
+# /var/lib/lunet/steam_no_system_dbus or LUNET_STEAM_NO_SYSTEM_DBUS=1.
+# passwd/group lookups without grep(1): field 3 (uid/gid) or field 1 (name) equals $2 exactly.
+lunet_db_has_id() {
+  local name _ id rest
+  [ -f "$1" ] || return 1
+  while IFS=: read -r name _ id rest || [ -n "$name" ]; do
+    [ "$id" = "$2" ] && return 0
+  done < "$1"
+  return 1
+}
+lunet_db_has_name() {
+  local name rest
+  [ -f "$1" ] || return 1
+  while IFS=: read -r name rest || [ -n "$name" ]; do
+    [ "$name" = "$2" ] && return 0
+  done < "$1"
+  return 1
+}
+# Append line $2 to $1, first ending an unterminated last line so the two never merge.
+lunet_db_append() {
+  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1" 2>/dev/null)" ]; then printf '\n' >> "$1"; fi
+  printf '%s\n' "$2" >> "$1"
+}
+# Whether file $1 contains the fixed string $2 (text files only; used for our own wrappers).
+lunet_file_has() {
+  local L
+  [ -f "$1" ] || return 1
+  while IFS= read -r L || [ -n "$L" ]; do
+    case "$L" in *"$2"*) return 0 ;; esac
+  done < "$1" 2>/dev/null
+  return 1
+}
+# Zero-fork sleep without on-disk app_data_file FIFO (which triggers 1 Hz SELinux ioctl(TCGETS)
+# AVC denials on Android 14+). Prefers bash's loadable sleep builtin, else an anonymous pipefs
+# coproc (tcontext=untrusted_app, ioctl allowed by AOSP domain.te), else external sleep(1).
+lunet_sleep_init() {
+  LUNET_HAS_BASH_SLEEP=0
+  if enable -f /usr/lib/bash/sleep sleep 2>/dev/null ||
+     enable -f /usr/lib/aarch64-linux-gnu/bash/sleep sleep 2>/dev/null; then
+    LUNET_HAS_BASH_SLEEP=builtin
+    return 0
+  fi
+  if coproc LUNET_SLEEP_CP { read -r _; } 2>/dev/null; then
+    if exec 9<&"${LUNET_SLEEP_CP[0]}" 2>/dev/null; then
+      LUNET_HAS_BASH_SLEEP=pipe
+    fi
+  fi
+}
+lunet_sleep() {
+  case "${LUNET_HAS_BASH_SLEEP:-0}" in
+    builtin) sleep "$1" ;;
+    pipe) read -r -t "$1" -u 9 || true ;;
+    *) sleep "$1" ;;
+  esac
+}
+lunet_sleep_init
+SYS_DBUS_PENDING=0
+if [ -z "${LUNET_STEAM_NO_SYSTEM_DBUS:-}" ] && [ ! -f /var/lib/lunet/steam_no_system_dbus ]; then
+  mkdir -p /run/dbus /run/lunet /var/lib/dbus
+  GID_NOW=$(id -g 2>/dev/null || echo 0)
+  # Pure bash, no grep(1): the guest rootfs has none, and `! grep -q` was then always true, so
+  # every session appended another seed line. Fields are compared exactly (id field 3, name
+  # field 1), so uid 10 does not match 100 and "lunet" does not match "lunetx".
+  if [ -n "$UID_NOW" ] && [ -f /etc/passwd ] && ! lunet_db_has_id /etc/passwd "$UID_NOW"; then
+    seed=lunet; lunet_db_has_name /etc/passwd "$seed" && seed="lunet-$UID_NOW"
+    if ! lunet_db_has_name /etc/passwd "$seed"; then
+      lunet_db_append /etc/passwd "$seed:x:${UID_NOW}:${GID_NOW}:lunet:/home/lunet:/bin/sh"
+      echo "lunet-steam: system bus user uid=$UID_NOW name=$seed"
+    fi
+  fi
+  if [ -n "$GID_NOW" ] && [ -f /etc/group ] && ! lunet_db_has_id /etc/group "$GID_NOW"; then
+    seed=lunet; lunet_db_has_name /etc/group "$seed" && seed="lunet-$GID_NOW"
+    if ! lunet_db_has_name /etc/group "$seed"; then
+      lunet_db_append /etc/group "$seed:x:${GID_NOW}:"
+    fi
+  fi
+  if [ ! -s /etc/machine-id ]; then
+    if command -v dbus-uuidgen >/dev/null 2>&1; then
+      dbus-uuidgen --ensure=/etc/machine-id 2>/dev/null || dbus-uuidgen > /etc/machine-id 2>/dev/null || true
+    else
+      # 32 hex fallback
+      tr -dc 'a-f0-9' </dev/urandom 2>/dev/null | head -c 32 > /etc/machine-id 2>/dev/null || echo '0123456789abcdef0123456789abcdef' > /etc/machine-id
+    fi
+  fi
+  [ -e /var/lib/dbus/machine-id ] || ln -sfn /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || cp -f /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null || true
+  SYS_DBUS_CONF=/run/lunet/dbus-system-lunet.conf
+  if [ ! -f "$SYS_DBUS_CONF" ]; then
+    cat > "$SYS_DBUS_CONF" <<'DBUS_EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>system</type>
+  <keep_umask/>
+  <listen>unix:path=/run/dbus/system_bus_socket</listen>
+  <pidfile>/run/dbus/pid.lunet-system</pidfile>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+    <allow user="*"/>
+  </policy>
+</busconfig>
+DBUS_EOF
+  fi
+  SYS_DBUS_PID=""
+  if [ -f /run/dbus/pid.lunet ]; then
+    _old_dbus=""
+    IFS= read -r _old_dbus < /run/dbus/pid.lunet 2>/dev/null || true
+    case "$_old_dbus" in
+      ''|*[!0-9]*) rm -f /run/dbus/system_bus_socket ;;
+      *)
+        if ! kill -0 "$_old_dbus" 2>/dev/null; then
+          rm -f /run/dbus/system_bus_socket
+        fi
+        ;;
+    esac
+  fi
+  if [ ! -S /run/dbus/system_bus_socket ]; then
+    rm -f /run/dbus/pid /run/dbus/pid.lunet /run/dbus/pid.lunet-system
+    if command -v dbus-daemon >/dev/null 2>&1; then
+      # --nofork in background: keep pid as a direct child (never daemonized via dbus-launch,
+      # which leaks orphaned dbus-daemon phantom processes across restarts on Android 12+).
+      # Overlap dbus-daemon init with Xwayland startup below before waiting for the socket.
+      dbus-daemon --config-file="$SYS_DBUS_CONF" --nofork --print-address=2 >/run/lunet/dbus-system.log 2>&1 &
+      SYS_DBUS_PID=$!
+      echo "$SYS_DBUS_PID" > /run/dbus/pid.lunet
+      SYS_DBUS_PENDING=1
+    else
+      echo "lunet-steam: system bus unavailable (dbus-daemon missing)"
+    fi
+  else
+    echo "lunet-steam: using existing system bus"
+  fi
+  export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+  # Share the single managed dbus-daemon for session bus too instead of spawning a second
+  # daemonized dbus-launch process that eats Android's 32-phantom-process budget and leaks on exit.
+  if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="$DBUS_SYSTEM_BUS_ADDRESS"
+  fi
+else
+  echo "lunet-steam: system bus setup disabled"
+fi
+[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || eval "$(dbus-launch --sh-syntax)"
+
+# Restore the dbus-launch wrapper without replacing the original binary with
+# a previous copy of the wrapper. Existing installs identify it by its header.
+DBUS_K_STASH=/var/lib/lunet/lib/dbus-k
+if [ -z "${LUNET_STEAM_NO_SYSTEM_DBUS:-}" ] && [ ! -f /var/lib/lunet/steam_no_system_dbus ]; then
+  if [ -d "$DBUS_K_STASH" ]; then
+    if [ -f "$DBUS_K_STASH/dbus-launch-wrap" ]; then
+      if [ ! -x /usr/bin/dbus-launch.real ] && [ -x /usr/bin/dbus-launch ] && ! lunet_file_has /usr/bin/dbus-launch 'cut-k dbus-launch wrapper'; then
+        cp -f /usr/bin/dbus-launch /usr/bin/dbus-launch.real
+      fi
+      if [ ! -x /bin/dbus-launch.real ] && [ -x /bin/dbus-launch ] && ! lunet_file_has /bin/dbus-launch 'cut-k dbus-launch wrapper'; then
+        cp -f /bin/dbus-launch /bin/dbus-launch.real 2>/dev/null || true
+      fi
+      cp -f "$DBUS_K_STASH/dbus-launch-wrap" /usr/bin/dbus-launch
+      chmod 755 /usr/bin/dbus-launch
+      [ -x /bin/dbus-launch.real ] && cp -f "$DBUS_K_STASH/dbus-launch-wrap" /bin/dbus-launch && chmod 755 /bin/dbus-launch
+      echo "lunet-steam: dbus-launch wrapper restored from $DBUS_K_STASH"
+    fi
+  fi
+fi
+GAME_LAUNCH=0
+if [[ "${1:-}" == steam://rungameid/* ]]; then
+  GAME_LAUNCH=1
+  export STEAM_RUNTIME=0
+  unset STEAMOS SteamDeck
+else
+  export STEAM_RUNTIME=0 STEAMOS=1 SteamDeck=${SteamDeck:-1}
+fi
+# Engineering-only optional env for test runs (PANVK_DEBUG, MESA_VK_*, BL_*).
+# Absent file = no behaviour change. Never required for the product path.
+# Sourced before the GL gate. To stop lunet-gl-gate forcing MESA_VK_WSI_DEBUG=sw,
+# export LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG=1 (allows unset) or set MESA_VK_WSI_DEBUG first.
+# CEF Ozone/Wayland (opt-in): export LUNET_EXP_OZONE_WAYLAND=1 so the taskset shim appends --ozone-platform=wayland.
+# CEF ANGLE/Vulkan (opt-in): export LUNET_EXP_CEF_ANGLE_VULKAN=1 so the shim appends --use-gl=angle --use-angle=vulkan --enable-features=Vulkan. Combine with ozone-wayland; default off.
+CEF_EXP_ENV=/var/lib/lunet/cef_exp.env
+if [ -f "$CEF_EXP_ENV" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$CEF_EXP_ENV"
+  set +a
+  echo "lunet-steam: sourced $CEF_EXP_ENV"
+fi
+# Game Vulkan WSI: LUNET_GAME_MESA_VK_WSI_DEBUG is the MESA_VK_WSI_DEBUG value for games, which
+# lunet-wine applies to the game process only. Windows games (DXVK / VKD3D-Proton under FEX) reach
+# the pinned Vulkan ICD through FEX's thunk and present over X11 to the sidecar Xwayland, which has
+# no DRI3 (no DRM render node + GBM for glamor), so their Mesa WSI needs software present
+# (docs/lunet-mali-vulkan-bridge.md: vkcube --wsi xcb without DRI3 segfaults, sw presents).
+# The Steam client's own MESA_VK_WSI_DEBUG is not changed here: it still follows the CEF GPU block
+# and the GL gate below, which may leave it unset (CEF GPU on, or gate=llvmpipe). Steam passes
+# that environment to the games it starts, so the game value is decided here, before those rules:
+#   sw     default (Xwayland without DRI3)
+#   <v>    MESA_VK_WSI_DEBUG already set non-empty at this point (caller / cef_exp.env)
+#   empty  games run without MESA_VK_WSI_DEBUG (lunet-wine unsets it)
+# A LUNET_GAME_MESA_VK_WSI_DEBUG that is already set (even empty) wins. Pure bash, no grep.
+if [ -z "${LUNET_GAME_MESA_VK_WSI_DEBUG+x}" ]; then
+  if [ -n "${MESA_VK_WSI_DEBUG:-}" ]; then
+    LUNET_GAME_MESA_VK_WSI_DEBUG=$MESA_VK_WSI_DEBUG
+  else
+    LUNET_GAME_MESA_VK_WSI_DEBUG=sw
+  fi
+fi
+export LUNET_GAME_MESA_VK_WSI_DEBUG
+echo "lunet-steam: game_wsi=${LUNET_GAME_MESA_VK_WSI_DEBUG:-none} steam_wsi_before_rules=${MESA_VK_WSI_DEBUG-unset}"
+# Xwayland and gamescope use the same guest viewport.
+export BL_WIDTH="${BL_WIDTH:-1280}"
+export BL_HEIGHT="${BL_HEIGHT:-800}"
+export BL_REFRESH="${BL_REFRESH:-60}"
+# Scale BL_WIDTH/BL_HEIGHT by LUNET_GUEST_RENDER_SCALE (0.25 <= scale < 0.999) when not already
+# scaled, matching compositor guest_output::scaled_size (round(dim * scale), min 1) so sidecar
+# Xwayland matches guest_output and never fails x11_not_fullscreen.
+if [ -z "${LUNET_BL_SCALED:-}" ] && [ -n "${LUNET_GUEST_RENDER_SCALE:-}" ]; then
+  _lunet_scale_dim() {
+    _sd_w="$1"
+    _sd_h="$2"
+    _sd_rs="${3:-}"
+    while :; do
+      case "$_sd_rs" in
+        ' '*) _sd_rs="${_sd_rs# }" ;;
+        *' ') _sd_rs="${_sd_rs% }" ;;
+        *) break ;;
+      esac
+    done
+    case "$_sd_w" in ''|0*|*[!0-9]*) return 1 ;; esac
+    case "$_sd_h" in ''|0*|*[!0-9]*) return 1 ;; esac
+    case "$_sd_rs" in
+      *.*.*|""|*[!0-9.]*) return 1 ;;
+      *.*) _sd_int="${_sd_rs%%.*}"; _sd_frac="${_sd_rs#*.}" ;;
+      *) return 1 ;;
+    esac
+    case "$_sd_int" in *[!0]*) return 1 ;; esac
+    case "$_sd_frac" in ''|*[!0-9]*) return 1 ;; esac
+    _sd_pad="${_sd_frac}0000"
+    _sd_rest="${_sd_pad#????}"
+    _sd_f4="${_sd_pad%"$_sd_rest"}"
+    _sd_m=$((1${_sd_f4} - 10000))
+    if [ "$_sd_m" -ge 2500 ] && [ "$_sd_m" -lt 9990 ]; then
+      _sd_w=$(( (_sd_w * _sd_m + 5000) / 10000 ))
+      _sd_h=$(( (_sd_h * _sd_m + 5000) / 10000 ))
+      [ "$_sd_w" -lt 1 ] && _sd_w=1
+      [ "$_sd_h" -lt 1 ] && _sd_h=1
+      return 0
+    fi
+    return 1
+  }
+  if _lunet_scale_dim "$BL_WIDTH" "$BL_HEIGHT" "$LUNET_GUEST_RENDER_SCALE"; then
+    export BL_WIDTH="$_sd_w"
+    export BL_HEIGHT="$_sd_h"
+    export LUNET_BL_SCALED=1
+  fi
+fi
+mkdir -p /run/lunet
+echo "cut-m-viewport-env BL_WIDTH=$BL_WIDTH BL_HEIGHT=$BL_HEIGHT" >/run/lunet/cut-m-viewport-env.marker
+echo "lunet-steam: guest viewport ${BL_WIDTH}x${BL_HEIGHT}"
+# Quiet USB A/B switch (default off). The app sets LUNET_STEAM_QUIET_USB only when switched on
+# (/var/lib/lunet/steam_quiet_usb, or the app-side env; see QUIET_USB_* in steam_session.rs):
+#   1             an empty dir is bound over /sys/bus/usb, so Steam's CSteamController USB
+#                 detection (libusb + udev enumerate, retried in a loop under PRoot) finds no
+#                 device instead of failing
+#   probe         no bind, log only
+#   mkdir-failed  switched on but the app could not make the empty dir (no bind)
+# Unset/0 prints the state line and removes a leftover /run/lunet/steam-quiet-usb.marker
+# from a previous on/probe session, writing nothing else. Input paths (/dev/input,
+# /sys/class/input, /run/udev) are never touched here. Pure bash, no grep.
+lunet_quiet_usb_count() { # <dir> -> number of entries, or missing / unreadable
+  local n=0 e
+  [ -d "$1" ] || { echo missing; return; }
+  [ -r "$1" ] || { echo unreadable; return; }
+  for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    if [ -e "$e" ] || [ -L "$e" ]; then n=$((n + 1)); fi
+  done
+  echo "$n"
+}
+case "${LUNET_STEAM_QUIET_USB:-0}" in
+  0) echo "lunet-steam: quiet_usb=0"
+     rm -f /run/lunet/steam-quiet-usb.marker
+     ;;
+  *)
+    QUIET_USB_STATE="quiet_usb=$LUNET_STEAM_QUIET_USB sys_bus=$(lunet_quiet_usb_count /sys/bus) sys_bus_usb_devices=$(lunet_quiet_usb_count /sys/bus/usb/devices) sys_class=$(lunet_quiet_usb_count /sys/class) dev_bus_usb=$(lunet_quiet_usb_count /dev/bus/usb) run_udev_control=$(if [ -e /run/udev/control ]; then echo present; else echo absent; fi)"
+    echo "lunet-steam: $QUIET_USB_STATE"
+    echo "$QUIET_USB_STATE" >/run/lunet/steam-quiet-usb.marker
+    ;;
+esac
+# lunet-lsof prints its full diagnostics once per session and then only when they change; a new
+# session starts with a full print.
+rm -f /run/lunet/lsof-diag.state /run/lunet/webhelper-mask
+# Only select gamescope when it can connect to Wayland and open a DRM primary node.
+LUNET_STEAM_GS=0
+if [ -z "${LUNET_STEAM_NO_GAMESCOPE:-}" ] && [ ! -f /var/lib/lunet/steam_no_gamescope ] \
+  && command -v gamescope >/dev/null 2>&1; then
+  if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+    if [ -S "${XDG_RUNTIME_DIR}/wayland-lunet" ]; then
+      export WAYLAND_DISPLAY=wayland-lunet
+    elif [ -S "${XDG_RUNTIME_DIR}/wayland-0" ]; then
+      export WAYLAND_DISPLAY=wayland-0
+    fi
+  fi
+  # On Android a DRM node may exist but be unreadable by the app.
+  if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    for _dri_card in /dev/dri/card*; do
+      if [ -r "$_dri_card" ]; then
+        LUNET_STEAM_GS=1
+        break
+      fi
+    done
+  fi
+fi
+# Xwayland and steamwebhelper share a cached mask for cores with at least half
+# the maximum CPU capacity. Avoid rescanning sysfs for every browser process.
+lunet_big_core_mask() {
+  local mask=${LUNET_WEBHELPER_MASK:-} max=0 n v m=0 c
+  local -a caps=()
+  if [ -z "$mask" ] && [ -r /run/lunet/webhelper-mask ]; then
+    IFS= read -r mask < /run/lunet/webhelper-mask 2>/dev/null || mask=""
+  fi
+  if [ -z "$mask" ]; then
+    for c in /sys/devices/system/cpu/cpu[0-9]*/cpu_capacity; do
+      [ -r "$c" ] || continue
+      n=${c#/sys/devices/system/cpu/cpu}; n=${n%%/*}
+      IFS= read -r v < "$c" 2>/dev/null || continue
+      caps[$n]=$v; [ "$v" -gt "$max" ] && max=$v
+    done
+    for n in "${!caps[@]}"; do
+      [ $((caps[n] * 2)) -ge "$max" ] && m=$((m | (1 << n)))
+    done
+    [ "$m" -gt 0 ] && mask=$(printf '0x%x' "$m")
+    [ -n "$mask" ] && [ -d /run/lunet ] && printf '%s\n' "$mask" > /run/lunet/webhelper-mask 2>/dev/null || true
+  fi
+  printf '%s' "$mask"
+}
+start_xwayland() {
+  if ! command -v Xwayland >/dev/null 2>&1; then
+    echo "lunet-steam: Xwayland missing on PATH"
+    return 1
+  fi
+  mkdir -p /tmp/.X11-unix /run/lunet
+  rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+  # The guest has no XAUTHORITY cookie. Use -ac for this session's X server.
+  # Solid black root window (omit -retro checkerboard stipple that bleeds through during
+  # SteamOS transitions and transparent CEF popups).
+  Xwayland :1 -ac -geometry "${BL_WIDTH}x${BL_HEIGHT}" >/run/lunet/xwayland.log 2>&1 &
+  XW_PID=$!
+  _xw_mask=""
+  if [ -z "${LUNET_STEAM_NO_WEBHELPER_AFFINITY:-}" ] && [ ! -f /var/lib/lunet/steam_no_webhelper_affinity ]; then
+    _xw_mask=$(lunet_big_core_mask)
+    _xw_ts=/usr/bin/taskset
+    [ -x "$_xw_ts" ] || _xw_ts=/var/lib/lunet/bin/taskset
+    if [ -n "$_xw_mask" ] && [ -x "$_xw_ts" ]; then
+      "$_xw_ts" -p "$_xw_mask" "$XW_PID" >/dev/null 2>&1 || true
+    fi
+  fi
+  _xw_i=0
+  while [ "$_xw_i" -lt 250 ]; do
+    [ -S /tmp/.X11-unix/X1 ] && break
+    kill -0 "$XW_PID" 2>/dev/null || break
+    lunet_sleep 0.02
+    _xw_i=$((_xw_i + 1))
+  done
+  if [ -S /tmp/.X11-unix/X1 ]; then
+    export DISPLAY=:1
+    echo "lunet-steam: Xwayland ready DISPLAY=:1 -ac pid=$XW_PID mask=${_xw_mask:-default}"
+    return 0
+  fi
+  echo "lunet-steam: Xwayland failed to open X1 socket. See /run/lunet/xwayland.log"
+  return 1
+}
+display_socket_ready() {
+  local n="${DISPLAY#:}"
+  n="${n%%.*}"
+  [ -n "$n" ] && [ -S "/tmp/.X11-unix/X$n" ]
+}
+# Preserve the on-disk marker names and values used by existing guest installs.
+if [ "$LUNET_STEAM_GS" = 1 ]; then
+  echo "cut-n-gamescope-r0 mode=replace BL_WIDTH=$BL_WIDTH BL_HEIGHT=$BL_HEIGHT BL_REFRESH=$BL_REFRESH WAYLAND_DISPLAY=$WAYLAND_DISPLAY" >/run/lunet/cut-n-gamescope-r0.marker
+  echo "lunet-steam: using gamescope ${BL_WIDTH}x${BL_HEIGHT} at $BL_REFRESH Hz"
+elif [ -z "${DISPLAY:-}" ]; then
+  echo "cut-n-gamescope-r0 mode=sofa-xbridge reason=no-gamescope-or-wayland" >/run/lunet/cut-n-gamescope-r0.marker
+  echo "lunet-steam: no X display, starting Xwayland"
+  start_xwayland || true
+elif display_socket_ready; then
+  echo "cut-n-gamescope-r0 mode=sofa-xbridge reason=keep-display" >/run/lunet/cut-n-gamescope-r0.marker
+  echo "lunet-steam: using existing X display $DISPLAY"
+else
+  echo "cut-n-gamescope-r0 mode=sofa-xbridge reason=relaunch" >/run/lunet/cut-n-gamescope-r0.marker
+  echo "lunet-steam: X display $DISPLAY disconnected, restarting Xwayland"
+  unset DISPLAY
+  start_xwayland || true
+fi
+if [ "$SYS_DBUS_PENDING" = 1 ]; then
+  _i=0
+  while [ "$_i" -lt 50 ]; do
+    [ -S /run/dbus/system_bus_socket ] && break
+    lunet_sleep 0.02
+    _i=$((_i + 1))
+  done
+  if [ -S /run/dbus/system_bus_socket ]; then
+    echo "lunet-steam: system bus ready socket=/run/dbus/system_bus_socket pid=$(cat /run/dbus/pid.lunet 2>/dev/null)"
+  else
+    echo "lunet-steam: system bus socket unavailable. See /run/lunet/dbus-system.log"
+  fi
+fi
+# GL gate (/usr/lib/lunet/lunet-gl-gate, shared with lunet-x11-echo-session): Zink vs llvmpipe for
+# the X11 clients this script starts on the sidecar Xwayland (the client's GL UI, steamwebhelper,
+# games). It runs once DISPLAY names that Xwayland: here, or after the gamescope fallback below;
+# gamescope's own clients get no gate. x86 programs under FEX (Wine through lunet-wine) get FEX's
+# GL (and Vulkan) thunks via the exported FEX_THUNK* variables when the gate picks Zink.
+lunet_steam_gl() {
+  [ -r /usr/lib/lunet/lunet-gl-gate ] || return 0
+  . /usr/lib/lunet/lunet-gl-gate
+  lunet_gl_gate steam
+  lunet_gl_x86 steam "${LUNET_X86_EMULATOR:-}"
+  [ -n "$LUNET_X86_GL_ENV" ] && export $LUNET_X86_GL_ENV
+  echo "lunet-steam: gl=$LUNET_GL x86_gl=$LUNET_X86_GL x86_vk=$LUNET_X86_VK"
+}
+# When the CEF GPU path is on, Mesa software WSI (the gl-gate default MESA_VK_WSI_DEBUG=sw)
+# forces a shm/readback present. Keep that default for GPU-off sessions; drop it here so
+# zink/kopper can export linux-dmabuf (and host-export WSI when PanVK is used).
+# Must run before the GL gate below: the gate only honours LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG
+# if it is already exported, otherwise it writes MESA_VK_WSI_DEBUG=sw itself.
+if lunet_cef_gpu_wanted; then
+  export LUNET_STEAM_CEF_GPU=1
+  export LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG=1
+  unset LIBGL_KOPPER_DISABLE
+  export GALLIUM_DRIVER="${GALLIUM_DRIVER:-zink}"
+  if [ "${MESA_VK_WSI_DEBUG-}" = sw ]; then
+    unset MESA_VK_WSI_DEBUG
+  fi
+  echo "lunet-steam: cef-gpu=on kopper=on mesa_wsi=${MESA_VK_WSI_DEBUG-unset} gallium=${GALLIUM_DRIVER}"
+else
+  echo "lunet-steam: cef-gpu=off"
+fi
+[ "$LUNET_STEAM_GS" = 1 ] || lunet_steam_gl
+ARGS=()
+add() { local a; for a in "$@"; do case " ${ARGS[*]} " in *" $a "*) ;; *) ARGS+=("$a");; esac; done; }
+if [ -r "$PLAN" ]; then
+  while IFS= read -r a; do [ -n "$a" ] && add "$a"; done < "$PLAN"
+else
+  if [[ "$GAME_LAUNCH" == 1 ]]; then
+    add -silent
+  else
+    add -gamepadui
+  fi
+  [ -f "$CEF_GPU_OPT_OUT" ] && [ ! -f "$CEF_GPU_FAILED" ] || add -cef-disable-gpu -cef-disable-gpu-compositing
+  # Was `add $(grep -v '^#' file | tr , ' ')`; without grep(1) that added nothing. Same rule in
+  # pure bash: skip lines starting with '#', commas become spaces, unquoted word splitting.
+  if [ -r "$USER_ARGS_FILE" ]; then
+    while IFS= read -r a || [ -n "$a" ]; do
+      case "$a" in '#'*) continue ;; esac
+      # shellcheck disable=SC2086
+      add ${a//,/ }
+    done < "$USER_ARGS_FILE"
+  fi
+fi
+# Engineering webhelper debug flags (same whitelist as engineering_guest_env.rs; the taskset
+# shim below checks them again). In LUNET_STEAM_USER_ARGS they go to steamwebhelper through
+# LUNET_WH_DEBUG_ARGS, not to the Steam client; every other token extends the Steam ARGS as
+# before. Whitespace separates tokens, commas too except inside --vmodule=.
+lunet_wh_debug_flag_ok() {
+  case "$1" in
+    --in-process-gpu|--enable-logging|--enable-logging=stderr|--enable-gpu-service-logging) return 0 ;;
+    --v=[0-9]) return 0 ;;
+    --vmodule=*)
+      local list=${1#--vmodule=} e
+      case "$list" in ''|,*|*,|*,,*) return 1 ;; esac
+      while [ -n "$list" ]; do
+        e=${list%%,*}
+        if [ "$list" = "$e" ]; then list=""; else list=${list#*,}; fi
+        case "$e" in *=[0-9]) ;; *) return 1 ;; esac
+        e=${e%=*}
+        case "$e" in ''|*[![:alnum:]_*./-]*) return 1 ;; esac
+      done
+      return 0 ;;
+  esac
+  return 1
+}
+lunet_split_user_args() {
+  local w t
+  set -f
+  for w in $1; do
+    case "$w" in
+      --vmodule=*) printf '%s\n' "$w" ;;
+      *) for t in ${w//,/ }; do printf '%s\n' "$t"; done ;;
+    esac
+  done
+  set +f
+}
+LUNET_WH_DEBUG_ARGS=""
+while IFS= read -r a; do
+  [ -n "$a" ] || continue
+  if lunet_wh_debug_flag_ok "$a"; then
+    LUNET_WH_DEBUG_ARGS="${LUNET_WH_DEBUG_ARGS:+$LUNET_WH_DEBUG_ARGS }$a"
+  else
+    add "$a"
+  fi
+done < <(lunet_split_user_args "${LUNET_STEAM_USER_ARGS-${P26_STEAM_ARGS-}}")
+export LUNET_WH_DEBUG_ARGS
+[ -n "$LUNET_WH_DEBUG_ARGS" ] && echo "lunet-steam: webhelper debug args: $LUNET_WH_DEBUG_ARGS"
+# The guest can also receive a standalone args file or flags from the environment.
+if [[ "$GAME_LAUNCH" == 1 ]]; then
+  _game_args=()
+  for a in "${ARGS[@]}"; do
+    case "${a,,}" in
+      -gamepadui|-bigpicture|-tenfoot|-steamdeck|-steamos) ;;
+      *) _game_args+=("$a") ;;
+    esac
+  done
+  ARGS=("${_game_args[@]}")
+  unset _game_args
+  add -silent
+fi
+# Plan or env may disagree; the failed marker and LUNET_STEAM_CEF_GPU win at launch time.
+if lunet_cef_gpu_wanted; then
+  _gpu_args=()
+  for a in "${ARGS[@]}"; do
+    case "$a" in
+      -cef-disable-gpu|-cef-disable-gpu-compositing) ;;
+      *) _gpu_args+=("$a") ;;
+    esac
+  done
+  ARGS=("${_gpu_args[@]}")
+  unset _gpu_args
+else
+  add -cef-disable-gpu -cef-disable-gpu-compositing
+fi
+mkdir -p -m 700 /tmp/dumps
+# Breakpad's dump writer runs outside PRoot's translated filesystem and cannot
+# attach to threads PRoot already traces. A crash may leave no guest minidump.
+# Opt-in first-chance crash note instead (pc/lr/regs/frame walk + /proc/self/maps):
+#   LUNET_STEAM_SEGV_LOG=1 or /var/lib/lunet/steam_segv_log, with the preload at $SEGV_LOG_SO.
+# Only steam/steamwebhelper act on it (LUNET_SEGV_LOG_ONLY); FEX/Wine children stay untouched.
+SEGV_LOG_SO=/usr/lib/lunet/liblunet-segvlog.so
+STEAM_EXEC=()
+if { [ -n "${LUNET_STEAM_SEGV_LOG:-}" ] || [ -f /var/lib/lunet/steam_segv_log ]; } && [ -f "$SEGV_LOG_SO" ] \
+  && command -v env >/dev/null 2>&1; then
+  STEAM_EXEC=(env "LD_PRELOAD=$SEGV_LOG_SO${LD_PRELOAD:+:$LD_PRELOAD}" "LUNET_SEGV_LOG_DIR=/run/lunet"
+    "LUNET_SEGV_LOG_ONLY=steam,steamwebhelper")
+  echo "lunet-steam: segv-log preload on ($SEGV_LOG_SO -> /run/lunet/steam-segv-<pid>.txt)"
+fi
+cd $S || exit 1
+# Steam UI looks in bin/ for vgui2_s.so. The ARM64 client ships it in steamrtarm64/.
+# Opt out: /var/lib/lunet/steam_no_vgui2_bin_link or LUNET_STEAM_NO_VGUI2_BIN_LINK=1
+if [ -z "${LUNET_STEAM_NO_VGUI2_BIN_LINK:-}" ] && [ ! -f /var/lib/lunet/steam_no_vgui2_bin_link ]; then
+  if [ -f "$S/steamrtarm64/vgui2_s.so" ]; then
+    mkdir -p "$S/bin"
+    ln -sfn ../steamrtarm64/vgui2_s.so "$S/bin/vgui2_s.so"
+    echo "lunet-steam: bin/vgui2_s.so -> steamrtarm64/vgui2_s.so"
+  else
+    echo "lunet-steam: missing steamrtarm64/vgui2_s.so"
+  fi
+fi
+# steamwebhelper.sh launches the browser through taskset. Restore the guest's
+# cached executable if a rootfs refresh removed it. Opt out:
+# /var/lib/lunet/steam_no_taskset_ensure or LUNET_STEAM_NO_TASKSET_ENSURE=1.
+if [ -z "${LUNET_STEAM_NO_TASKSET_ENSURE:-}" ] && [ ! -f /var/lib/lunet/steam_no_taskset_ensure ]; then
+  if command -v taskset >/dev/null 2>&1; then
+    echo "lunet-steam: using taskset at $(command -v taskset)"
+  elif [ -x /var/lib/lunet/bin/taskset ]; then
+    mkdir -p /usr/bin
+    cp -a /var/lib/lunet/bin/taskset /usr/bin/taskset 2>/dev/null || true
+    chmod 755 /usr/bin/taskset 2>/dev/null || true
+    if command -v taskset >/dev/null 2>&1; then
+      echo "lunet-steam: taskset restored from /var/lib/lunet/bin/taskset"
+    else
+      echo "lunet-steam: taskset restore failed"
+    fi
+  else
+    echo "lunet-steam: taskset missing from PATH, required by steamwebhelper.sh"
+  fi
+fi
+# Steam's fixed CPU mask can put browser rendering on slower cores. Use the same
+# capacity threshold as Xwayland for steamwebhelper and pass other commands through.
+# Mask override: LUNET_WEBHELPER_MASK. Opt out: /var/lib/lunet/steam_no_webhelper_affinity or
+# LUNET_STEAM_NO_WEBHELPER_AFFINITY=1 (removes the wrapper).
+WH_SHIM=/usr/local/bin/taskset
+# WAYLAND_DEBUG output of steamwebhelper (engineering only, see the shim): one capped file per
+# session under /run/lunet (the app's files/guest/run).
+LUNET_WH_WAYLAND_DEBUG_LOG=/run/lunet/webhelper-wayland-debug.log
+rm -f "$LUNET_WH_WAYLAND_DEBUG_LOG"
+export LUNET_WH_WAYLAND_DEBUG_LOG
+if [ -z "${LUNET_STEAM_NO_WEBHELPER_AFFINITY:-}" ] && [ ! -f /var/lib/lunet/steam_no_webhelper_affinity ] &&
+   [ -x /usr/bin/taskset ]; then
+  cat > "$WH_SHIM.tmp" <<'SHIM' && chmod 755 "$WH_SHIM.tmp" && mv -f "$WH_SHIM.tmp" "$WH_SHIM" &&
+#!/bin/bash
+# Generated by lunet-steam to configure steamwebhelper.
+real=/usr/bin/taskset
+case "$2" in
+  */steamwebhelper)
+    if [ "${LUNET_STEAM_HEADLESS_NO_CEF:-}" = 1 ]; then
+      echo "lunet-taskset-shim headless-no-cef parked pid=$$ ppid=$PPID" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      trap 'exit 0' INT TERM HUP
+      _hl_ppid="$PPID"
+      while [ -n "$_hl_ppid" ] && [ "$_hl_ppid" != 1 ] && kill -0 "$_hl_ppid" 2>/dev/null; do
+        sleep 2 2>/dev/null || exit 0
+      done
+      exit 0
+    fi
+    mask=${LUNET_WEBHELPER_MASK:-}
+    if [ -z "$mask" ] && [ -r /run/lunet/webhelper-mask ]; then
+      IFS= read -r mask < /run/lunet/webhelper-mask 2>/dev/null || mask=""
+    fi
+    if [ -z "$mask" ]; then
+      max=0; caps=()
+      for c in /sys/devices/system/cpu/cpu[0-9]*/cpu_capacity; do
+        [ -r "$c" ] || continue; n=${c#/sys/devices/system/cpu/cpu}; n=${n%%/*}; read -r v < "$c" || continue
+        caps[$n]=$v; [ "$v" -gt "$max" ] && max=$v
+      done
+      m=0; for n in "${!caps[@]}"; do [ $((caps[n] * 2)) -ge "$max" ] && m=$((m | (1 << n))); done
+      [ "$m" -gt 0 ] && mask=$(printf '0x%x' "$m")
+      [ -n "$mask" ] && [ -d /run/lunet ] && printf '%s\n' "$mask" > /run/lunet/webhelper-mask 2>/dev/null || true
+    fi
+    # CEF GPU path (LUNET_STEAM_CEF_GPU=1 or /var/lib/lunet/steam_cef_gpu, unless failed):
+    # ANGLE-GLES -> zink/kopper -> PanVK. Valve's steamwebhelper.sh exports
+    # LIBGL_KOPPER_DISABLE=true before this wrapper; without DRI3 that leaves zink
+    # on GLX with no present path. Default GPU path uses --use-angle=gles (not Vulkan:
+    # LUNET_EXP_CEF_ANGLE_VULKAN has been seen to restart webhelper). Ozone/Wayland
+    # is on with the GPU gate (X11 has no DRI3). Features are merged into one
+    # --enable-features / --disable-features so a second flag cannot override Steam.
+    lunet_csv_union() {
+      local out="" tok src
+      src="${1-},${2-}"
+      while [ -n "$src" ]; do
+        tok=${src%%,*}
+        if [ "$src" = "$tok" ]; then src=""; else src=${src#*,}; fi
+        tok=${tok// /}
+        [ -z "$tok" ] && continue
+        case ",$out," in *",$tok,"*) ;; *) out="${out:+$out,}$tok" ;; esac
+      done
+      printf '%s' "$out"
+    }
+    lunet_chrome_merge_argv() {
+      local add_en=$1 add_dis=$2
+      shift 2
+      local out=() en="" dis="" a
+      while [ "$#" -gt 0 ]; do
+        a=$1; shift
+        case "$a" in
+          --enable-features=*) en=$(lunet_csv_union "$en" "${a#--enable-features=}") ;;
+          --disable-features=*) dis=$(lunet_csv_union "$dis" "${a#--disable-features=}") ;;
+          --enable-features) en=$(lunet_csv_union "$en" "${1-}"); shift ;;
+          --disable-features) dis=$(lunet_csv_union "$dis" "${1-}"); shift ;;
+          *) out+=("$a") ;;
+        esac
+      done
+      en=$(lunet_csv_union "$en" "$add_en")
+      dis=$(lunet_csv_union "$dis" "$add_dis")
+      [ -n "$en" ] && out+=("--enable-features=$en")
+      [ -n "$dis" ] && out+=("--disable-features=$dis")
+      lunet_wh_argv=("${out[@]}")
+    }
+    gpu=0
+    if [ ! -f /var/lib/lunet/steam_cef_gpu_failed ]; then
+      if [ "${LUNET_STEAM_CEF_GPU:-}" = 1 ] || [ -f /var/lib/lunet/steam_cef_gpu ]; then
+        gpu=1
+      fi
+    fi
+    ozone_on=0
+    angle_gles=0
+    angle_gl=0
+    angle_vk=0
+    direct_egl=0
+    add_en=""
+    if [ "$gpu" = 1 ]; then
+      unset LIBGL_KOPPER_DISABLE
+      export GALLIUM_DRIVER="${GALLIUM_DRIVER:-zink}"
+      if [ "${LUNET_STEAM_CEF_OZONE:-1}" != 0 ] && [ "${LUNET_EXP_OZONE_WAYLAND:-1}" != 0 ]; then
+        ozone_on=1
+        if [ "${MESA_VK_WSI_DEBUG-}" = sw ]; then
+          unset MESA_VK_WSI_DEBUG
+          export LUNET_EXP_KEEP_MESA_VK_WSI_DEBUG=1
+        fi
+        # NativeDirect GLVND cannot always traverse rootfs /usr/share/glvnd/egl_vendor.d unless
+        # explicitly pointed at Mesa's ICD JSON; without it ANGLE fails with error 12289
+        # ("Failed to get system egl display"). Keep EGL_PLATFORM=wayland scoped strictly to
+        # steamwebhelper so Steam's legacy X11 vgui2 parent keeps glXChooseVisual on Xwayland.
+        # Do NOT force MESA_LOADER_DRIVER_OVERRIDE=zink unconditionally: without a DRM render
+        # node it crashes ANGLE's gpu-process in a 10s restart loop, whereas GALLIUM_DRIVER=zink
+        # alone cleanly initializes PanVK/Turnip through Mesa's Wayland EGL kopper path.
+        if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES:-}" ] &&
+           [ -r /usr/share/glvnd/egl_vendor.d/50_mesa.json ]; then
+          export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+        fi
+        export EGL_PLATFORM="${EGL_PLATFORM:-wayland}"
+        # Only attach liblunet-egl-hexp.so for direct Mesa EGL (or explicit opt-in):
+        # ANGLE's GLVND loader fails Display::initialize(12289) behind the proxy shim.
+        if [ "${LUNET_STEAM_CEF_EGL_HEXP:-0}" = 1 ] && [ -r /usr/lib/lunet/liblunet-egl-hexp.so ]; then
+          export MESA_LOADER_DRIVER_OVERRIDE="${MESA_LOADER_DRIVER_OVERRIDE:-zink}"
+          _wh_egl_dir="${XDG_RUNTIME_DIR:-/run/lunet}/egl-hexp"
+          if mkdir -p "$_wh_egl_dir" 2>/dev/null &&
+             cp -f /usr/lib/lunet/liblunet-egl-hexp.so "$_wh_egl_dir/libEGL.so.1" 2>/dev/null; then
+            case ":${LD_LIBRARY_PATH:-}:" in
+              *":$_wh_egl_dir:"*) ;;
+              *) export LD_LIBRARY_PATH="$_wh_egl_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+            esac
+            echo "lunet-taskset-shim egl-hexp=on dir=$_wh_egl_dir" >> /run/lunet/webhelper-shim.log 2>/dev/null
+          fi
+        fi
+      else
+        # X11 GPU compositing path (60 FPS locked on DRM-less Android):
+        # Ozone/Wayland without /dev/dri/renderD128 disables Chromium gpu_compositing
+        # (Disabled/RuntimeDetect -> 8-13 FPS). X11 Ozone + System Composer (-composer-mode=1)
+        # keeps full hardware gpu_compositing + gpu_rasterization via ANGLE-GLES -> Zink Kopper
+        # -> PanVK/Turnip cached SW WSI. Keep LUNET_HOST_EXPORT=0 strictly inside steamwebhelper
+        # so hidden 1280x800 Steam popups never steal the zero-copy AHB pool from launched games.
+        export LIBGL_KOPPER_DRI2=1
+        export MESA_VK_WSI_DEBUG=sw
+        export MESA_VK_WSI_PRESENT_MODE="${MESA_VK_WSI_PRESENT_MODE:-immediate}"
+        export PANVK_WSI_SW_CACHED="${PANVK_WSI_SW_CACHED:-1}"
+        export LUNET_HOST_EXPORT=0
+      fi
+      echo "lunet-taskset-shim kopper=on ozone=$ozone_on (unset LIBGL_KOPPER_DISABLE)" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      if [ "${LUNET_EXP_CEF_ANGLE_VULKAN:-}" = 1 ] || [ "${LUNET_STEAM_CEF_GL:-}" = angle-vulkan ]; then
+        # On Dual-ICD Mali devices (vk-bridge : PanVK), Chromium ANGLE-Vulkan + Skia GrContext
+        # needs Vulkan 1.2+ features that the 1.1 VendorBridge does not expose; scope
+        # steamwebhelper strictly to the native Vulkan 1.3/1.4 ICD while leaving Steam & games
+        # on Dual-ICD.
+        _vk_native_icds=""
+        _vk_src="${VK_ICD_FILENAMES:-${VK_DRIVER_FILES:-}}"
+        if [ -n "$_vk_src" ]; then
+          _old_ifs="$IFS"; IFS=:
+          for _icd in $_vk_src; do
+            case "$_icd" in
+              ""|*vk-bridge*) continue ;;
+              *) _vk_native_icds="${_vk_native_icds:+$_vk_native_icds:}$_icd" ;;
+            esac
+          done
+          IFS="$_old_ifs"
+        fi
+        if [ -n "$_vk_native_icds" ] && [ "$_vk_native_icds" != "$_vk_src" ]; then
+          export VK_ICD_FILENAMES="$_vk_native_icds"
+          export VK_DRIVER_FILES="$_vk_native_icds"
+          echo "lunet-taskset-shim angle-vk icd=$_vk_native_icds (bypassed vk-bridge)" >> /run/lunet/webhelper-shim.log 2>/dev/null
+        fi
+        angle_vk=1
+        add_en=Vulkan
+        echo "lunet-taskset-shim angle=vulkan" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      elif [ "${LUNET_STEAM_CEF_GL:-}" = egl ]; then
+        direct_egl=1
+        echo "lunet-taskset-shim gl=egl" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      elif [ "${LUNET_STEAM_CEF_GL:-}" = egl-pass ]; then
+        direct_egl=2
+        echo "lunet-taskset-shim gl=egl-pass" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      elif [ "${LUNET_STEAM_CEF_GL:-}" = angle-gl ]; then
+        angle_gl=1
+        echo "lunet-taskset-shim angle=gl" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      else
+        angle_gles=1
+        echo "lunet-taskset-shim angle=gles" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      fi
+    else
+      if [ "${LUNET_EXP_OZONE_WAYLAND:-}" = 1 ]; then
+        ozone_on=1
+      elif [ -n "${LUNET_VFS_ROOTFS:-}" ] && [ -n "${WAYLAND_DISPLAY:-}" ] && [ "${LUNET_STEAM_CEF_OZONE:-1}" != 0 ]; then
+        # NativeDirect: route CEF directly over Wayland (wayland-lunet) instead of X11
+        # SoftwareOutputDeviceX11, which segfaults gpu-process (exit 11) under NativeDirect.
+        ozone_on=1
+      fi
+      if [ "${LUNET_EXP_CEF_ANGLE_VULKAN:-}" = 1 ]; then
+        angle_vk=1
+        add_en=Vulkan
+        echo "lunet-taskset-shim angle=vulkan" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      fi
+    fi
+    [ "$ozone_on" = 1 ] && echo "lunet-taskset-shim ozone=wayland" >> /run/lunet/webhelper-shim.log 2>/dev/null
+    # Engineering debug channel, off unless lunet-steam passed something. Flags come from
+    # LUNET_WH_DEBUG_ARGS (whitelisted LUNET_STEAM_USER_ARGS) and are checked again here;
+    # LUNET_DEBUG_WAYLAND_DEBUG / LUNET_DEBUG_EGL_LOG_LEVEL become WAYLAND_DEBUG / EGL_LOG_LEVEL
+    # for steamwebhelper and its children only. WAYLAND_DEBUG goes to stderr, so stderr is sent
+    # to a capped file (LUNET_WH_WAYLAND_DEBUG_LOG, LUNET_WH_WAYLAND_DEBUG_MAX bytes, 32 MiB).
+    lunet_wh_debug_flag_ok() {
+      case "$1" in
+        --in-process-gpu|--enable-logging|--enable-logging=stderr|--enable-gpu-service-logging) return 0 ;;
+        --v=[0-9]) return 0 ;;
+        --vmodule=*)
+          local list=${1#--vmodule=} e
+          case "$list" in ''|,*|*,|*,,*) return 1 ;; esac
+          while [ -n "$list" ]; do
+            e=${list%%,*}
+            if [ "$list" = "$e" ]; then list=""; else list=${list#*,}; fi
+            case "$e" in *=[0-9]) ;; *) return 1 ;; esac
+            e=${e%=*}
+            case "$e" in ''|*[![:alnum:]_*./-]*) return 1 ;; esac
+          done
+          return 0 ;;
+      esac
+      return 1
+    }
+    wh_debug=()
+    set -f
+    for a in ${LUNET_WH_DEBUG_ARGS-}; do
+      if lunet_wh_debug_flag_ok "$a"; then
+        wh_debug+=("$a")
+        echo "lunet-taskset-shim debug-arg $a" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      else
+        echo "lunet-taskset-shim debug-arg rejected ${a%%=*}" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      fi
+    done
+    set +f
+    case "${LUNET_DEBUG_EGL_LOG_LEVEL-}" in
+      '') ;;
+      debug|info|warning|fatal)
+        export EGL_LOG_LEVEL=$LUNET_DEBUG_EGL_LOG_LEVEL
+        echo "lunet-taskset-shim debug-env EGL_LOG_LEVEL=$EGL_LOG_LEVEL" >> /run/lunet/webhelper-shim.log 2>/dev/null ;;
+      *) echo "lunet-taskset-shim debug-env rejected LUNET_DEBUG_EGL_LOG_LEVEL" >> /run/lunet/webhelper-shim.log 2>/dev/null ;;
+    esac
+    case "${LUNET_DEBUG_WAYLAND_DEBUG-}" in
+      '') ;;
+      1|client|server)
+        wl_log=${LUNET_WH_WAYLAND_DEBUG_LOG:-/run/lunet/webhelper-wayland-debug.log}
+        wl_max=${LUNET_WH_WAYLAND_DEBUG_MAX:-33554432}
+        case "$wl_max" in ''|*[!0-9]*) wl_max=33554432 ;; esac
+        wl_used=0
+        [ -f "$wl_log" ] && wl_used=$(wc -c < "$wl_log" 2>/dev/null)
+        case "$wl_used" in ''|*[!0-9]*) wl_used=0 ;; esac
+        wl_room=$((wl_max - wl_used))
+        if [ "$wl_room" -gt 0 ] && command -v head >/dev/null 2>&1 && command -v cat >/dev/null 2>&1 &&
+           : >> "$wl_log" 2>/dev/null; then
+          export WAYLAND_DEBUG=$LUNET_DEBUG_WAYLAND_DEBUG
+          # head keeps at most wl_room bytes; cat drains the rest so the helper never gets SIGPIPE.
+          exec 2> >(head -c "$wl_room" >> "$wl_log"; cat > /dev/null)
+          echo "lunet-taskset-shim debug-env WAYLAND_DEBUG=$WAYLAND_DEBUG log=$wl_log room=$wl_room" >> /run/lunet/webhelper-shim.log 2>/dev/null
+        else
+          echo "lunet-taskset-shim debug-env WAYLAND_DEBUG skipped (log full, unwritable or no head/cat)" >> /run/lunet/webhelper-shim.log 2>/dev/null
+        fi ;;
+      *) echo "lunet-taskset-shim debug-env rejected LUNET_DEBUG_WAYLAND_DEBUG" >> /run/lunet/webhelper-shim.log 2>/dev/null ;;
+    esac
+    lunet_wh_launch() {
+      local runner=("$real")
+      if [ "${1-}" = "--" ]; then
+        shift
+      elif [ "$#" -gt 0 ]; then
+        runner=("$real" "$1")
+        shift
+      fi
+      local extra=()
+      local add_dis=""
+      local _has_type=0 _has_raster=0 _has_no_zygote=0 _has_rend_lim=0 _has_no_site=0 _has_js_flags=0 _has_no_devshm=0 _has_comp_mode=0 _a
+      for _a in "$@"; do
+        case "$_a" in
+          --type=*) _has_type=1 ;;
+          --num-raster-threads|--num-raster-threads=*) _has_raster=1 ;;
+          --no-zygote) _has_no_zygote=1 ;;
+          --renderer-process-limit|--renderer-process-limit=*) _has_rend_lim=1 ;;
+          --disable-site-isolation-trials) _has_no_site=1 ;;
+          --js-flags=*) _has_js_flags=1 ;;
+          --disable-dev-shm-usage) _has_no_devshm=1 ;;
+          -composer-mode=*|--composer-mode=*) _has_comp_mode=1 ;;
+        esac
+      done
+      [ "$ozone_on" = 1 ] && extra+=(--ozone-platform=wayland)
+      if [ "$gpu" = 1 ] && [ "$ozone_on" = 0 ] && [ "$_has_type" = 0 ] && [ "$_has_comp_mode" = 0 ]; then
+        # Bypass Valve's SDL3 XComposite GL composer (CCompositorGLThread crashes on DRI3-less
+        # Xwayland pixmap binding) and use System Composer so Chromium renders directly via GPU.
+        extra+=(-composer-mode=1)
+      fi
+      if [ "$angle_vk" = 1 ]; then
+        extra+=(--use-gl=angle --use-angle=vulkan)
+      elif [ "$direct_egl" = 1 ]; then
+        extra+=(--use-gl=egl --use-cmd-decoder=validating --disable-gpu-shader-disk-cache)
+      elif [ "$direct_egl" = 2 ]; then
+        extra+=(--use-gl=egl --disable-gpu-shader-disk-cache)
+      elif [ "$angle_gl" = 1 ]; then
+        extra+=(--use-gl=angle --use-angle=gl --disable-gpu-shader-disk-cache)
+      elif [ "$angle_gles" = 1 ]; then
+        extra+=(--use-gl=angle --use-angle=gles)
+      fi
+      if [ "$gpu" = 1 ] && [ "${LUNET_STEAM_CEF_GPU_RASTER:-0}" = 1 ]; then
+        extra+=(--ignore-gpu-blocklist --enable-gpu-rasterization --enable-zero-copy --disable-gpu-vsync)
+        if [ "${LUNET_STEAM_CEF_UNCAP_FPS:-0}" = 1 ]; then
+          extra+=(--disable-frame-rate-limit)
+        fi
+      fi
+      # Keep steamwebhelper's child process tree lean on Android 12+ where the system-wide
+      # PhantomProcessKiller trims child processes (including libproot.so!) once total > 32,
+      # and cap V8 heap + /dev/shm usage so CEF does not trigger Android LMKD while a game runs.
+      # Steam already runs with --no-sandbox, so --no-zygote drops 2 idle zygote processes,
+      # --renderer-process-limit=1 + SitePerProcess off merges extra renderers, and disabling
+      # AudioServiceOutOfProcess runs Chromium audio in-process (-5 phantom processes total).
+      local _filtered=()
+      if [ "$_has_type" = 0 ] && [ "${LUNET_STEAM_NO_LOW_PROC:-}" != 1 ]; then
+        for _a in "$@"; do
+          [ "$_a" = "--valve-enable-site-isolation" ] && continue
+          _filtered+=("$_a")
+        done
+        [ "$_has_no_zygote" = 0 ] && extra+=(--no-zygote)
+        [ "$_has_rend_lim" = 0 ] && extra+=(--renderer-process-limit=1)
+        [ "$_has_no_site" = 0 ] && extra+=(--disable-site-isolation-trials)
+        [ "$_has_js_flags" = 0 ] && extra+=(--js-flags=--max-old-space-size=256)
+        [ "$_has_no_devshm" = 0 ] && extra+=(--disable-dev-shm-usage)
+        add_dis="AudioServiceOutOfProcess,SitePerProcess"
+      else
+        _filtered=("$@")
+      fi
+      # Software CEF (default): scale Chromium's CPU raster worker pool to the big-core count
+      # (2..4) on the main browser process (no --type=*) so renderer children rasterize SteamOS
+      # Home tiles across all performance cores instead of 1-2 default threads.
+      if [ "$gpu" = 0 ] && [ "${LUNET_STEAM_NO_SW_RASTER_THREADS:-}" != 1 ]; then
+        local _m=0 _cnt=0
+        if [ "$_has_type" = 0 ] && [ "$_has_raster" = 0 ]; then
+          case "$mask" in
+            0[xX][0-9a-fA-F]*)
+              case "${mask#0?}" in
+                ''|*[!0-9a-fA-F]*) ;;
+                *) _m=$((mask)) ;;
+              esac ;;
+            [0-9]*)
+              case "$mask" in
+                ''|*[!0-9]*) ;;
+                *) _m=$((mask)) ;;
+              esac ;;
+          esac
+          while [ "$_m" -gt 0 ]; do
+            _cnt=$((_cnt + (_m & 1)))
+            _m=$((_m >> 1))
+          done
+          [ "$_cnt" -le 0 ] && _cnt=4
+          [ "$_cnt" -lt 2 ] && _cnt=2
+          [ "$_cnt" -gt 4 ] && _cnt=4
+          extra+=("--num-raster-threads=$_cnt")
+        fi
+      fi
+      extra+=("${wh_debug[@]}")
+      lunet_chrome_merge_argv "$add_en" "$add_dis" "${_filtered[@]}" "${extra[@]}"
+      exec "${runner[@]}" "${lunet_wh_argv[@]}"
+    }
+    if [ -n "$mask" ] && "$real" "$mask" true 2>/dev/null; then
+      echo "lunet-taskset-shim webhelper mask=$mask (was $1)" >> /run/lunet/webhelper-shim.log 2>/dev/null
+      shift
+      lunet_wh_launch "$mask" "$@"
+    fi
+    echo "lunet-taskset-shim webhelper mask=${mask:-none} unusable, keep $1" >> /run/lunet/webhelper-shim.log 2>/dev/null
+    if "$real" "$1" true 2>/dev/null; then
+      lunet_wh_launch "$1" "${@:2}"
+    fi
+    shift
+    lunet_wh_launch -- "$@"
+    ;;
+esac
+exec "$real" "$@"
+SHIM
+  echo "lunet-steam: browser CPU affinity wrapper installed at $WH_SHIM" || echo "lunet-steam: failed to install browser CPU affinity wrapper"
+else
+  rm -f "$WH_SHIM" "$WH_SHIM.tmp" 2>/dev/null
+  echo "lunet-steam: browser CPU affinity wrapper disabled"
+fi
+# Restore the browser's NSS and NSPR libraries after a rootfs refresh.
+# Opt out: /var/lib/lunet/steam_no_nss_ensure or LUNET_STEAM_NO_NSS_ENSURE=1.
+NSS_STASH=/var/lib/lunet/lib/nss
+NSS_LIBS="libnss3.so libnssutil3.so libsmime3.so libssl3.so libnspr4.so libplc4.so libplds4.so libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so libnssdbm3.so"
+if [ -z "${LUNET_STEAM_NO_NSS_ENSURE:-}" ] && [ ! -f /var/lib/lunet/steam_no_nss_ensure ]; then
+  if [ ! -e /usr/lib/libnss3.so ] && [ -d "$NSS_STASH" ]; then
+    for n in $NSS_LIBS; do
+      if [ -f "$NSS_STASH/$n" ]; then
+        cp -f "$NSS_STASH/$n" "/usr/lib/$n"
+        chmod 755 "/usr/lib/$n" 2>/dev/null || true
+      fi
+    done
+    echo "lunet-steam: restoring browser libraries from $NSS_STASH"
+  else
+    echo "lunet-steam: skipping NSS restore (libnss3 present or cache unavailable)"
+  fi
+fi
+# The browser depends on the desktop accessibility and printing libraries.
+# Restore from stash if rootfs lost them. Opt out: steam_no_atk_cups_ensure or
+# LUNET_STEAM_NO_ATK_CUPS_ENSURE=1.
+ATK_CUPS_STASH=/var/lib/lunet/lib/atk-cups
+if [ -z "${LUNET_STEAM_NO_ATK_CUPS_ENSURE:-}" ] && [ ! -f /var/lib/lunet/steam_no_atk_cups_ensure ]; then
+  if [ ! -e /usr/lib/libatk-bridge-2.0.so.0 ] && [ -d "$ATK_CUPS_STASH" ]; then
+    for n in libatk-bridge-2.0.so.0 libatspi.so.0 libcups.so.2; do
+      if [ -f "$ATK_CUPS_STASH/$n" ]; then
+        cp -f "$ATK_CUPS_STASH/$n" "/usr/lib/$n"
+        chmod 755 "/usr/lib/$n" 2>/dev/null || true
+      fi
+    done
+    echo "lunet-steam: restoring accessibility and printing libraries from $ATK_CUPS_STASH"
+  else
+    echo "lunet-steam: skipping desktop library restore (atk-bridge present or cache unavailable)"
+  fi
+fi
+# steamclient needs the NetworkManager client library, libnm.so.0.
+# Restore from stash if rootfs lost it. Opt out: steam_no_nm_ensure or
+# LUNET_STEAM_NO_NM_ENSURE=1.
+NM_STASH=/var/lib/lunet/lib/nm
+if [ -z "${LUNET_STEAM_NO_NM_ENSURE:-}" ] && [ ! -f /var/lib/lunet/steam_no_nm_ensure ]; then
+  if [ ! -e /usr/lib/libnm.so.0 ] && [ -d "$NM_STASH" ]; then
+    if [ -f "$NM_STASH/libnm.so.0" ]; then
+      cp -f "$NM_STASH/libnm.so.0" /usr/lib/libnm.so.0
+      chmod 755 /usr/lib/libnm.so.0 2>/dev/null || true
+      echo "lunet-steam: restoring libnm from $NM_STASH"
+    fi
+  else
+    echo "lunet-steam: skipping libnm restore (libnm present or cache unavailable)"
+  fi
+fi
+# Steam can finish verification and exit before the UI starts, even without its
+# usual restart code (42). Check only the latest startup before retrying with
+# the same arguments. All restarts share a three-attempt limit.
+HANDOFF_OPT_OUT=/var/lib/lunet/steam_no_post_verify_handoff
+BOOTSTRAP_LOG=$S/logs/bootstrap_log.txt
+CONSOLE_LOG=$S/logs/console_log.txt
+HANDOFF_LOG=/run/lunet/post-verify-handoff.log
+HANDOFF_BLOCK=/run/lunet/handoff-last-startup.txt
+# Capture the client's output and the gap between verification and exit. Opt out:
+#   /var/lib/lunet/steam_no_stderr_full or LUNET_STEAM_NO_STDERR_FULL=1
+STDERR_FULL=/run/lunet/steam-stderr-full.log
+POST_VERIFY_GAP=/run/lunet/post-verify-gap.txt
+handoff_log() { mkdir -p /run/lunet; echo "$*" >> "$HANDOFF_LOG"; }
+# Search in batches to keep large updates intact without reading multi-megabyte
+# logs line by line in Bash on every restart.
+last_startup_block() {
+  local f="$1" needle='Startup - updater' line=0 n=0 j LC_ALL=C
+  local -a batch
+  [ -f "$f" ] || return 0
+  while mapfile -t -n 512 batch && ((${#batch[@]})); do
+    if [[ "${batch[*]}" == *"$needle"* ]]; then
+      for ((j=${#batch[@]}-1; j>=0; j--)); do
+        if [[ "${batch[j]}" == *"$needle"* ]]; then
+          line=$((n + j + 1))
+          break
+        fi
+      done
+    fi
+    n=$((n + ${#batch[@]}))
+  done < "$f"
+  [ "$line" -gt 0 ] || return 0
+  tail -n +"$line" "$f" >> "$HANDOFF_BLOCK"
+}
+block_has() {
+  local needle="$1" L
+  [ -f "$HANDOFF_BLOCK" ] || return 1
+  while IFS= read -r L || [ -n "$L" ]; do
+    case "$L" in *"$needle"*) return 0 ;; esac
+  done < "$HANDOFF_BLOCK"
+  return 1
+}
+capture_post_verify_gap() {
+  # Append last Startup..EOF bootstrap/console block tagged by attempt into POST_VERIFY_GAP.
+  # Pure bash (no grep). Complements STDERR_FULL for harvest when UI FAILURE_TAIL truncates.
+  local attempt="$1" rc="$2" L
+  mkdir -p /run/lunet
+  {
+    echo "===== post-verify-gap attempt=$attempt rc=$rc ====="
+    if [ -f "$HANDOFF_BLOCK" ]; then
+      while IFS= read -r L || [ -n "$L" ]; do printf '%s\n' "$L"; done < "$HANDOFF_BLOCK"
+    else
+      echo "(no HANDOFF_BLOCK)"
+    fi
+    echo "===== end gap attempt=$attempt ====="
+  } >> "$POST_VERIFY_GAP"
+}
+should_post_verify_handoff() {
+  if [ -n "${LUNET_STEAM_NO_POST_VERIFY_HANDOFF:-}" ]; then handoff_log "skip env-opt-out"; return 1; fi
+  if [ -f "$HANDOFF_OPT_OUT" ]; then handoff_log "skip file-opt-out"; return 1; fi
+  # A client that had a running UI did not exit in the verification gap. The
+  # console log need not have a Startup header, so its block alone is insufficient.
+  if [ "$webhelper_started" = 1 ]; then handoff_log "skip webhelper-ran"; return 1; fi
+  handoff_log "block_bytes=$(wc -c < "$HANDOFF_BLOCK" 2>/dev/null | tr -d '[:space:]')"
+  if ! block_has 'Verification complete' && ! block_has 'Update complete'; then
+    handoff_log "skip no-verify-complete"
+    return 1
+  fi
+  if block_has 'FatalError'; then handoff_log "skip FatalError"; return 1; fi
+  if block_has 'steamwebhelper' || block_has 'Steamwebhelper' || block_has 'steamWebHelper'; then
+    handoff_log "skip saw-steamwebhelper"
+    return 1
+  fi
+  # Stale bootstrap/console from a prior session can say Verification complete
+  # even when this run never started Steam (e.g. gamescope backend death).
+  # No grep(1) in the guest rootfs (see above): `! grep` was always true there, so this skipped
+  # every handoff. Look at the last 1 MiB only (the startup line is near the attempt's start).
+  if [ -f "$STDERR_FULL" ] && ! case "$(tail -c 1048576 "$STDERR_FULL" 2>/dev/null)" in *"Steam Client launched"*) true ;; *) false ;; esac; then
+    handoff_log "skip steam-not-started"
+    return 1
+  fi
+  handoff_log "trigger verify-ok-no-webhelper"
+  return 0
+}
+# Record crashes and return the signal status (e.g. 139 for SIGSEGV) so Android
+# can report steam_client_crashed. Only the first launch after an update can retry.
+# Opt out of the restart: LUNET_STEAM_NO_CRASH_RESTART=1 or /var/lib/lunet/steam_no_crash_restart.
+# The restart is narrow: the previous attempt ended rc=42 *and* this run's output says the client
+# installed an update, the signal is a crash signal (not KILL/TERM/HUP from outside), it happens
+# at most once, and only within STEAM_CRASH_RESTART_MAX_S of script start so the restarted
+# client still has most of the app's 180 s first-usable-present budget (that clock is not reset).
+STEAM_CRASH_RESTART_MAX_S=120
+STEAM_CRASH_MARKER=/run/lunet/steam-crash.marker
+STEAM_CRASH_LOGS=/run/lunet/steam-crash-logs
+steam_crash_record() {
+  local attempt="$1" rc="$2" sig="$3" prev="$4" ver='' L
+  if [ -f "$STDERR_FULL" ]; then
+    while IFS= read -r L; do
+      case "$L" in *"appid(steam)/version("*) ver=${L##*appid(steam)/version(}; ver=${ver%%)*} ;; esac
+    done < <(tail -n 400 "$STDERR_FULL" 2>/dev/null)
+  fi
+  mkdir -p "$STEAM_CRASH_LOGS"
+  echo "steam-crash attempt=$attempt rc=$rc signal=$sig client_version=${ver:-unknown} prev_rc=${prev:-none} minidump=unsupported_under_proot" >> "$STEAM_CRASH_MARKER"
+  # Allowlist only: connection/content/config logs can carry account ids, never copy those.
+  for L in bootstrap_log.txt console_log.txt cef_log.txt webhelper.txt stderr.txt; do
+    [ -f "$S/logs/$L" ] && tail -n 300 "$S/logs/$L" > "$STEAM_CRASH_LOGS/$L" 2>/dev/null
+  done
+  ls -la /tmp/dumps > "$STEAM_CRASH_LOGS/tmp-dumps.ls" 2>&1
+  ls -la "$S/package" > "$STEAM_CRASH_LOGS/package.ls" 2>&1
+  cat /proc/sys/kernel/core_pattern > "$STEAM_CRASH_LOGS/core_pattern" 2>&1
+  echo "lunet-steam: client crashed attempt=$attempt rc=$rc signal=$sig version=${ver:-unknown}"
+}
+# Whether the attempt that just returned rc=42 installed a client update in this run (STDERR_FULL
+# is truncated at script start; without it, the bootstrap/console startup block).
+steam_update_seen() {
+  if [ -s "$STDERR_FULL" ]; then
+    case "$(tail -c 262144 "$STDERR_FULL" 2>/dev/null)" in *"Update complete"*) return 0 ;; esac
+  fi
+  block_has 'Update complete'
+}
+prev_rc=
+prev_updated=0
+CRASH_RESTARTED=0
+mkdir -p /run/lunet
+rm -f "$STEAM_CRASH_MARKER"
+# The launch argument and the runtime mailbox use the same closed set of client requests.
+# The latter uses Steam's single-instance hand-off after the user has logged in.
+OPEN_URI=/run/lunet/steam-open.uri
+OPEN_READY=/run/lunet/steam-open.ready
+lunet_steam_request_allowed() {
+  local uri="$1" id LC_ALL=C
+  case "$uri" in
+    steam://open/downloads) return 0 ;;
+    steam://install/*)
+      id=${uri#steam://install/}
+      [[ "$id" =~ ^[1-9][0-9]{0,9}$ ]] && (( 10#$id <= 4294967295 ))
+      ;;
+    steam://controllerconfig/*)
+      [[ "$uri" =~ ^steam://controllerconfig/([1-9][0-9]{0,9})/([1-9][0-9]{0,19})$ ]] || return 1
+      id=${BASH_REMATCH[2]}
+      (( 10#${BASH_REMATCH[1]} <= 4294967295 )) && { (( ${#id} < 20 )) || [[ "$id" < 18446744073709551616 ]]; }
+      ;;
+    steam://rungameid/*)
+      id=${uri#steam://rungameid/}
+      [[ "$id" =~ ^[1-9][0-9]{0,19}$ ]] && { (( ${#id} < 20 )) || [[ "$id" < 18446744073709551616 ]]; }
+      ;;
+    *) return 1 ;;
+  esac
+}
+lunet_app_fully_installed() {
+  local appid="$1" manifest="$S/steamapps/appmanifest_${1}.acf" line flags=""
+  [ -f "$manifest" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *'"StateFlags"'*)
+        flags=${line##*\"StateFlags\"}
+        flags=${flags//[^0-9]/}
+        [ "$flags" = 4 ] && return 0
+        return 1
+        ;;
+    esac
+  done < "$manifest" 2>/dev/null
+  return 1
+}
+lunet_game_installed() {
+  # Android checked the selected library, including mapped subfolders and
+  # installed games with updates pending. Standalone launches have only the main library.
+  [[ "${LUNET_STEAM_INSTALLED_GAME:-}" == "$1" ]] || lunet_app_fully_installed "$1"
+}
+lunet_arm64_runtime_ready() {
+  local python found=
+  lunet_app_fully_installed 4185400 || return 1
+  for python in "$S/steamapps/common/SteamLinuxRuntime_4-arm64"/steamrt4_platform_*/files/bin/python3.13; do
+    [[ -f "$python" && -s "$python" && -x "$python" ]] || continue
+    # lunet-proton needs exactly one installed platform. Steam may briefly
+    # leave both trees in place while switching builds.
+    [[ -z "$found" ]] || return 1
+    found=1
+  done
+  [[ -n "$found" ]]
+}
+lunet_arm64_probe_finished() {
+  local log="$S/logs/shader_log.txt" offset="$1" fresh
+  [ -f "$log" ] || return 1
+  fresh=$(tail -c +"$((offset + 1))" "$log" 2>/dev/null) || return 1
+  # Only a completed probe counts. Steam logs the D3D12 directory on
+  # success, or the query's exit code if the runtime was being updated.
+  case "$fresh" in
+    *"base directory: /opt/steam/shader_cache_temp_dir_d3d12_64/fozpipelinesv"*|\
+    *"YieldingRunTestProgram: process exit code "*"/proton-lunet-arm64'/lunet-proton run "*"/d3ddriverquery64.exe -d3d12"*) return 0 ;;
+  esac
+  return 1
+}
+lunet_steam_launch_request() {
+  LAUNCH_PASSTHROUGH_ARGS=()
+  DEFERRED_STEAM_URI=
+  WAIT_LUNET_PROTON=
+  [ "$#" -gt 0 ] || return 0
+  [ "$#" -eq 1 ] && lunet_steam_request_allowed "$1" || return 1
+  if [ -n "${LUNET_STEAM_NO_DEFER_URI:-}" ]; then
+    LAUNCH_PASSTHROUGH_ARGS=("$1")
+  elif [[ "$1" == steam://rungameid/* && "${LUNET_STEAM_COMPAT_TOOL:-}" == proton-lunet-mobile-arm64 ]]; then
+    # The mobile tool has its own Wine, Python and media stack. Do not wait
+    # for Valve depots. Only the two titles affected by concurrent D3D probes
+    # need a byte offset for the launcher's bounded wait.
+    unset LUNET_STEAM_SHADER_BASE
+    case "${1#steam://rungameid/}" in
+      3478050|4148240)
+        LUNET_STEAM_SHADER_BASE=0
+        if [[ -f "$S/logs/shader_log.txt" ]]; then
+          LUNET_STEAM_SHADER_BASE=$(wc -c < "$S/logs/shader_log.txt" 2>/dev/null | tr -d '[:space:]')
+        fi
+        export LUNET_STEAM_SHADER_BASE
+        ;;
+    esac
+    if [[ -n "${LUNET_VFS_ROOTFS:-}" ]] && lunet_game_installed "${1#steam://rungameid/}"; then
+      LAUNCH_PASSTHROUGH_ARGS=("$1")
+    else
+      WAIT_LUNET_PROTON=mobile
+      DEFERRED_STEAM_URI="$1"
+    fi
+  elif [[ "$1" == steam://rungameid/* && "${LUNET_STEAM_COMPAT_TOOL:-}" == proton-lunet-arm64 ]]; then
+    # In NativeDirect the second instance can write steam.pipe without the
+    # primary client executing the URI. Let the primary own a ready launch.
+    # PRoot still needs to serialize Steam's shader probe and Wine startup.
+    if [[ -n "${LUNET_VFS_ROOTFS:-}" ]] && lunet_game_installed "${1#steam://rungameid/}" &&
+       lunet_app_fully_installed 4628740 && lunet_arm64_runtime_ready; then
+      LAUNCH_PASSTHROUGH_ARGS=("$1")
+    else
+      WAIT_LUNET_PROTON=1
+      DEFERRED_STEAM_URI="$1"
+    fi
+  elif [[ "$1" == steam://rungameid/* ]] && lunet_game_installed "${1#steam://rungameid/}"; then
+    # Keep the original command line for other installed games. Steam's
+    # second-instance forwarding can silently drop requests on Android.
+    LAUNCH_PASSTHROUGH_ARGS=("$1")
+  else
+    DEFERRED_STEAM_URI="$1"
+  fi
+}
+lunet_forward_request() {
+  local uri= LC_ALL=C
+  # Accept one URI with an optional trailing newline. Reject a NUL, excess bytes
+  # and multiple lines instead of forwarding an otherwise valid prefix.
+  if IFS= read -r -n 64 -d '' uri < "$OPEN_URI"; then uri=; fi
+  rm -f "$OPEN_URI"
+  uri=${uri%$'\n'}
+  if lunet_steam_request_allowed "$uri"; then
+    echo "lunet-steam: forward $uri"
+    "$S/steamrtarm64/steam" "$uri" >/dev/null 2>&1 &
+  else
+    echo "lunet-steam: open request ignored"
+  fi
+}
+lunet_open_watch() {
+  while :; do
+    if [ -f "$OPEN_URI" ]; then lunet_forward_request; fi
+    lunet_sleep 1
+  done
+}
+lunet_defer_uri_after_logon() {
+  local uri="$1" base="$2" login_base="$3" waited=0 timeout=60
+  local ui_base="${4:-0}" ui_log="$S/logs/webhelper_js.txt" ui_wait=0
+  # Client setup can include an updater restart and interactive sign-in. Only
+  # observe markers appended since this request, including Steam UI's login state.
+  [[ "$uri" == steam://rungameid/* && -z "$WAIT_LUNET_PROTON" ]] || timeout=180
+  while [ "$waited" -lt "$timeout" ]; do
+    if { [ -f "$S/logs/steamui_login.txt" ] &&
+         [[ $(tail -c +"$((login_base + 1))" "$S/logs/steamui_login.txt" 2>/dev/null) == *"SetLoginState: Success - OK"* ]]; } ||
+       { [ -z "$WAIT_LUNET_PROTON" ] && [ -f "$CONSOLE_LOG" ] &&
+         [[ $(tail -c +"$((base + 1))" "$CONSOLE_LOG" 2>/dev/null) == *"roaming config store loaded successfully"* ]]; }; then
+      if [ -n "$WAIT_LUNET_PROTON" ]; then
+        # Roaming config can load before the library and controller UI.
+        # Start the bounded UI wait only after a fresh login.
+        while [ "$ui_wait" -lt 45 ]; do
+          if [ -f "$ui_log" ] && [[ $(tail -c +"$((ui_base + 1))" "$ui_log" 2>/dev/null) == *"async ControllerConfigInterstitialStore"* ]]; then
+            break
+          fi
+          lunet_sleep 1
+          ui_wait=$((ui_wait + 1))
+        done
+        # A second wineserver in compatdata/0 alongside the game's own
+        # server can exceed Android's child process budget. Steam can
+        # start this probe a minute after login. Allow for cached probes
+        # and client versions that don't emit a completion line.
+        while [[ "$WAIT_LUNET_PROTON" == 1 && "$ui_wait" -lt 120 ]] && ! lunet_arm64_probe_finished "${5:-0}"; do
+          lunet_sleep 2
+          ui_wait=$((ui_wait + 2))
+        done
+      fi
+      lunet_sleep 2
+      # Steam may unmount and reinstall the ARM64 depot at logon. Check
+      # readiness immediately before dispatch, including on first install.
+      if [[ "$WAIT_LUNET_PROTON" == 1 ]]; then
+        local runtime_wait=0
+        until lunet_arm64_runtime_ready; do
+          if [ "$runtime_wait" -ge 300 ]; then
+            echo "lunet-steam: ARM64 runtime update still pending: $uri" >&2
+            return 1
+          fi
+          lunet_sleep 2
+          runtime_wait=$((runtime_wait + 2))
+        done
+      fi
+      if printf '%s\n' "$uri" > "${OPEN_URI}.tmp" && mv -f "${OPEN_URI}.tmp" "$OPEN_URI"; then
+        echo "lunet-steam: deferred uri dispatched after logon: $uri"
+        return 0
+      fi
+      echo "lunet-steam: failed to queue deferred request" >&2
+      return 1
+    fi
+    lunet_sleep 1
+    waited=$((waited + 1))
+  done
+  echo "lunet-steam: deferred uri logon wait timed out: $uri"
+}
+if ! lunet_steam_launch_request "$@"; then
+  echo "lunet-steam: invalid client request" >&2
+  exit 2
+fi
+unset LUNET_STEAM_COMPAT_TOOL LUNET_STEAM_INSTALLED_GAME
+rm -f "$OPEN_READY" "$OPEN_URI" "${OPEN_URI}.tmp"
+lunet_open_watch &
+OPEN_WATCH_PID=$!
+DEFER_URI_PID=
+trap 'kill "${DEFER_URI_PID:-}" "$OPEN_WATCH_PID" "${LUNET_SLEEP_CP_PID:-}" "${SYS_DBUS_PID:-}" "${XW_PID:-}" 2>/dev/null; rm -f /run/dbus/pid.lunet "${OPEN_URI}.tmp"; rm -f "$OPEN_READY" "$OPEN_URI"' EXIT
+if [ -n "$DEFERRED_STEAM_URI" ]; then
+  _log_base=0
+  _login_base=0
+  _ui_base=0
+  _shader_base=0
+  if [[ -n "$WAIT_LUNET_PROTON" && -f "$S/logs/shader_log.txt" ]]; then
+    _shader_base=$(wc -c < "$S/logs/shader_log.txt" 2>/dev/null | tr -d '[:space:]')
+  fi
+  if [[ -n "$WAIT_LUNET_PROTON" && -f "$S/logs/webhelper_js.txt" ]]; then
+    _ui_base=$(wc -c < "$S/logs/webhelper_js.txt" 2>/dev/null | tr -d '[:space:]')
+  fi
+  [ -f "$CONSOLE_LOG" ] && _log_base=$(wc -c < "$CONSOLE_LOG" 2>/dev/null | tr -d '[:space:]')
+  [ -f "$S/logs/steamui_login.txt" ] && _login_base=$(wc -c < "$S/logs/steamui_login.txt" 2>/dev/null | tr -d '[:space:]')
+  # Keep the mailbox private until the deferred launch has finished publishing its request.
+  (
+    lunet_defer_uri_after_logon "$DEFERRED_STEAM_URI" "${_log_base:-0}" "${_login_base:-0}" "${_ui_base:-0}" "${_shader_base:-0}" || :
+    echo "pid=$OPEN_WATCH_PID" > "$OPEN_READY"
+  ) &
+  DEFER_URI_PID=$!
+else
+  echo "pid=$OPEN_WATCH_PID" > "$OPEN_READY"
+fi
+if [ -z "${LUNET_STEAM_NO_STDERR_FULL:-}" ] && [ ! -f /var/lib/lunet/steam_no_stderr_full ]; then
+  : > "$STDERR_FULL"
+  : > "$POST_VERIFY_GAP"
+  handoff_log "stderr_full=$STDERR_FULL gap=$POST_VERIFY_GAP"
+else
+  handoff_log "stderr_full=OFF"
+fi
+# Cap STDERR_FULL at 32 MiB (configurable via LUNET_STEAM_STDERR_MAX) so long play sessions
+# cannot fill Android app storage while preserving the full startup/crash tail.
+STDERR_FULL_MAX="${LUNET_STEAM_STDERR_MAX:-33554432}"
+case "$STDERR_FULL_MAX" in ''|*[!0-9]*) STDERR_FULL_MAX=33554432 ;; esac
+lunet_run_stderr_capped() {
+  local _used=0 _room=0
+  [ -f "$STDERR_FULL" ] && _used=$(wc -c < "$STDERR_FULL" 2>/dev/null | tr -d '[:space:]')
+  case "$_used" in ''|*[!0-9]*) _used=0 ;; esac
+  _room=$((STDERR_FULL_MAX - _used))
+  if [ "$_room" -gt 0 ] && command -v head >/dev/null 2>&1 && command -v cat >/dev/null 2>&1; then
+    "$@" > >(head -c "$_room" >> "$STDERR_FULL"; cat > /dev/null) 2>&1
+    return $?
+  elif [ "$_room" -le 0 ]; then
+    "$@" >/dev/null 2>&1
+    return $?
+  fi
+  "$@" >>"$STDERR_FULL" 2>&1
+}
+for i in 1 2 3; do
+  # Use the attempt's own marker, never a webhelper log left by an earlier run.
+  : > "$HANDOFF_BLOCK"
+  if [ -z "${LUNET_STEAM_NO_STDERR_FULL:-}" ] && [ ! -f /var/lib/lunet/steam_no_stderr_full ]; then
+    echo "===== lunet-steam attempt=$i begin =====" >> "$STDERR_FULL"
+    if [ "$LUNET_STEAM_GS" = 1 ]; then
+      lunet_run_stderr_capped gamescope --backend wayland -W "$BL_WIDTH" -H "$BL_HEIGHT" -w "$BL_WIDTH" -h "$BL_HEIGHT" -r "$BL_REFRESH" -e -- \
+        "${STEAM_EXEC[@]}" $S/steamrtarm64/steam -no-cef-sandbox -nocrashmonitor "${ARGS[@]}" "${LAUNCH_PASSTHROUGH_ARGS[@]}"; rc=$?
+    else
+      lunet_run_stderr_capped "${STEAM_EXEC[@]}" $S/steamrtarm64/steam -no-cef-sandbox -nocrashmonitor "${ARGS[@]}" "${LAUNCH_PASSTHROUGH_ARGS[@]}"; rc=$?
+    fi
+    echo "===== lunet-steam attempt=$i end rc=$rc =====" >> "$STDERR_FULL"
+  else
+    if [ "$LUNET_STEAM_GS" = 1 ]; then
+      gamescope --backend wayland -W "$BL_WIDTH" -H "$BL_HEIGHT" -w "$BL_WIDTH" -h "$BL_HEIGHT" -r "$BL_REFRESH" -e -- \
+        "${STEAM_EXEC[@]}" $S/steamrtarm64/steam -no-cef-sandbox -nocrashmonitor "${ARGS[@]}" "${LAUNCH_PASSTHROUGH_ARGS[@]}"; rc=$?
+    else
+      "${STEAM_EXEC[@]}" $S/steamrtarm64/steam -no-cef-sandbox -nocrashmonitor "${ARGS[@]}" "${LAUNCH_PASSTHROUGH_ARGS[@]}"; rc=$?
+    fi
+  fi
+  echo "lunet-steam: steam exited rc=$rc"
+  cef_gpu_check
+  # A readable DRM node does not guarantee gamescope can start its Vulkan backend.
+  # After a nonzero exit, retry directly on Xwayland and keep it for later attempts.
+  if [ "$LUNET_STEAM_GS" = 1 ] && [ "$rc" != 0 ]; then
+    echo "lunet-steam: gamescope exited rc=$rc, retrying on Xwayland"
+    LUNET_STEAM_GS=0
+    echo "cut-n-gamescope-r0 mode=sofa-xbridge reason=gamescope-backend-failed" >/run/lunet/cut-n-gamescope-r0.marker
+    start_xwayland || true
+    lunet_steam_gl
+    echo "===== lunet-steam attempt=$i Xwayland retry begin =====" >> "$STDERR_FULL"
+    lunet_run_stderr_capped "${STEAM_EXEC[@]}" $S/steamrtarm64/steam -no-cef-sandbox -nocrashmonitor "${ARGS[@]}" "${LAUNCH_PASSTHROUGH_ARGS[@]}"; rc=$?
+    echo "===== lunet-steam attempt=$i Xwayland retry end rc=$rc =====" >> "$STDERR_FULL"
+    echo "lunet-steam: Steam on Xwayland exited rc=$rc"
+  fi
+  # Always refresh HANDOFF_BLOCK then snapshot Verify->exit gap for harvest (even if handoff skips).
+  webhelper_started=0
+  if [ "$S/logs/webhelper.txt" -nt "$HANDOFF_BLOCK" ]; then webhelper_started=1; fi
+  last_startup_block "$BOOTSTRAP_LOG"
+  last_startup_block "$CONSOLE_LOG"
+  if [ ! -s "$HANDOFF_BLOCK" ] && [ -f "$BOOTSTRAP_LOG" ]; then
+    tail -n 150 "$BOOTSTRAP_LOG" >> "$HANDOFF_BLOCK" 2>/dev/null || true
+    handoff_log "fallback last150"
+  fi
+  if [ -z "${LUNET_STEAM_NO_STDERR_FULL:-}" ] && [ ! -f /var/lib/lunet/steam_no_stderr_full ]; then
+    capture_post_verify_gap "$i" "$rc"
+  fi
+  if [ "$rc" = 42 ]; then
+    echo "lunet-steam: restart by request (rc=42) attempt=$i"; handoff_log "rc42 attempt=$i"
+    prev_rc=$rc; prev_updated=0
+    steam_update_seen && prev_updated=1
+    continue
+  fi
+  sig=
+  case "$rc" in 129|13[0-9]|14[0-9]|15[0-9]) sig=$((rc - 128)) ;; esac
+  if [ -n "$sig" ]; then
+    steam_crash_record "$i" "$rc" "$sig" "$prev_rc"
+    crash_sig=0
+    case "$sig" in 4|5|6|7|8|11) crash_sig=1 ;; esac
+    if [ "$prev_rc" = 42 ] && [ "$prev_updated" = 1 ] && [ "$crash_sig" = 1 ] \
+      && [ "$CRASH_RESTARTED" = 0 ] && [ "$i" -lt 3 ] && [ "$SECONDS" -lt "$STEAM_CRASH_RESTART_MAX_S" ] \
+      && [ -z "${LUNET_STEAM_NO_CRASH_RESTART:-}" ] && [ ! -f /var/lib/lunet/steam_no_crash_restart ]; then
+      CRASH_RESTARTED=1; prev_rc=$rc; prev_updated=0
+      echo "lunet-steam: crash right after an update; one restart attempt=$i"; handoff_log "crash-restart attempt=$i rc=$rc sig=$sig"
+      continue
+    fi
+    # A crash is never a post-verify handoff: report it (exit 128+n) instead of re-exec.
+    handoff_log "crash-exit attempt=$i rc=$rc sig=$sig t=${SECONDS}s"
+    exit "$rc"
+  fi
+  if should_post_verify_handoff; then
+    echo "lunet-steam: post-verify handoff re-exec (no steamwebhelper) attempt=$i"
+    handoff_log "re-exec attempt=$i rc=$rc"
+    prev_rc=$rc; prev_updated=0
+    continue
+  fi
+  exit "$rc"
+done
+echo "lunet-steam: attempts exhausted rc=${rc:-1}"
+exit "${rc:-1}"

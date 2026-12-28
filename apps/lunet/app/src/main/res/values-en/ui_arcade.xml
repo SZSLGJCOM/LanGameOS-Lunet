@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_ui_menu">Arcade menu</string>
+    <string name="arcade_ui_waiting">LAN · Syncing</string>
+    <string name="arcade_ui_playing">LAN · In play</string>
+    <string name="arcade_ui_local">Local arcade · Playing</string>
+    <string name="arcade_ui_pause_menu">Pause menu</string>
+    <string name="arcade_ui_pause_hint">Pause the match or adjust touch controls</string>
+    <string name="arcade_ui_pause_local">Save or load progress and adjust touch controls</string>
+    <string name="arcade_ui_shrink">Shrink display</string>
+    <string name="arcade_ui_expand">Expand display</string>
+    <string name="arcade_ui_shrink_hint">Keep video clear of the side controls</string>
+    <string name="arcade_ui_expand_hint">Show touch controls over the video</string>
+    <string name="arcade_ui_save_cover_failed">Could not save the cover</string>
+    <string name="arcade_ui_remove_cover_failed">Could not remove the custom cover</string>
+    <string name="arcade_ui_library_error">Cannot read the arcade library</string>
+    <string name="arcade_ui_invalid_archive">Choose a complete ZIP, LGARC or firmware file. File names cannot contain paths.</string>
+    <string name="arcade_ui_conflict">A file with this name has different contents. The original was kept.</string>
+    <string name="arcade_ui_game_error">Cannot read game information</string>
+    <string name="arcade_ui_too_large">File too large. Limit:\u0020</string>
+    <string name="arcade_ui_empty_file">Empty file</string>
+    <string name="arcade_ui_up">Up</string>
+    <string name="arcade_ui_down">Down</string>
+    <string name="arcade_ui_left">Left</string>
+    <string name="arcade_ui_right">Right</string>
+    <string name="arcade_ui_chord">Combo %1$s</string>
+    <string name="arcade_ui_chord_label">Combo %1$s</string>
+    <string name="arcade_ui_chord_description">Combo %1$s, hold %2$s with one finger</string>
+    <string name="arcade_ui_cover_hint">\u0020· X Cover</string>
+    <string name="arcade_ui_cover_help">Hold a game card or press X to choose a cover on your phone, change it or restore automatic artwork.</string>
+    <string name="arcade_ui_cover_unchanged">Cover unchanged</string>
+    <string name="arcade_ui_cover_fallback">No matching cover found. Using automatic artwork.</string>
+    <string name="arcade_ui_cover_pick">Choose cover from phone</string>
+    <string name="arcade_ui_cover_failed">Cannot read this image. Try another one.</string>
+    <string name="arcade_ui_cover_auto">Restore automatic cover</string>
+    <string name="arcade_ui_cover_clear_failed">Could not remove the custom cover. Try again later.</string>
+    <string name="arcade_ui_cover_fetch">Refresh cover</string>
+    <string name="arcade_ui_cover_network">Could not fetch the cover. Check your connection or choose an image from your phone.</string>
+</resources>

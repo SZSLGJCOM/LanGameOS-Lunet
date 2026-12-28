@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stream_auto_codec">Auto codec</string>
+    <string name="stream_auto_color">Auto color</string>
+    <string name="stream_quality">Stream quality</string>
+    <string name="stream_defaults_hint">New PCs use these settings by default.</string>
+    <string name="stream_saved_per_host">Quality settings are saved for each PC. Changing them may briefly reconnect the stream.</string>
+    <string name="stream_presets">Presets</string>
+    <string name="stream_resolution">Resolution</string>
+    <string name="stream_frame_rate">Frame rate</string>
+    <string name="stream_bitrate_limit">Bitrate limit</string>
+    <string name="stream_codec">Codec</string>
+    <string name="stream_color">Color format</string>
+    <string name="stream_presets_hint">Sharp and Ultra favor resolution. High FPS favors frame rate. Codec and color are selected automatically.</string>
+    <string name="stream_resolution_limit">Resolution limit</string>
+    <string name="stream_fps_limit">Frame rate limit</string>
+    <string name="stream_fps_hint">High frame rates require support on both devices and use more power and data.</string>
+    <string name="stream_bitrate_hint">Higher bitrates preserve more detail. Leave some network capacity free to avoid stutter.</string>
+    <string name="stream_codec_hint">Auto selects a format both devices support. Unavailable options are incompatible with this device or the current color format.</string>
+    <string name="stream_color_hint">HDR10 requires support on both devices. Choosing SDR converts HDR video to SDR.</string>
+    <string name="stream_unsupported_color_codec">This device does not support this codec and color combination. Choose Auto or SDR.</string>
+    <string name="stream_no_supported_modes">No compatible video decoding and display modes are available on this device.</string>
+    <string name="stream_invalid_host_mode">Invalid video mode from the PC.</string>
+    <string name="stream_invalid_color_version">Invalid color profile version from the PC.</string>
+    <string name="stream_invalid_codec">Invalid video codec.</string>
+    <string name="stream_unsupported_negotiated_mode">The current decoder or receiver settings no longer support the agreed quality. Reconnect and confirm the video settings.</string>
+    <string name="stream_preset_smooth">Smooth</string>
+    <string name="stream_preset_balanced">Balanced</string>
+    <string name="stream_preset_sharp">Sharp</string>
+    <string name="stream_preset_fast">High FPS</string>
+    <string name="stream_preset_ultra">Ultra</string>
+</resources>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hud_stream_off">可在播放详情中查看数据</string>
+    <string name="hud_stream_minimal">只显示接收帧率</string>
+    <string name="hud_stream_standard">单行显示接收帧率和所选指标</string>
+    <string name="hud_stream_pro">增加解码耗时、电脑编码帧率和手机显示帧率</string>
+    <string name="hud_top">顶部</string>
+    <string name="hud_bottom">底部</string>
+    <string name="hud_position">位置</string>
+    <string name="hud_small">小</string>
+    <string name="hud_large">大</string>
+    <string name="hud_font_size">字号</string>
+    <string name="hud_metrics">标准与专业模式显示项</string>
+    <string name="hud_stream_hint">网络往返用时越短越好。丢帧只统计近期未能恢复的画面。</string>
+    <string name="hud_gpu_hint">「GPU 估算」仅反映繁忙程度。帧时间图的尖峰表示画面卡顿。</string>
+    <string name="hud_performance_details">性能详情</string>
+    <string name="hud_cpu">应用 CPU</string>
+    <string name="hud_battery_temp">电池</string>
+    <string name="hud_battery">电量</string>
+    <string name="hud_submit">显示提交</string>
+    <string name="hud_frame_cap">限帧</string>
+    <string name="hud_native">原生</string>
+    <string name="hud_interpolated">插帧后</string>
+    <string name="hud_bitrate">码率</string>
+    <string name="hud_loss">丢帧</string>
+    <string name="hud_decode">解码</string>
+    <string name="hud_encode">编码</string>
+    <string name="hud_presented">呈现</string>
+    <string name="hud_clock">频率</string>
+    <string name="hud_temperature">温度</string>
+    <string name="hud_charging">充电</string>
+    <string name="hud_restricted">受限</string>
+    <string name="hud_gpu_estimate">GPU 估算</string>
+    <string name="hud_minimal">极简</string>
+    <string name="hud_pro">专业</string>
+    <string name="hud_graph">帧时间图</string>
+    <string name="hud_system_memory">系统内存</string>
+    <string name="hud_round_trip">网络往返</string>
+    <string name="hud_incoming_bitrate">接收码率</string>
+    <string name="hud_low_fps">\u0020· 1%%低 %1$s</string>
+    <string name="hud_metric_separator">，</string>
+</resources>

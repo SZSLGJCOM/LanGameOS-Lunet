@@ -1,0 +1,65 @@
+0044:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+0044:err:ole:StdMarshalImpl_MarshalInterface Failed to create ifstub, hr 0x80004002
+0044:err:ole:CoMarshalInterface Failed to marshal the interface {6d5140c1-7436-11ce-8034-00aa006009fa}, hr 0x80004002
+0044:err:ole:apartment_get_local_server_stream Failed: 0x80004002
+info:  OpenVR: Failed to locate module
+info:  Found device: Mali-G710 MC10 (panvk 26.2.99)
+info:    Driver   : panvk 26.2.99
+MESA: warning: kbase: KBASE_IOCTL_MEM_ALLOC_EX failed: Inappropriate ioctl for device; trying KBASE_IOCTL_MEM_ALLOC
+adapter "Mali-G710 MC10" vendor 0x13b5 device 0xa8620004
+FPS t=1.0 fps=691.4
+FPS t=2.0 fps=748.5
+FPS t=3.0 fps=733.7
+FPS t=4.0 fps=738.3
+FPS t=5.0 fps=736.2
+FPS t=6.0 fps=736.9
+FPS t=7.0 fps=741.2
+FPS t=8.0 fps=752.5
+FPS t=9.0 fps=733.9
+FPS t=10.0 fps=740.1
+FPS t=11.0 fps=750.9
+FPS t=12.0 fps=736.6
+FPS t=13.0 fps=756.9
+FPS t=14.0 fps=753.4
+FPS t=15.0 fps=754.0
+FPS t=16.0 fps=772.6
+FPS t=17.0 fps=775.5
+FPS t=18.0 fps=742.4
+FPS t=19.0 fps=728.5
+FPS t=20.0 fps=761.3
+FPS t=21.0 fps=736.0
+FPS t=22.0 fps=697.1
+FPS t=23.0 fps=758.2
+FPS t=24.0 fps=759.3
+FPS t=25.0 fps=727.7
+FPS t=26.0 fps=754.9
+FPS t=27.0 fps=749.0
+FPS t=28.0 fps=745.9
+FPS t=29.0 fps=760.7
+FPS t=30.0 fps=735.2
+FPS t=31.0 fps=730.8
+FPS t=32.0 fps=730.2
+FPS t=33.0 fps=736.7
+FPS t=34.0 fps=737.1
+FPS t=35.0 fps=776.5
+FPS t=36.0 fps=792.2
+FPS t=37.0 fps=752.8
+FPS t=38.0 fps=757.8
+FPS t=39.0 fps=742.5
+FPS t=40.0 fps=752.1
+FPS t=41.0 fps=728.5
+FPS t=42.0 fps=747.8
+FPS t=43.0 fps=755.2
+FPS t=44.0 fps=724.7
+FPS t=45.0 fps=730.6
+FPS t=46.0 fps=724.4
+FPS t=47.0 fps=760.8
+FPS t=48.0 fps=750.1
+FPS t=49.0 fps=731.0
+FPS t=50.0 fps=709.3
+FPS t=51.0 fps=695.3
+FPS t=52.0 fps=715.4
+FPS t=53.0 fps=728.4
+FRAMES 40000 seconds 53.975 avg_fps 741.1
+readback pitch 4096 center_bgra=45,67,108,255 corner_bgra=203,124,89,255
+rc=0

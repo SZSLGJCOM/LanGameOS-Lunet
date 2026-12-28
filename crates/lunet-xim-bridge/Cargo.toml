@@ -1,0 +1,29 @@
+[package]
+name = "lunet-xim-bridge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Session-scoped guest XIM string bridge: host identity plus XIM_COMMIT UTF-8"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+x11 = ["dep:xim", "dep:x11rb", "dep:libc"]
+
+[dependencies]
+xim-parser = "0.3"
+xim = { version = "0.5.0", default-features = false, features = ["std", "x11rb-server", "x11rb-client"], optional = true }
+x11rb = { version = "0.13", optional = true }
+libc = { version = "0.2", optional = true }
+
+[[bin]]
+name = "lunet-xim-bridge"
+path = "src/bin/lunet-xim-bridge.rs"
+required-features = ["x11"]

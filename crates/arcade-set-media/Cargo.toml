@@ -1,0 +1,19 @@
+[package]
+name = "arcade-set-media"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Bounded MAME-compatible parent/clone/BIOS/device media resolver for LanGame Arcade"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+arcade-chd-media = { path = "../arcade-chd-media" }
+hex.workspace = true
+serde.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+zip.workspace = true

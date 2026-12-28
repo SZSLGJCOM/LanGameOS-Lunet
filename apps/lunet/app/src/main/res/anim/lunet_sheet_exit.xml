@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Side sheet leaves back toward its edge, faster than it came in. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@interpolator/lunet_ease_in"
+    android:shareInterpolator="true">
+    <translate
+        android:duration="160"
+        android:fromXDelta="0"
+        android:toXDelta="10%" />
+    <alpha
+        android:duration="160"
+        android:fromAlpha="1"
+        android:toAlpha="0" />
+</set>

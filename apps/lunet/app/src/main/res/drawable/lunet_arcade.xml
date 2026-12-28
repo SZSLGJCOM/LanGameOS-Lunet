@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp" android:height="320dp"
+    android:viewportWidth="320" android:viewportHeight="320">
+    <path android:pathData="M0,162a158,158 0,1 0,316 0a158,158 0,1 0,-316 0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="158" android:centerY="162" android:gradientRadius="158"
+                android:startColor="#3DFFFFFF" android:endColor="#00FFFFFF"/>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#80000000" android:pathData="M27,277.5a133,23.5 0,1 0,266 0a133,23.5 0,1 0,-266 0Z"/>
+    <path android:fillColor="#8CFFFFFF" android:pathData="M45,93h2v12h-2Z M284,132h2v12h-2Z M32,229h2v12h-2Z M277,58h2v12h-2Z M57,48h2v12h-2Z"/>
+    <path android:fillColor="#8CFFFFFF" android:pathData="M40,98h12v2h-12Z M279,137h12v2h-12Z M27,234h12v2h-12Z M272,63h12v2h-12Z M52,53h12v2h-12Z"/>
+
+    <!-- Cabinet and coin slots -->
+    <path android:fillColor="#1A1A1A" android:pathData="M80,44 141,20 230,17 265,39 265,267 206,296 76,274 67,210 47,204 47,188 78,160 90,81 80,80Z"/>
+    <path android:fillColor="#747474" android:pathData="M80,44 141,20 230,17 215,30Z"/>
+    <path android:fillColor="#404040" android:pathData="M215,30 230,17 265,39 265,267 206,296 201,222 186,219 186,201 197,165 211,76 215,70Z"/>
+    <path android:fillColor="#202020" android:pathData="M230,36 257,48 257,258 217,278 214,208 201,200Z"/>
+    <path android:fillColor="#E6E6E6" android:pathData="M236,92 219,160 234,154 220,210 252,133 235,140 250,85Z"/>
+    <path android:fillColor="#0C0C0C" android:pathData="M67,210 201,222 206,296 76,274Z"/>
+    <path android:fillColor="#303030" android:pathData="M78,222 193,233 197,282 84,265Z"/>
+    <path android:fillColor="#080808" android:pathData="M109,229 155,234 156,269 112,263Z"/>
+    <path android:fillColor="#B5B5B5"
+        android:pathData="M121,239h6a2,2 0,0 1,2 2v11a2,2 0,0 1,-2 2h-6a2,2 0,0 1,-2 -2v-11a2,2 0,0 1,2 -2Z
+            M139,239h6a2,2 0,0 1,2 2v11a2,2 0,0 1,-2 2h-6a2,2 0,0 1,-2 -2v-11a2,2 0,0 1,2 -2Z"/>
+    <path android:fillColor="#282828" android:pathData="M123,242h2v9h-2Z M141,242h2v9h-2Z"/>
+
+    <!-- Marquee. The nested rotations preserve the tilt of the cabinet face. -->
+    <path android:fillColor="#080808" android:pathData="M80,44 215,30 215,70 80,80Z"/>
+    <group android:name="marquee" android:translateX="88" android:translateY="49"
+        android:rotation="-46.288286" android:scaleX="1.0460120" android:scaleY="0.9560120">
+        <group android:rotation="43.711714">
+            <path android:fillColor="#E6E6E6" android:pathData="M3,0H116a3,3 0,0 1,3 3V22a3,3 0,0 1,-3 3H3a3,3 0,0 1,-3 -3V3a3,3 0,0 1,3 -3Z"/>
+            <path android:fillColor="#747474"
+                android:pathData="M4,21l10,-17h5l-10,17Z M13,21l10,-17h5l-10,17Z M22,21l10,-17h5l-10,17Z M71,21l10,-17h5l-10,17Z
+                    M80,21l10,-17h5l-10,17Z M89,21l10,-17h5l-10,17Z M98,21l10,-17h5l-10,17Z"/>
+            <path android:fillColor="#141414" android:pathData="M40,21 50,4 57,4 51,14 68,14 64,21Z"/>
+        </group>
+    </group>
+
+    <!-- CRT, drawn in its own 112 × 76 coordinates -->
+    <path android:fillColor="#080808" android:pathData="M95,84 207,76 195,163 82,160Z"/>
+    <group android:name="screen" android:translateX="101" android:translateY="90"
+        android:rotation="-45.100733" android:scaleX="0.9578507" android:scaleY="0.7950932">
+        <group android:rotation="48.421801">
+            <clip-path android:pathData="M0,0H112V76H0Z"/>
+            <path android:pathData="M0,0H112V76H0Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="64"
+                        android:startColor="#121212" android:endColor="#A2A2A2"/>
+                </aapt:attr>
+            </path>
+            <path android:fillColor="#CAFFFFFF"
+                android:pathData="M0,0h2v2h-2Z M13,17h2v2h-2Z M19,3h2v2h-2Z M25,20h2v2h-2Z M38,6h2v2h-2Z M44,23h2v2h-2Z M50,9h2v2h-2Z
+                    M56,26h2v2h-2Z M69,12h2v2h-2Z M75,29h2v2h-2Z M81,15h2v2h-2Z M94,1h2v2h-2Z M100,18h2v2h-2Z M106,4h2v2h-2Z"/>
+            <path android:fillColor="#EEEEEE" android:pathData="M47.08,32a19,19 0,1 0,38 0a19,19 0,1 0,-38 0Z"/>
+            <path android:fillColor="#999999" android:pathData="M47.08,33h38v2h-38Z M47.08,38h38v2h-38Z M47.08,43h38v2h-38Z M47.08,48h38v2h-38Z"/>
+            <path android:fillColor="#424242" android:pathData="M0,45 22,23 46,45 54,39 65,48 95,24 112,40 112,76 0,76Z"/>
+            <path android:fillColor="#141414" android:pathData="M0,30 30,54 38,49 49,55 69,55 83,43 87,47 112,29 112,76 0,76Z"/>
+            <path android:fillColor="#141414"
+                android:pathData="M0,47h8V55h-8Z M8,42h8V55h-8Z M16,37h8V55h-8Z M24,43h8V55h-8Z M32,38h8V55h-8Z M40,44h8V55h-8Z
+                    M48,39h8V55h-8Z M56,45h8V55h-8Z M64,40h8V55h-8Z M72,46h8V55h-8Z M80,41h8V55h-8Z M88,47h8V55h-8Z M96,42h8V55h-8Z
+                    M104,37h8V55h-8Z"/>
+            <path android:fillColor="#BCBCBC"
+                android:pathData="M2,49h2v2h-2Z M10,44h2v2h-2Z M18,39h2v2h-2Z M26,45h2v2h-2Z M34,40h2v2h-2Z M42,46h2v2h-2Z
+                    M50,41h2v2h-2Z M58,47h2v2h-2Z M66,42h2v2h-2Z M74,48h2v2h-2Z M82,43h2v2h-2Z M90,49h2v2h-2Z M98,44h2v2h-2Z
+                    M106,39h2v2h-2Z"/>
+            <path android:strokeColor="#E6E6E6" android:strokeWidth="1"
+android:pathData="M41,55L-22,76 M46,55L4,76 M51,55L30,76 M56,55L56,76 M61,55L82,76 M66,55L108,76 M71,55L134,76 M0,55H112
+                        M0,59H112 M0,65H112 M0,74H112"/>
+        </group>
+    </group>
+    <path android:fillColor="#22FFFFFF" android:pathData="M102,90 152,88 109,157 91,157Z"/>
+
+    <!-- Control deck, joystick and buttons -->
+    <path android:fillColor="#666666" android:pathData="M78,160 197,165 186,201 47,188Z"/>
+    <path android:fillColor="#303030" android:pathData="M79,164 192,169 184,196 55,185Z"/>
+    <path android:fillColor="#181818" android:pathData="M47,188 186,201 186,219 47,204Z"/>
+    <path android:fillColor="#E6E6E6" android:pathData="M47,188 186,201 186,205 47,191Z"/>
+    <path android:fillColor="#E6E6E6"
+        android:pathData="M213,30 217,28 217,70 200,166 188,202 188,217 203,220 208,295 204,296 199,224 184,220 184,200 195,164 212,69Z"/>
+    <path android:fillColor="#080808" android:pathData="M76,177.5a16.5,5.5 0,1 0,33 0a16.5,5.5 0,1 0,-33 0Z"/>
+    <path android:fillColor="#C8C8C8" android:pathData="M84,151 90,151 96,177 90,178Z"/>
+    <path android:fillColor="#707070" android:pathData="M74,148a12,12 0,1 0,24 0a12,12 0,1 0,-24 0Z"/>
+    <path android:fillColor="#CECECE" android:pathData="M75,146a10,10 0,1 0,20 0a10,10 0,1 0,-20 0Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M79,142a3,3 0,1 0,6 0a3,3 0,1 0,-6 0Z"/>
+    <path android:fillColor="#080808"
+        android:pathData="M118,186a9.5,5 0,1 0,19 0a9.5,5 0,1 0,-19 0Z M139,184a9.5,5 0,1 0,19 0a9.5,5 0,1 0,-19 0Z
+            M160,182a9.5,5 0,1 0,19 0a9.5,5 0,1 0,-19 0Z"/>
+    <path android:fillColor="#888888" android:pathData="M119,183a8.5,4 0,1 0,17 0a8.5,4 0,1 0,-17 0Z"/>
+    <path android:fillColor="#BBBBBB" android:pathData="M140,181a8.5,4 0,1 0,17 0a8.5,4 0,1 0,-17 0Z"/>
+    <path android:fillColor="#EEEEEE" android:pathData="M161,179a8.5,4 0,1 0,17 0a8.5,4 0,1 0,-17 0Z"/>
+    <path android:fillColor="#99FFFFFF"
+        android:pathData="M122,181a4,1 0,1 0,8 0a4,1 0,1 0,-8 0Z M143,179a4,1 0,1 0,8 0a4,1 0,1 0,-8 0Z M164,177a4,1 0,1 0,8 0a4,1 0,1 0,-8 0Z"/>
+</vector>

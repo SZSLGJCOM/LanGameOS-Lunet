@@ -1,0 +1,98 @@
+Lunet mobile changes for dxvk at b1a1c99ab52b687cf950d62c88bc2fa316b41663.
+Ref: DroidDeck-Proton 11-19.9 DXVK 0002, 0014 and 0018. See README.md.
+
+--- a/src/dxvk/dxvk_device_info.cpp
++++ b/src/dxvk/dxvk_device_info.cpp
+@@ -872,10 +872,11 @@
+
+       ENABLE_FEATURE(vk11, shaderDrawParameters, true),
+-      ENABLE_FEATURE(vk11, storageBuffer16BitAccess, true),
++      // Keep narrow storage optional on GPUs with only 32-bit SSBO accesses.
++      ENABLE_FEATURE(vk11, storageBuffer16BitAccess, false),
+       ENABLE_FEATURE(vk11, storagePushConstant16, false),
+
+       ENABLE_FEATURE(vk12, bufferDeviceAddress, true),
+       ENABLE_FEATURE(vk12, descriptorIndexing, true),
+-      ENABLE_FEATURE(vk12, storageBuffer8BitAccess, true),
++      ENABLE_FEATURE(vk12, storageBuffer8BitAccess, false),
+       ENABLE_FEATURE(vk12, storagePushConstant8, false),
+       ENABLE_FEATURE(vk12, shaderUniformTexelBufferArrayDynamicIndexing, false),
+--- a/src/dxvk/dxvk_presenter.h
++++ b/src/dxvk/dxvk_presenter.h
+@@ -389,4 +389,6 @@
+     void destroyLatencySemaphore();
+
++    VkSemaphore presentSemaphore() const;
++
+     void waitForSwapchainFence(
+             PresenterSync&            sync);
+--- a/src/dxvk/dxvk_presenter.cpp
++++ b/src/dxvk/dxvk_presenter.cpp
+@@ -79,4 +79,11 @@
+
+
++  VkSemaphore Presenter::presentSemaphore() const {
++    // With no present fence, the image returning from the display is
++    // the reuse boundary. Frame slots can wrap in a different order.
++    return m_semaphores.at(m_hasSwapchainMaintenance1 ? m_frameIndex : m_imageIndex).present;
++  }
++
++
+   VkResult Presenter::acquireNextImage(PresenterSync& sync, Rc<DxvkImage>& image) {
+     std::unique_lock lock(m_surfaceMutex);
+@@ -98,13 +105,20 @@
+     updateSwapChain();
+
+-    // Don't acquire if we already did so after present
+-    if (m_acquireStatus == VK_NOT_READY && m_swapchain) {
+-      PresenterSync sync = m_semaphores.at(m_frameIndex);
+-
+-      waitForSwapchainFence(sync);
+-
++    // A Wine window can temporarily have no free buffers. Do not expose a
++    // stale image, rotate frame slots or wait twice on the same reset fence.
++    auto acquire = [this] {
++      auto& slot = m_semaphores.at(m_frameIndex);
++      waitForSwapchainFence(slot);
+       m_acquireStatus = m_vkd->vkAcquireNextImageKHR(m_vkd->device(),
+         m_swapchain, std::numeric_limits<uint64_t>::max(),
+-        sync.acquire, VK_NULL_HANDLE, &m_imageIndex);
++        slot.acquire, VK_NULL_HANDLE, &m_imageIndex);
++      if (m_acquireStatus == VK_TIMEOUT)
++        m_acquireStatus = VK_NOT_READY;
++      return m_acquireStatus;
++    };
++
++    if (m_swapchain && (m_acquireStatus == VK_TIMEOUT || m_acquireStatus == VK_NOT_READY)) {
++      if (acquire() == VK_NOT_READY)
++        return VK_NOT_READY;
+     }
+
+@@ -126,9 +140,6 @@
+         return softError(vr);
+
+-      PresenterSync sync = m_semaphores.at(m_frameIndex);
+-
+-      m_acquireStatus = m_vkd->vkAcquireNextImageKHR(m_vkd->device(),
+-        m_swapchain, std::numeric_limits<uint64_t>::max(),
+-        sync.acquire, VK_NULL_HANDLE, &m_imageIndex);
++      if (acquire() == VK_NOT_READY)
++        return VK_NOT_READY;
+
+       if (m_acquireStatus < 0) {
+@@ -165,4 +176,5 @@
+     // Return relevant Vulkan objects for the acquired image
+     sync = m_semaphores.at(m_frameIndex);
++    sync.present = presentSemaphore();
+     image = m_images.at(m_imageIndex);
+
+@@ -203,7 +215,8 @@
+     regionInfo.pRegions = &region;
+
++    const VkSemaphore present = presentSemaphore();
+     VkPresentInfoKHR info = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+     info.waitSemaphoreCount = 1;
+-    info.pWaitSemaphores    = &currSync.present;
++    info.pWaitSemaphores    = &present;
+     info.swapchainCount     = 1;
+     info.pSwapchains        = &m_swapchain;

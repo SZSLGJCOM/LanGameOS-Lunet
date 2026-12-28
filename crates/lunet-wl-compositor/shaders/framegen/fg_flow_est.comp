@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: MIT
+// Estimate one direction of flow, from coarse to fine. Each workgroup shares a 10x10 reference tile.
+// Combine luma, chroma, gradient and census costs over five support samples.
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uImgA;
+layout(set = 0, binding = 1) uniform sampler2D uImgB;
+layout(set = 0, binding = 2) uniform sampler2D uCoarseFlow;
+layout(set = 0, binding = 3) uniform sampler2D uTemporalFlow;
+layout(set = 0, binding = 4, rg16f) writeonly uniform image2D uFlowOut;
+
+layout(push_constant) uniform FlowEstPC {
+    uvec2 size;
+    vec2 inv_size;
+    vec2 inv_coarse_size;
+    // bit 0: has_coarse, bit 1: has_temporal, bit 2: is_coarsest, bit 3: wide_coarse (L3/L4), bit 4: fine_level (L0)
+    uint flags;
+    float temp_scale;
+} pc;
+
+const vec2 DIAMOND_OFFS[8] = vec2[8](
+    vec2( 1.0,  0.0), vec2(-1.0,  0.0), vec2( 0.0,  1.0), vec2( 0.0, -1.0),
+    vec2( 1.0,  1.0), vec2(-1.0,  1.0), vec2( 1.0, -1.0), vec2(-1.0, -1.0)
+);
+
+const float CENSUS_EPS = 0.010;
+
+shared vec4 s_a[10][10];
+
+float ternary_rank(float diff) {
+    return (diff > CENSUS_EPS) ? 1.0 : ((diff < -CENSUS_EPS) ? -1.0 : 0.0);
+}
+
+// Keep the support samples in scalar variables to avoid dynamic indexing.
+float g_pw1, g_pw2, g_pw3, g_pw4;
+float g_inv_pw_sum;
+float g_inv_pw_nbr_sum;
+float g_amean;
+float g_ar1, g_ar2, g_ar3, g_ar4; // precomputed ternary census ranks of patch A
+vec2 g_uv;
+vec2 g_prior;
+ivec2 g_slid;
+
+void prepare_patch_a() {
+    vec4 a0 = s_a[g_slid.y][g_slid.x];
+    vec4 a1 = s_a[g_slid.y][g_slid.x - 1];
+    vec4 a2 = s_a[g_slid.y][g_slid.x + 1];
+    vec4 a3 = s_a[g_slid.y - 1][g_slid.x];
+    vec4 a4 = s_a[g_slid.y + 1][g_slid.x];
+
+    vec3 d1 = a1.rgb - a0.rgb;
+    vec3 d2 = a2.rgb - a0.rgb;
+    vec3 d3 = a3.rgb - a0.rgb;
+    vec3 d4 = a4.rgb - a0.rgb;
+
+    g_pw1 = 0.12 + 0.88 / (1.0 + dot(d1, d1) * 36.0);
+    g_pw2 = 0.12 + 0.88 / (1.0 + dot(d2, d2) * 36.0);
+    g_pw3 = 0.12 + 0.88 / (1.0 + dot(d3, d3) * 36.0);
+    g_pw4 = 0.12 + 0.88 / (1.0 + dot(d4, d4) * 36.0);
+
+    float nbr_sum = g_pw1 + g_pw2 + g_pw3 + g_pw4;
+    float pw_sum = 1.6 + nbr_sum;
+    g_inv_pw_sum = 1.0 / pw_sum;
+    g_inv_pw_nbr_sum = 1.0 / max(nbr_sum, 1e-4);
+    g_amean = (a0.r * 1.6 + a1.r * g_pw1 + a2.r * g_pw2 + a3.r * g_pw3 + a4.r * g_pw4) * g_inv_pw_sum;
+
+    g_ar1 = ternary_rank(a1.r - a0.r);
+    g_ar2 = ternary_rank(a2.r - a0.r);
+    g_ar3 = ternary_rank(a3.r - a0.r);
+    g_ar4 = ternary_rank(a4.r - a0.r);
+}
+
+float eval_cost(vec2 mv_texels) {
+    vec2 uv_b = g_uv + mv_texels * pc.inv_size;
+    float oob = (uv_b.x < 0.0 || uv_b.x > 1.0 || uv_b.y < 0.0 || uv_b.y > 1.0) ? 0.22 : 0.0;
+
+    vec2 dx = vec2(pc.inv_size.x, 0.0);
+    vec2 dy = vec2(0.0, pc.inv_size.y);
+
+    vec4 a0 = s_a[g_slid.y][g_slid.x];
+    vec4 a1 = s_a[g_slid.y][g_slid.x - 1];
+    vec4 a2 = s_a[g_slid.y][g_slid.x + 1];
+    vec4 a3 = s_a[g_slid.y - 1][g_slid.x];
+    vec4 a4 = s_a[g_slid.y + 1][g_slid.x];
+
+    vec4 b0 = texture(uImgB, clamp(uv_b,      vec2(0.0005), vec2(0.9995)));
+    vec4 b1 = texture(uImgB, clamp(uv_b - dx, vec2(0.0005), vec2(0.9995)));
+    vec4 b2 = texture(uImgB, clamp(uv_b + dx, vec2(0.0005), vec2(0.9995)));
+    vec4 b3 = texture(uImgB, clamp(uv_b - dy, vec2(0.0005), vec2(0.9995)));
+    vec4 b4 = texture(uImgB, clamp(uv_b + dy, vec2(0.0005), vec2(0.9995)));
+
+    float mean_b = (b0.r * 1.6 + b1.r * g_pw1 + b2.r * g_pw2 + b3.r * g_pw3 + b4.r * g_pw4) * g_inv_pw_sum;
+
+    float zsad = 1.6   * abs((a0.r - g_amean) - (b0.r - mean_b))
+               + g_pw1 * abs((a1.r - g_amean) - (b1.r - mean_b))
+               + g_pw2 * abs((a2.r - g_amean) - (b2.r - mean_b))
+               + g_pw3 * abs((a3.r - g_amean) - (b3.r - mean_b))
+               + g_pw4 * abs((a4.r - g_amean) - (b4.r - mean_b));
+
+    vec2 c0 = abs(a0.gb - b0.gb);
+    vec2 c1 = abs(a1.gb - b1.gb);
+    vec2 c2 = abs(a2.gb - b2.gb);
+    vec2 c3 = abs(a3.gb - b3.gb);
+    vec2 c4 = abs(a4.gb - b4.gb);
+    float csad = 1.6   * (c0.x + c0.y)
+               + g_pw1 * (c1.x + c1.y)
+               + g_pw2 * (c2.x + c2.y)
+               + g_pw3 * (c3.x + c3.y)
+               + g_pw4 * (c4.x + c4.y);
+
+    float gsad = 1.6   * abs(a0.a - b0.a)
+               + g_pw1 * abs(a1.a - b1.a)
+               + g_pw2 * abs(a2.a - b2.a)
+               + g_pw3 * abs(a3.a - b3.a)
+               + g_pw4 * abs(a4.a - b4.a);
+
+    float census_err = (g_pw1 * abs(g_ar1 - ternary_rank(b1.r - b0.r))
+                      + g_pw2 * abs(g_ar2 - ternary_rank(b2.r - b0.r))
+                      + g_pw3 * abs(g_ar3 - ternary_rank(b3.r - b0.r))
+                      + g_pw4 * abs(g_ar4 - ternary_rank(b4.r - b0.r))) * 0.5;
+
+    float mean_diff = abs(g_amean - mean_b);
+    vec2 dp = abs(mv_texels - g_prior);
+    float reg = 0.00025 * (abs(mv_texels.x) + abs(mv_texels.y)) + 0.0005 * (dp.x + dp.y);
+
+    return 0.40 * (zsad * g_inv_pw_sum)
+         + 0.24 * (csad * g_inv_pw_sum)
+         + 0.20 * (census_err * g_inv_pw_nbr_sum)
+         + 0.10 * (gsad * g_inv_pw_sum)
+         + 0.06 * mean_diff
+         + reg
+         + oob;
+}
+
+void main() {
+    ivec2 wg_base = ivec2(gl_WorkGroupID.xy) * 8 - ivec2(1);
+    uint tid = gl_LocalInvocationIndex;
+    for (uint idx = tid; idx < 100u; idx += 64u) {
+        int ty = int(idx / 10u);
+        int tx = int(idx % 10u);
+        vec2 suv = clamp((vec2(wg_base + ivec2(tx, ty)) + 0.5) * pc.inv_size, vec2(0.0005), vec2(0.9995));
+        s_a[ty][tx] = texture(uImgA, suv);
+    }
+    barrier();
+
+    uvec2 gid = gl_GlobalInvocationID.xy;
+    if (gid.x >= pc.size.x || gid.y >= pc.size.y) {
+        return;
+    }
+
+    bool has_coarse = (pc.flags & 1u) != 0u;
+    bool has_temporal = (pc.flags & 2u) != 0u;
+    bool is_coarsest = (pc.flags & 4u) != 0u;
+    bool wide_coarse = (pc.flags & 8u) != 0u;
+    bool fine_level = (pc.flags & 16u) != 0u;
+
+    g_slid = ivec2(gl_LocalInvocationID.xy) + ivec2(1);
+    g_uv = (vec2(gid) + 0.5) * pc.inv_size;
+    prepare_patch_a();
+
+    g_prior = has_coarse ? (texture(uCoarseFlow, g_uv).rg * 2.0) : vec2(0.0);
+
+    vec2 best_mv = vec2(0.0);
+    float best_cost = eval_cost(vec2(0.0));
+
+    // Phase 1: Deduplicated multi-proposal spatial + temporal PatchMatch initialization.
+    if (!is_coarsest) {
+        if (has_coarse) {
+            if (dot(g_prior, g_prior) > 0.04) {
+                float c = eval_cost(g_prior);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_mv = g_prior;
+                }
+            }
+            if (best_cost > 0.014) {
+                vec2 cs = pc.inv_coarse_size;
+                vec2 nbr_offs[4] = vec2[4](
+                    vec2( cs.x, 0.0), vec2(-cs.x, 0.0), vec2(0.0,  cs.y), vec2(0.0, -cs.y)
+                );
+                for (int i = 0; i < 4; ++i) {
+                    vec2 cand = texture(uCoarseFlow, clamp(g_uv + nbr_offs[i], vec2(0.0), vec2(1.0))).rg * 2.0;
+                    vec2 d = cand - best_mv;
+                    if (dot(d, d) > 0.09) {
+                        float c = eval_cost(cand);
+                        if (c < best_cost) {
+                            best_cost = c;
+                            best_mv = cand;
+                        }
+                    }
+                }
+            }
+        }
+        if (has_temporal && best_cost > 0.014) {
+            vec2 cand = texture(uTemporalFlow, g_uv).rg * pc.temp_scale;
+            vec2 d = cand - best_mv;
+            if (dot(d, d) > 0.09) {
+                float c = eval_cost(cand);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_mv = cand;
+                }
+            }
+        }
+        // High-residual cardinal +-2 coarse rescue (prevents static HUD from poisoning moving BG).
+        if (has_coarse && best_cost > 0.025) {
+            vec2 c2 = pc.inv_coarse_size * 2.0;
+            vec2 wide_offs[4] = vec2[4](
+                vec2( c2.x, 0.0), vec2(-c2.x, 0.0), vec2(0.0,  c2.y), vec2(0.0, -c2.y)
+            );
+            for (int i = 0; i < 4; ++i) {
+                vec2 cand = texture(uCoarseFlow, clamp(g_uv + wide_offs[i], vec2(0.0), vec2(1.0))).rg * 2.0;
+                vec2 d = cand - best_mv;
+                if (dot(d, d) > 0.09) {
+                    float c = eval_cost(cand);
+                    if (c < best_cost) {
+                        best_cost = c;
+                        best_mv = cand;
+                    }
+                }
+            }
+        }
+    }
+
+    // Search the coarse grid at L4 unless the match is static. Refine with diamonds at L3 through L0.
+    if (is_coarsest) {
+        if (best_cost > 0.008) {
+            for (int gy = -2; gy <= 2; ++gy) {
+                for (int gx = -2; gx <= 2; ++gx) {
+                    if (gx == 0 && gy == 0) {
+                        continue;
+                    }
+                    vec2 cand = vec2(float(gx) * 2.0, float(gy) * 2.0);
+                    float c = eval_cost(cand);
+                    if (c < best_cost) {
+                        best_cost = c;
+                        best_mv = cand;
+                    }
+                }
+            }
+            vec2 center = best_mv;
+            for (int i = 0; i < 4; ++i) {
+                vec2 cand = center + DIAMOND_OFFS[i];
+                float c = eval_cost(cand);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_mv = cand;
+                }
+            }
+        }
+    } else {
+        if (wide_coarse && best_cost > 0.042) {
+            for (int gy = -2; gy <= 2; ++gy) {
+                for (int gx = -2; gx <= 2; ++gx) {
+                    if (gx == 0 && gy == 0) {
+                        continue;
+                    }
+                    vec2 cand = vec2(float(gx) * 2.0, float(gy) * 2.0);
+                    vec2 d = cand - best_mv;
+                    if (dot(d, d) > 0.09) {
+                        float c = eval_cost(cand);
+                        if (c < best_cost) {
+                            best_cost = c;
+                            best_mv = cand;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (best_cost > 0.045) {
+            vec2 center = best_mv;
+            for (int i = 0; i < 4; ++i) {
+                vec2 cand = center + DIAMOND_OFFS[i] * 2.0;
+                float c = eval_cost(cand);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_mv = cand;
+                }
+            }
+        }
+        if (best_cost > 0.014 || dot(best_mv, best_mv) > 0.01) {
+            vec2 center = best_mv;
+            int dir_count = (best_cost > 0.045 && !fine_level) ? 8 : 4;
+            for (int i = 0; i < dir_count; ++i) {
+                vec2 cand = center + DIAMOND_OFFS[i];
+                float c = eval_cost(cand);
+                if (c < best_cost) {
+                    best_cost = c;
+                    best_mv = cand;
+                }
+            }
+        }
+    }
+
+    // Phase 3: Analytic 2D parabolic sub-pixel refinement (< 0.1 px precision) on finest level L0.
+    if (fine_level && best_cost > 0.010) {
+        float c0 = best_cost;
+        float sl = c0, sr = c0, su = c0, sd = c0;
+        for (int i = 0; i < 4; ++i) {
+            vec2 off = DIAMOND_OFFS[i] * 0.5;
+            float sc = eval_cost(best_mv + off);
+            if (i == 0) sr = sc;
+            else if (i == 1) sl = sc;
+            else if (i == 2) sd = sc;
+            else su = sc;
+        }
+        float dx_denom = sl - 2.0 * c0 + sr;
+        float dy_denom = su - 2.0 * c0 + sd;
+        float dx = (dx_denom > 1e-4) ? clamp(0.25 * (sl - sr) / dx_denom, -0.5, 0.5) : 0.0;
+        float dy = (dy_denom > 1e-4) ? clamp(0.25 * (su - sd) / dy_denom, -0.5, 0.5) : 0.0;
+        best_mv += vec2(dx, dy);
+    }
+
+    vec2 max_mv = vec2(pc.size) * 0.45;
+    best_mv = clamp(best_mv, -max_mv, max_mv);
+    imageStore(uFlowOut, ivec2(gid), vec4(best_mv, 0.0, 0.0));
+}

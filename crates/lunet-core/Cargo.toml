@@ -1,0 +1,70 @@
+[package]
+name = "lunet-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet Android sessions for streaming, Linux guests and local arcade boards"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+android-jni = [
+    "dep:jni",
+    "dep:lgemu-arcade",
+    "dep:lunet-guest-launcher",
+    "dep:lunet-lsof",
+    "dep:lunet-rootfs",
+    "dep:lunet-wl-compositor",
+    "dep:lunet-xim-bridge",
+    "dep:lunet-audio-relay",
+    "dep:lunet-input-ring",
+    "dep:lunet-ipc-ring",
+    "dep:ash",
+    "dep:ndk",
+    "dep:memmap2",
+    "dep:rustix",
+    "dep:zstd",
+]
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+jni = { version = "=0.22.4", optional = true, default-features = false }
+lgemu-arcade = { path = "../lgemu-arcade", optional = true, default-features = false }
+lunet-guest-launcher = { path = "../lunet-guest-launcher", optional = true }
+lunet-lsof = { path = "../lunet-lsof", optional = true }
+lunet-rootfs = { path = "../lunet-rootfs", optional = true }
+lunet-wl-compositor = { path = "../lunet-wl-compositor", optional = true }
+lunet-xim-bridge = { path = "../lunet-xim-bridge", optional = true }
+lunet-audio-relay = { path = "../lunet-audio-relay", optional = true }
+lunet-input-ring = { path = "../lunet-input-ring", optional = true }
+lunet-ipc-ring = { path = "../lunet-ipc-ring", optional = true }
+ash = { version = "0.38", optional = true }
+ndk = { version = "0.9", optional = true }
+memmap2 = { version = "0.9", optional = true }
+rustix = { version = "1", optional = true, features = ["fs"] }
+zstd = { version = "0.13", optional = true }
+lunet-pc-runtime = { path = "../lunet-pc-runtime" }
+lunet-components = { path = "../lunet-components" }
+lunet-x86-runtime = { path = "../lunet-x86-runtime" }
+langameos-support.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+subtle.workspace = true
+lunet-stream-protocol = { path = "../lunet-stream-protocol" }
+lunet-stream-transport = { path = "../lunet-stream-transport" }
+tokio.workspace = true
+tokio-util.workspace = true
+zeroize.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+lgemu-arcade = { path = "../lgemu-arcade", default-features = false }

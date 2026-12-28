@@ -1,0 +1,172 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/arcade-chd-media",
+    "crates/arcade-set-media",
+    "crates/emulator-qualification",
+    "crates/emulator-research-boundary",
+    "crates/langameos-codec",
+    "crates/langameos-support",
+    "crates/lgemu-arcade",
+    "crates/lgemu-arcade-contract",
+    "crates/lgemu-cps",
+    "crates/lgemu-cps2",
+    "crates/lgemu-cps3",
+    "crates/lgemu-m68k",
+    "crates/lgemu-mcs48",
+    "crates/lgemu-neogeo",
+    "crates/lgemu-rf5c68",
+    "crates/lgemu-sh2",
+    "crates/lgemu-system16",
+    "crates/lgemu-upd7759",
+    "crates/lgemu-ym2151",
+    "crates/lgemu-ym3438",
+    "crates/lgemu-z80",
+    "crates/lunet-audio-relay",
+    "crates/lunet-components",
+    "crates/lunet-core",
+    "crates/lunet-evdev-shim",
+    "crates/lunet-evdevd",
+    "crates/lunet-gpu-probe",
+    "crates/lunet-guest-launcher",
+    "crates/lunet-host",
+    "crates/lunet-host-ui",
+    "crates/lunet-input-ring",
+    "crates/lunet-ipc-ring",
+    "crates/lunet-lsof",
+    "crates/lunet-pc-runtime",
+    "crates/lunet-rootfs",
+    "crates/lunet-stream-protocol",
+    "crates/lunet-stream-transport",
+    "crates/lunet-wl-compositor",
+    "crates/lunet-x86-runtime",
+    "crates/lunet-xim-bridge",
+]
+default-members = ["crates/lunet-core", "crates/lunet-host", "crates/lunet-host-ui"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+license-file = "LICENSE"
+
+[workspace.dependencies]
+async-trait = "0.1.92"
+base64 = "0.23.1"
+hex = "0.4"
+langameos-codec = { path = "crates/langameos-codec" }
+langameos-support = { path = "crates/langameos-support" }
+png = "0.18.1"
+rand = "0.10.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+serde_wincode = { package = "serde-wincode", version = "=0.1.2", default-features = false, features = ["std"] }
+sha1 = "0.11.0"
+sha2 = "0.11.0"
+sha2-compat = { package = "sha2", version = "0.10.9", features = ["oid"] }
+subtle = "2.6"
+thiserror = "2.0.21"
+tokio = { version = "1.53.2", features = ["full"] }
+tokio-util = { version = "0.7.19", features = ["io"] }
+uuid = { version = "1.27.0", features = ["v4", "v5"] }
+wincode = { version = "=0.6.2", default-features = false, features = ["std", "derive"] }
+zeroize = "1.9.1"
+zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
+
+[profile.dev.package.lunet-core]
+opt-level = 3
+
+[profile.dev.package.lunet-wl-compositor]
+opt-level = 3
+
+[profile.dev.package.lunet-audio-relay]
+opt-level = 3
+
+[profile.dev.package.lunet-ipc-ring]
+opt-level = 3
+
+[profile.dev.package.lunet-input-ring]
+opt-level = 3
+
+[profile.dev.package.lunet-pc-runtime]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.lunet-host]
+opt-level = 3
+
+[profile.dev.package.lunet-stream-protocol]
+opt-level = 3
+
+[profile.dev.package.lunet-stream-transport]
+opt-level = 3
+
+[profile.dev.package.quinn]
+opt-level = 3
+
+[profile.dev.package.quinn-proto]
+opt-level = 3
+
+[profile.dev.package.quinn-udp]
+opt-level = 3
+
+[profile.dev.package.tokio]
+opt-level = 3
+
+[profile.dev.package.bytes]
+opt-level = 3
+
+[profile.dev.package."jni@0.22.4"]
+opt-level = 3
+
+[profile.dev.package."sha2@0.10.9"]
+opt-level = 3
+
+[profile.dev.package."sha2@0.11.1"]
+opt-level = 3
+
+[profile.dev.package.lgemu-arcade]
+opt-level = 3
+
+[profile.dev.package.lgemu-cps]
+opt-level = 3
+
+[profile.dev.package.lgemu-cps2]
+opt-level = 3
+
+[profile.dev.package.lgemu-cps3]
+opt-level = 3
+
+[profile.dev.package.lgemu-m68k]
+opt-level = 3
+
+[profile.dev.package.lgemu-mcs48]
+opt-level = 3
+
+[profile.dev.package.lgemu-neogeo]
+opt-level = 3
+
+[profile.dev.package.lgemu-rf5c68]
+opt-level = 3
+
+[profile.dev.package.lgemu-sh2]
+opt-level = 3
+
+[profile.dev.package.lgemu-system16]
+opt-level = 3
+
+[profile.dev.package.lgemu-upd7759]
+opt-level = 3
+
+[profile.dev.package.lgemu-ym2151]
+opt-level = 3
+
+[profile.dev.package.lgemu-ym3438]
+opt-level = 3
+
+[profile.dev.package.lgemu-z80]
+opt-level = 3
+
+[profile.dev.package.r68k]
+opt-level = 3

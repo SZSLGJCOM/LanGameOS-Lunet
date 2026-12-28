@@ -1,0 +1,14 @@
+[package]
+name = "lgemu-ym3438"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Shared Yamaha YM3438/OPN2C FM model (ymfm port) for LanGame emulator boards"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+serde.workspace = true

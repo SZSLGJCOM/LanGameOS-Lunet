@@ -1,0 +1,12 @@
+{
+  "schema": "langame.lunet-local.v1",
+  "jdkHome": "",
+  "androidSdk": "",
+  "systemImage": "system-images;android-37.0;google_apis_playstore;x86_64",
+  "x86_64XkbcommonDir": "",
+  "arm64XkbcommonDir": "",
+  "glibcSysroot": "",
+  "cacheRoot": "",
+  "artifactRoot": "",
+  "debugKeystorePath": ""
+}

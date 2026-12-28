@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_download_cancelled">下载已取消</string>
+    <string name="setup_download_redirect_missing">下载源重定向过多或缺少目标地址。</string>
+    <string name="setup_download_invalid_redirect">下载源返回无效的重定向地址。</string>
+    <string name="setup_download_untrusted_redirect">下载源重定向到了未获准的地址。</string>
+    <string name="setup_download_redirects">下载源重定向过多。</string>
+    <string name="setup_download_interrupted">下载源连接中断。</string>
+    <string name="setup_desktop_first">请先在 Linux 页面完成桌面安装。</string>
+    <string name="setup_offline_excluded">离线内测配置不参与在线更新。</string>
+    <string name="setup_source_changed">组件来源与已验证的安装配置不一致。</string>
+    <string name="setup_missing_sha">离线组件缺少 SHA-256。</string>
+    <string name="setup_no_mirrors">没有可用的组件下载源。</string>
+    <string name="setup_http_error">下载源暂时不可用（HTTP %1$d）</string>
+    <string name="setup_volume_invalid_response">组件下载响应无效。</string>
+    <string name="setup_volume_bad_length">下载源返回的长度与清单不符。</string>
+    <string name="setup_volume_progress_changed">下载进度已变化，请重试。</string>
+    <string name="setup_volume_too_large">下载源返回的数据超过清单大小。</string>
+    <string name="setup_volume_interrupted">下载中断：已收到 %1$d/%2$d 字节</string>
+    <string name="setup_default_timeout">获取安装配置超时，请检查网络后重试。</string>
+    <string name="setup_default_unavailable">安装配置源暂时不可用（HTTP %1$d）</string>
+    <string name="setup_default_http_error">获取安装配置失败（HTTP %1$d）。</string>
+    <string name="setup_default_too_large">安装配置超过 1 MiB。</string>
+    <string name="setup_default_length_mismatch">安装配置长度与响应不符</string>
+    <string name="setup_default_failed">获取默认安装配置失败，请检查网络或代理设置后重试。</string>
+    <string name="setup_default_missing">此离线版本中没有组件清单。</string>
+    <string name="setup_offline_size_error">离线组件大小与清单不符，请检查安装包。</string>
+    <string name="setup_offline_invalid_source">离线安装配置只能使用安装包内的组件，不能指定其他来源或代理。</string>
+    <string name="setup_offline_invalid_fingerprint">旧版离线组件配置指纹格式无效。</string>
+    <string name="setup_offline_debug_required">离线组件需要调试版和已签名的安装配置。</string>
+    <string name="setup_offline_missing_key">此安装包缺少离线组件的签名公钥。</string>
+    <string name="setup_offline_invalid_key">离线组件的签名公钥格式无效。</string>
+    <string name="setup_offline_invalid_sha">离线组件的 SHA-256 格式无效。</string>
+    <string name="setup_offline_resume_changed">离线组件的断点已变化，请重试。</string>
+    <string name="setup_offline_missing">此安装包缺少所需的离线组件，请使用完整安装包。</string>
+    <string name="setup_offline_missing_driver">缺少离线驱动包</string>
+    <string name="setup_input_too_large">安装配置超过 1 MB，请选择安装配置 JSON，而不是组件安装包。</string>
+    <string name="setup_input_empty">安装配置是空文件。</string>
+</resources>

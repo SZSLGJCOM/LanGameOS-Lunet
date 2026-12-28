@@ -1,0 +1,21 @@
+From: Lunet series fix for CSF provoking-vertex patch call address
+Subject: [PATCH] mesa: keep 64-bit GPU VA of fn_set_fbds_provoking_vertex
+
+When the provoking-vertex mode is still unknown at render-pass start,
+the v10+ fragment CS reserves a cs_maybe CALL to the matching
+fn_set_fbds_provoking_vertex function in draw_ctx->fns_bo. The address
+was computed into a uint32_t, so the high VA bits were dropped (kbase
+SAME_VA fns_bo at 0x5e_fffee000 -> 0xfffee000). Once the slot is patched
+(GL/zink: last vertex) the CS calls an unmapped address: CSF fatal
+0x7c0002c1 (exception 0xC1, translation fault) -> VK_ERROR_DEVICE_LOST.
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -2238,7 +2238,7 @@
+          uint32_t fn_idx = calc_fn_set_fbds_provoking_vertex_idx(cmdbuf);
+          uint32_t fn_stride =
+             dev->draw_ctx->fn_set_fbds_provoking_vertex_stride;
+-         uint32_t fn_addr =
++         uint64_t fn_addr =
+             dev->draw_ctx->fns_bo->addr.dev + fn_idx * fn_stride;
+          cs_move64_to(b, addr_reg, fn_addr);
+          cs_move32_to(b, length_reg, fn_stride);

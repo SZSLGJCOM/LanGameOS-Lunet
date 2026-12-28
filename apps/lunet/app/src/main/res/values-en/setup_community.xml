@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_community_invalid_url">Enter a trusted HTTPS base URL without credentials, parameters or special paths.</string>
+    <string name="setup_community_no_id">No lookup ID is available for this game</string>
+    <string name="setup_community_cancelled">Lookup cancelled</string>
+    <string name="setup_community_timeout">Compatibility lookup timed out. Try again later.</string>
+    <string name="setup_community_missing">No reports for this game on this site yet. Check the URL or try again later.</string>
+    <string name="setup_community_http_error">Lookup failed (HTTP %1$d). Use a site URL that doesn’t redirect.</string>
+    <string name="setup_community_encoding">The site must return uncompressed JSON.</string>
+    <string name="setup_community_response_size">The response is empty or exceeds 128 KiB.</string>
+    <string name="setup_community_read_failed">Can’t read the compatibility database. Check the site URL and your network.</string>
+    <string name="setup_community_interrupted">The compatibility file transfer was interrupted</string>
+    <string name="setup_community_file_size">The compatibility file is empty or exceeds 128 KiB</string>
+    <string name="setup_community_length_mismatch">The compatibility file size differs from the response</string>
+    <string name="setup_community_utf8">The compatibility file must use UTF-8 encoding</string>
+    <string name="setup_community_bad_format">Invalid compatibility file format</string>
+    <string name="setup_community_unknown_fields">The compatibility database contains unknown fields</string>
+    <string name="setup_community_invalid_reports">Invalid compatibility report format</string>
+    <string name="setup_community_unsupported_version">Unsupported compatibility database version</string>
+    <string name="setup_community_report_count">The database must contain 1 to 32 reports</string>
+    <string name="setup_community_invalid_report">Invalid report format</string>
+    <string name="setup_community_wrong_game">This report belongs to another game</string>
+    <string name="setup_community_invalid_result">Invalid OS version or play result</string>
+    <string name="setup_community_missing_device">Missing device or version information</string>
+    <string name="setup_community_invalid_device">Invalid device or version information</string>
+    <string name="setup_community_missing_settings">Missing game settings</string>
+    <string name="setup_community_unsupported_settings">Unsupported setting</string>
+    <string name="setup_community_url">HTTPS base URL</string>
+    <string name="setup_community_title">Search community reports</string>
+    <string name="setup_community_description">Use a trusted site. After a successful search, Lunet remembers the URL and keeps up to 32 reports. You can preview settings before applying them.</string>
+    <string name="setup_community_review">Review site URL</string>
+    <string name="setup_community_steam_id">the Steam app ID</string>
+    <string name="setup_community_game_hash">a hash of the game ID</string>
+    <string name="setup_community_privacy">The site receives the game platform and %1$s and can see your IP address. Lunet won’t upload your device model, play history, saves or settings.</string>
+    <string name="setup_community_fetch">Search and keep reports</string>
+    <string name="setup_community_change">Change site</string>
+    <string name="setup_community_loading">Looking up compatibility reports</string>
+    <string name="setup_community_cancel">Cancel search</string>
+    <string name="setup_community_failed">Couldn’t get compatibility reports</string>
+    <string name="setup_community_retry">Check the site URL and your network.</string>
+</resources>

@@ -1,0 +1,12 @@
+<resources>
+    <string name="arcade_link_rtt">RTT %1$d ms</string>
+    <string name="arcade_link_unknown">RTT —</string>
+    <string name="arcade_link_lockstep">Lockstep</string>
+    <string name="arcade_link_rollback">%1$d-frame rollback</string>
+    <string name="arcade_link_corrections">Corrections %1$d</string>
+    <string name="arcade_link_waiting">Waiting for sync</string>
+    <string name="arcade_link_wait_seconds">Waiting for sync · %1$d s · Keep the game open</string>
+    <string name="arcade_link_recovered">Back in sync</string>
+    <string name="arcade_link_wifi">Wi-Fi changed. Check that both players are still on the same LAN.</string>
+    <string name="arcade_link_wifi_wait">Wi-Fi changed · Waiting for sync · %1$d s</string>
+</resources>

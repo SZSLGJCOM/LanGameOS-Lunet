@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hud_stream_off">View metrics in playback details.</string>
+    <string name="hud_stream_minimal">Show the incoming frame rate only.</string>
+    <string name="hud_stream_standard">Show incoming FPS and selected metrics in one row.</string>
+    <string name="hud_stream_pro">Also show decode time, PC encoding FPS and device display FPS.</string>
+    <string name="hud_top">Top</string>
+    <string name="hud_bottom">Bottom</string>
+    <string name="hud_position">Position</string>
+    <string name="hud_small">Small</string>
+    <string name="hud_large">Large</string>
+    <string name="hud_font_size">Text size</string>
+    <string name="hud_metrics">Metrics for Standard and Pro</string>
+    <string name="hud_stream_hint">A shorter round trip is better. Dropped frames count only recent frames that could not be recovered.</string>
+    <string name="hud_gpu_hint">“GPU est.” indicates how busy the GPU is. Spikes in the frame time graph indicate stutter.</string>
+    <string name="hud_performance_details">Performance details</string>
+    <string name="hud_cpu">App CPU</string>
+    <string name="hud_battery_temp">Battery</string>
+    <string name="hud_battery">Charge</string>
+    <string name="hud_submit">Submit</string>
+    <string name="hud_frame_cap">Cap</string>
+    <string name="hud_native">Native</string>
+    <string name="hud_interpolated">With FG</string>
+    <string name="hud_bitrate">Bitrate</string>
+    <string name="hud_loss">Drops</string>
+    <string name="hud_decode">Decode</string>
+    <string name="hud_encode">Encode</string>
+    <string name="hud_presented">Display</string>
+    <string name="hud_clock">Clock</string>
+    <string name="hud_temperature">Temp</string>
+    <string name="hud_charging">Charging</string>
+    <string name="hud_restricted">Limited</string>
+    <string name="hud_gpu_estimate">GPU est.</string>
+    <string name="hud_minimal">Minimal</string>
+    <string name="hud_pro">Pro</string>
+    <string name="hud_graph">Frame graph</string>
+    <string name="hud_system_memory">Memory</string>
+    <string name="hud_round_trip">Network RTT</string>
+    <string name="hud_incoming_bitrate">Bitrate</string>
+    <string name="hud_low_fps">\u0020· 1%% low %1$s</string>
+    <string name="hud_metric_separator">,\u0020</string>
+</resources>

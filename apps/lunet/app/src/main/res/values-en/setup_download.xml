@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_download_cancelled">Download cancelled</string>
+    <string name="setup_download_redirect_missing">Too many redirects or missing redirect URL.</string>
+    <string name="setup_download_invalid_redirect">The source returned an invalid redirect URL.</string>
+    <string name="setup_download_untrusted_redirect">The source redirected to an unapproved URL.</string>
+    <string name="setup_download_redirects">Too many redirects.</string>
+    <string name="setup_download_interrupted">The connection to the download source was interrupted</string>
+    <string name="setup_desktop_first">Finish installing the desktop on the Linux tab first.</string>
+    <string name="setup_offline_excluded">Online updates are unavailable for this offline test configuration.</string>
+    <string name="setup_source_changed">The component source differs from the verified configuration.</string>
+    <string name="setup_missing_sha">The offline component has no SHA-256 digest.</string>
+    <string name="setup_no_mirrors">No component download source is available.</string>
+    <string name="setup_http_error">Download source temporarily unavailable (HTTP %1$d)</string>
+    <string name="setup_volume_invalid_response">Invalid response for the component download.</string>
+    <string name="setup_volume_bad_length">The file size reported by the source differs from the catalog</string>
+    <string name="setup_volume_progress_changed">Download progress changed. Try again.</string>
+    <string name="setup_volume_too_large">The source returned more data than specified in the catalog.</string>
+    <string name="setup_volume_interrupted">Download interrupted. Bytes received: %1$d/%2$d</string>
+    <string name="setup_default_timeout">Getting the configuration timed out. Check your network and try again.</string>
+    <string name="setup_default_unavailable">Configuration source temporarily unavailable (HTTP %1$d)</string>
+    <string name="setup_default_http_error">Can’t get the configuration (HTTP %1$d).</string>
+    <string name="setup_default_too_large">The configuration exceeds 1 MiB.</string>
+    <string name="setup_default_length_mismatch">Configuration size differs from the server response</string>
+    <string name="setup_default_failed">Can’t get the default configuration. Check your network or proxy settings and try again.</string>
+    <string name="setup_default_missing">No component catalog is included in this offline build.</string>
+    <string name="setup_offline_size_error">The offline component size differs from the catalog. Check your app package.</string>
+    <string name="setup_offline_invalid_source">An offline configuration can only use bundled components. Other sources and proxies are not supported.</string>
+    <string name="setup_offline_invalid_fingerprint">Invalid fingerprint for the previous offline configuration.</string>
+    <string name="setup_offline_debug_required">Offline components require a debug build and a signed configuration.</string>
+    <string name="setup_offline_missing_key">The app package is missing the public key for offline components.</string>
+    <string name="setup_offline_invalid_key">Invalid public key for offline components.</string>
+    <string name="setup_offline_invalid_sha">Invalid SHA-256 digest for the offline component.</string>
+    <string name="setup_offline_resume_changed">The resume point for the offline component changed. Try again.</string>
+    <string name="setup_offline_missing">A required offline component is missing. Use the full app package.</string>
+    <string name="setup_offline_missing_driver">Missing offline driver package</string>
+    <string name="setup_input_too_large">Configuration exceeds 1 MB. Choose the JSON configuration file instead of a component package.</string>
+    <string name="setup_input_empty">Empty configuration file.</string>
+</resources>

@@ -1,0 +1,34 @@
+diff --git a/patches/kbase-common/006-device-queue-wsi-kbase.patch b/patches/kbase-common/006-device-queue-wsi-kbase.patch
+index 6f054fe..eab8883 100644
+--- a/patches/kbase-common/006-device-queue-wsi-kbase.patch
++++ b/patches/kbase-common/006-device-queue-wsi-kbase.patch
+@@ -261,7 +261,7 @@ Validation test: build with kbase; DRM path unchanged.
+  #include "vk_util.h"
+  #include "wsi_common.h"
+  
+-@@ -45,17 +52,55 @@
++@@ -45,17 +52,56 @@
+  {
+     struct panvk_instance *instance =
+        to_panvk_instance(physical_device->vk.instance);
+@@ -280,9 +280,9 @@ Validation test: build with kbase; DRM path unchanged.
+ +       (!strcmp(dri3_option, "raw") || !strcmp(dri3_option, "termux")));
+ +   const bool kbase_dmabuf =
+ +#if defined(HAVE_PAN_KMOD_KBASE)
+-+      uses_kbase &&
+-+      ((!dri3_option && termux_raw_dri3) ||
+-+       (dri3_option && strcmp(dri3_option, "0") != 0)) &&
+++      /* dma-buf WSI is the default whenever the dma-heap is usable;
+++       * PANVK_KBASE_DRI3=0 explicitly forces the SHM fallback. */
+++      uses_kbase && !(dri3_option && strcmp(dri3_option, "0") == 0) &&
+ +      kbase_kmod_supports_dmabuf(physical_device->kmod.dev);
+ +#else
+ +      false;
+@@ -296,6 +296,7 @@ Validation test: build with kbase; DRM path unchanged.
+ -                            &(struct wsi_device_options){.sw_device = false});
+ +                            &(struct wsi_device_options){
+ +                               .sw_device = uses_kbase && !kbase_dmabuf,
+++                               .extra_xwayland_image =
+ +                                  kbase_dmabuf && kbase_raw_dri3,
+ +                            });
+     if (result != VK_SUCCESS)

@@ -1,0 +1,276 @@
+From: Grok Bot
+Subject: [PATCH 3/6] wsi: hook common/wayland/x11 for host-export and skip double scanout
+
+Register sources in meson.build. Wayland skips wl_buffer; X11 skips DRI3
+pixmap. Existing WSI path is retried on bind/import failure.
+
+diff --git a/src/vulkan/wsi/meson.build b/src/vulkan/wsi/meson.build
+--- a/src/vulkan/wsi/meson.build
++++ b/src/vulkan/wsi/meson.build
+@@ -1,7 +1,13 @@
+ # Copyright © 2017 Intel Corporation
+ # SPDX-License-Identifier: MIT
+ 
+-files_vulkan_wsi = files('wsi_common.c')
++files_vulkan_wsi = files(
++  'wsi_common.c',
++  'lunet_hexp_frame.c',
++  'lunet_hexp_proto.c',
++  'wsi_common_lunet_host_export.c',
++  'wsi_lunet_hexp_sticky.c',
++)
+ links_vulkan_wsi = []
+ platform_deps = []
+ 
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -220,6 +220,8 @@
+    VkPresentStageFlagsEXT      feedback;
+ };
+ 
++struct wsi_lunet_hexp;
++
+ struct wsi_swapchain {
+    struct vk_object_base base;
+ 
+@@ -347,6 +349,9 @@
+     *   but has been locked to maximum of 60 Hz. This would allow for application to request e.g. 40 Hz.
+     */
+    uint64_t (*poll_early_refresh)(struct wsi_swapchain *swap_chain, uint64_t *interval);
++
++   /* Non-NULL when lunet-hexp-swapchain-v1 host-export is active. */
++   struct wsi_lunet_hexp *lunet_hexp;
+ };
+ 
+ bool
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -22,4 +22,5 @@
+  */
+ 
+ #include "wsi_common_private.h"
++#include "wsi_common_lunet_host_export.h"
+ #include "wsi_common_entrypoints.h"
+@@ -670,6 +671,7 @@
+ void
+ wsi_swapchain_finish(struct wsi_swapchain *chain)
+ {
++   wsi_lunet_hexp_finish(chain);
+    wsi_destroy_image_info(chain, &chain->image_info);
+ 
+    if (chain->fences) {
+@@ -2878,7 +2880,10 @@
+        * attach it to the dma-buf before we present so that the present
+        * implicitly syncs on it.
+        */
+-      if (swapchain->dma_buf_semaphore != VK_NULL_HANDLE) {
++      if (swapchain->lunet_hexp) {
++         /* Release SYNC_FD is exported in wsi_lunet_hexp_queue_present.
++          * Do not attach implicit fences to the host AHB. */
++      } else if (swapchain->dma_buf_semaphore != VK_NULL_HANDLE) {
+ #ifdef HAVE_LIBDRM
+          assert(!swapchain->image_info.explicit_sync);
+          results[i] = wsi_signal_dma_buf_from_semaphore(swapchain, image);
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -42,6 +42,7 @@
+ #include "vk_util.h"
+ #include "wsi_common_entrypoints.h"
+ #include "wsi_common_private.h"
++#include "wsi_common_lunet_host_export.h"
+ #include "fifo-v1-client-protocol.h"
+ #include "commit-timing-v1-client-protocol.h"
+ #include "linux-dmabuf-unstable-v1-client-protocol.h"
+@@ -2971,6 +2972,13 @@
+    if (chain->retired)
+       return VK_ERROR_OUT_OF_DATE_KHR;
+ 
++   if (wsi_lunet_hexp_enabled(wsi_chain)) {
++      VkResult hexp = wsi_lunet_hexp_acquire(wsi_chain, info->timeout, image_index);
++      if (hexp == VK_SUCCESS && chain->suboptimal)
++         hexp = VK_SUBOPTIMAL_KHR;
++      return hexp;
++   }
++
+    STACK_ARRAY(struct wsi_image*, images, wsi_chain->image_count);
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       images[i] = &chain->images[i].base;
+@@ -3012,6 +3020,13 @@
+    if (chain->retired)
+       return VK_ERROR_OUT_OF_DATE_KHR;
+ 
++   if (wsi_lunet_hexp_enabled(wsi_chain)) {
++      VkResult hexp = wsi_lunet_hexp_acquire(wsi_chain, info->timeout, image_index);
++      if (hexp == VK_SUCCESS && chain->suboptimal)
++         hexp = VK_SUBOPTIMAL_KHR;
++      return hexp;
++   }
++
+    struct wsi_wl_surface *wsi_wl_surface = chain->wsi_wl_surface;
+    timespec_from_nsec(&rel_timeout, info->timeout);
+ 
+@@ -3329,6 +3344,24 @@
+    if (chain->retired)
+       return VK_ERROR_OUT_OF_DATE_KHR;
+ 
++   if (wsi_lunet_hexp_enabled(wsi_chain)) {
++      struct wsi_wl_surface *wsi_wl_surface = chain->wsi_wl_surface;
++      VkResult hexp = wsi_lunet_hexp_queue_present(wsi_chain, image_index, damage);
++      if (hexp != VK_SUCCESS)
++         return hexp;
++      /* Lightweight frame callback + commit; do not attach the host AHB. */
++      if (chain->frame) {
++         wl_callback_destroy(chain->frame);
++         chain->frame = NULL;
++      }
++      chain->frame = wl_surface_frame(wsi_wl_surface->wayland_surface.wrapper);
++      if (chain->frame)
++         wl_callback_add_listener(chain->frame, &frame_listener, chain);
++      wl_surface_commit(wsi_wl_surface->wayland_surface.wrapper);
++      wl_display_flush(wsi_wl_surface->display->wl_display);
++      return VK_SUCCESS;
++   }
++
+    struct wsi_wl_surface *wsi_wl_surface = chain->wsi_wl_surface;
+    bool mode_fifo = chain->base.present_mode == VK_PRESENT_MODE_FIFO_KHR;
+ 
+@@ -3588,6 +3621,12 @@
+    if (result != VK_SUCCESS)
+       return result;
+ 
++   if (wsi_lunet_hexp_enabled(&chain->base)) {
++      /* Host AHB is presented by the compositor via SurfaceControl, not
++       * as a wl_buffer. Frame callbacks use a lightweight surface commit. */
++      return VK_SUCCESS;
++   }
++
+    switch (chain->buffer_type) {
+    case WSI_WL_BUFFER_GPU_SHM:
+    case WSI_WL_BUFFER_SHM_MEMCPY: {
+@@ -3683,8 +3722,9 @@
+          if (chain->images[i].wl_syncobj_timeline[j])
+             wp_linux_drm_syncobj_timeline_v1_destroy(chain->images[i].wl_syncobj_timeline[j]);
+       }
+-      if (chain->images[i].wayland_buffer.buffer) {
++      if (chain->images[i].wayland_buffer.buffer)
+          loader_wayland_buffer_destroy(&chain->images[i].wayland_buffer);
++      if (chain->images[i].base.image) {
+          wsi_destroy_image(&chain->base, &chain->images[i].base);
+          if (chain->images[i].shm_size) {
+             close(chain->images[i].shm_fd);
+@@ -4064,12 +4104,28 @@
+       }
+    }
+ 
+-   for (uint32_t i = 0; i < chain->base.image_count; i++) {
+-      result = wsi_wl_image_init(chain, &chain->images[i],
+-                                 pCreateInfo, pAllocator);
+-      if (result != VK_SUCCESS)
+-         goto fail_free_wl_images;
+-      chain->images[i].busy = false;
++   wsi_lunet_hexp_try_bind_swapchain(&chain->base,
++                                     chain->extent.width, chain->extent.height,
++                                     chain->vk_format, chain->base.image_count,
++                                     "wayland", NULL);
++
++   {
++      bool retried_wsi = false;
++retry_wl_images:
++      for (uint32_t i = 0; i < chain->base.image_count; i++) {
++         result = wsi_wl_image_init(chain, &chain->images[i],
++                                    pCreateInfo, pAllocator);
++         if (result != VK_SUCCESS) {
++            if (wsi_lunet_hexp_enabled(&chain->base) && !retried_wsi) {
++               wsi_wl_swapchain_images_free(chain);
++               wsi_lunet_hexp_fallback_unbind(&chain->base);
++               retried_wsi = true;
++               goto retry_wl_images;
++            }
++            goto fail_free_wl_images;
++         }
++         chain->images[i].busy = false;
++      }
+    }
+ 
+    chain->present_ids.valid_refresh_nsec = false;
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -64,6 +64,7 @@
+ #include "vk_enum_to_str.h"
+ #include "wsi_common_entrypoints.h"
+ #include "wsi_common_private.h"
++#include "wsi_common_lunet_host_export.h"
+ #include "wsi_common_queue.h"
+ #include "loader/loader_dri_helper_screen.h"
+ 
+@@ -2255,6 +2256,9 @@
+    if (result < 0)
+       return result;
+ 
++   if (wsi_lunet_hexp_enabled(wsi_chain))
++      return wsi_lunet_hexp_acquire(wsi_chain, timeout, image_index);
++
+    if (chain->base.image_info.explicit_sync) {
+       result = x11_wait_for_explicit_sync_release_submission(chain, timeout,
+                                                              image_index);
+@@ -2314,6 +2318,9 @@
+    if (status < 0)
+       return status;
+ 
++   if (wsi_lunet_hexp_enabled(wsi_chain))
++      return wsi_lunet_hexp_queue_present(wsi_chain, image_index, damage);
++
+    if (chain->images[image_index].update_region != None &&
+        damage && damage->pRectangles && damage->rectangleCount > 0 &&
+        damage->rectangleCount <= MAX_DAMAGE_RECTS) {
+@@ -2816,4 +2823,11 @@ x11_image_init
+    if (result != VK_SUCCESS)
+       return result;
+ 
++   if (wsi_lunet_hexp_enabled(&chain->base)) {
++      /* Host AHB must not become a DRI3 pixmap (Xwayland bypass). */
++      image->update_region = None;
++      image->pixmap = None;
++      return VK_SUCCESS;
++   }
++
+    image->update_region = None;
+@@ -3549,12 +3563,33 @@
+                           (uint32_t []) { 0 });
+    xcb_discard_reply(chain->conn, cookie.sequence);
+ 
++   {
++      uint32_t xwin = chain->window;
++      wsi_lunet_hexp_try_bind_swapchain(&chain->base,
++                                        chain->extent.width, chain->extent.height,
++                                        pCreateInfo->imageFormat,
++                                        chain->base.image_count,
++                                        "x11", &xwin);
++   }
++
+    uint32_t image = 0;
++   bool retried_wsi = false;
++retry_x11_images:
+    for (; image < chain->base.image_count; image++) {
+       result = x11_image_init(device, chain, pCreateInfo, pAllocator,
+                               &chain->images[image]);
+-      if (result != VK_SUCCESS)
++      if (result != VK_SUCCESS) {
++         if (wsi_lunet_hexp_enabled(&chain->base) && !retried_wsi) {
++            unsigned j;
++            for (j = 0; j < image; j++)
++               x11_image_finish(chain, pAllocator, &chain->images[j]);
++            wsi_lunet_hexp_fallback_unbind(&chain->base);
++            retried_wsi = true;
++            image = 0;
++            goto retry_x11_images;
++         }
+          goto fail_init_images;
++      }
+    }
+ 
+    /* The queues have a length of base.image_count + 1 because we will

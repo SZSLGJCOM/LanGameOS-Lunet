@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="date_month_day">MMM d</string>
+    <string name="date_full">MMM d, yyyy</string>
+    <string name="date_short_time">MMM d, HH:mm</string>
+    <plurals name="home_played_days_ago">
+        <item quantity="one">Played %1$d day ago</item>
+        <item quantity="other">Played %1$d days ago</item>
+    </plurals>
+    <string name="home_played_on">Played on %1$s</string>
+    <string name="home_imported_count">Imported: %1$d</string>
+    <string name="home_already_count">In library: %1$d</string>
+    <string name="home_failed_count">Failed: %1$d</string>
+    <string name="list_separator">,\u0020</string>
+    <plurals name="home_unreadable_manifests">
+        <item quantity="one">Could not read %1$d manifest. Its game is hidden.</item>
+        <item quantity="other">Could not read %1$d manifests. These games are hidden.</item>
+    </plurals>
+    <plurals name="home_executables_found">
+        <item quantity="one">Found %1$d executable</item>
+        <item quantity="other">Found %1$d executables</item>
+    </plurals>
+    <plurals name="home_game_count">
+        <item quantity="one">%1$d game</item>
+        <item quantity="other">%1$d games</item>
+    </plurals>
+    <plurals name="home_batch_confirm">
+        <item quantity="one">Import %1$d game?</item>
+        <item quantity="other">Import %1$d games?</item>
+    </plurals>
+    <string name="home_guest_chinese">Simplified Chinese (Mainland China)</string>
+    <string name="home_guest_tw">Traditional Chinese (Taiwan)</string>
+    <string name="home_guest_hk">Traditional Chinese (Hong Kong)</string>
+    <string name="home_guest_japanese">Japanese</string>
+    <string name="home_guest_korean">Korean</string>
+    <string name="home_guest_english">English (US)</string>
+    <string name="home_guest_system">%1$s (%2$s: %3$s)</string>
+    <string name="home_guest_report">%1$sLANG=%2$s\n%3$s%4$s. %5$s</string>
+</resources>

@@ -1,0 +1,13 @@
+info:  OpenVR: Failed to locate module
+0044:err:winediag:nodrv_CreateWindow L"The explorer process failed to start."
+0044:err:ole:StdMarshalImpl_MarshalInterface Failed to create ifstub, hr 0x80004002
+0044:err:ole:CoMarshalInterface Failed to marshal the interface {6d5140c1-7436-11ce-8034-00aa006009fa}, hr 0x80004002
+0044:err:ole:apartment_get_local_server_stream Failed: 0x80004002
+info:  Found device: Mali-G710 MC10 (panvk 26.2.99)
+info:    Driver   : panvk 26.2.99
+MESA: warning: kbase: KBASE_IOCTL_MEM_ALLOC_EX failed: Inappropriate ioctl for device; trying KBASE_IOCTL_MEM_ALLOC
+D3D11CreateDevice hr=0x00000000 feature_level=0xb000
+adapter "Mali-G710 MC10" vendor 0x13b5 device 0xa8620004 vram 8583 MiB
+readback pitch 256 px0=64,128,191,255 center=64,128,191,255
+D3D11_CLEAR_READBACK PASS
+rc=0

@@ -1,0 +1,20 @@
+[package]
+name = "lunet-guest-launcher"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet guest launcher: builds and spawns the PRoot command line for a Linux guest session"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+lunet-pc-runtime = { path = "../lunet-pc-runtime" }
+
+[target."cfg(any(target_os = \"linux\", target_os = \"android\"))".dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[lints.rust]
+unsafe_code = "forbid"

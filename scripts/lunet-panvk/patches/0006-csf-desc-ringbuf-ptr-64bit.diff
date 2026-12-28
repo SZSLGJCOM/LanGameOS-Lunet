@@ -1,0 +1,40 @@
+From: Lunet series fix for CSF desc ringbuf 64-bit pointer
+Subject: [PATCH] mesa: update desc ringbuf GPU pointer with 64-bit adds
+
+cs_render_desc_ringbuf_move_ptr() loads the 64-bit ring pointer plus the
+32-bit relative pos, but then advances only ptr_lo with cs_add_imm32.
+On kbase SAME_VA the ring can sit across a 4GiB boundary (observed
+neighboring queue VAs 0x5efffe.... and 0x5f00000000). Crossing that
+boundary drops the carry into the high half, so later FBD/tiler
+descriptor fetches use a wild GPU VA.
+
+Use cs_add_imm64 for the absolute pointer; pos stays 32-bit.
+--- a/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+@@ -1283,7 +1283,7 @@
+                                 bool wrap_around)
+ {
+    struct cs_index scratch_reg = cs_scratch_reg32(b, 0);
+-   struct cs_index ptr_lo = cs_scratch_reg32(b, 2);
++   struct cs_index ptr = cs_scratch_reg64(b, 2);
+    struct cs_index pos = cs_scratch_reg32(b, 4);
+ 
+    cs_load_to(
+@@ -1292,7 +1292,7 @@
+       offsetof(struct panvk_cs_subqueue_context, render.desc_ringbuf.ptr));
+ 
+    /* Update the relative position and absolute address. */
+-   cs_add_imm32(b, ptr_lo, ptr_lo, size);
++   cs_add_imm64(b, ptr, ptr, size);
+    cs_add_imm32(b, pos, pos, size);
+ 
+    /* Wrap-around. */
+@@ -1300,7 +1300,7 @@
+       cs_add_imm32(b, scratch_reg, pos, -RENDER_DESC_RINGBUF_SIZE);
+ 
+       cs_if(b, MALI_CS_CONDITION_GEQUAL, scratch_reg) {
+-         cs_add_imm32(b, ptr_lo, ptr_lo, -RENDER_DESC_RINGBUF_SIZE);
++         cs_add_imm64(b, ptr, ptr, -RENDER_DESC_RINGBUF_SIZE);
+          cs_add_imm32(b, pos, pos, -RENDER_DESC_RINGBUF_SIZE);
+       }
+    }

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="controls_chord_unset">未设置</string>
+    <string name="controls_chord_title">组合按键</string>
+    <string name="controls_chord_slide">单指叠按</string>
+    <string name="controls_chord_slide_hint">按住两个动作键的交界，或从一个键滑到相邻键，抬手时一起松开。</string>
+    <string name="controls_chord_inactive">当前布局缺少按键，原组合暂时停用</string>
+    <string name="controls_chord_not_enough">动作键不足两个，无法添加组合键</string>
+    <string name="controls_chord_empty">组合键未设置。选两个或更多键可新增按钮。</string>
+    <string name="controls_chord_select_more">已选 %1$s，请再选一个键或清空</string>
+    <string name="controls_chord_preview">组合键　%1$s　原按键保留</string>
+    <string name="controls_action_button">动作键 %1$s</string>
+    <string name="controls_clear">清空</string>
+    <string name="controls_dpad_eight_way">手柄 八向方向键</string>
+    <string name="controls_stick_first">摇杆优先</string>
+    <string name="controls_dpad_first">方向键优先</string>
+    <string name="controls_try_full_screen">全屏试用</string>
+    <string name="controls_close_settings">关闭手柄设置</string>
+    <string name="controls_button_size">按键大小</string>
+    <string name="controls_opacity">不透明度</string>
+    <string name="controls_haptics">触感反馈</string>
+    <string name="controls_gyro_aim">陀螺仪瞄准</string>
+    <string name="controls_sensitivity">灵敏度</string>
+    <string name="controls_gyro_sensitivity">陀螺仪灵敏度</string>
+    <string name="controls_invert_y">反转 Y 轴</string>
+    <string name="controls_gyro_invert_y">陀螺仪反转 Y 轴</string>
+    <string name="controls_stick">摇杆</string>
+    <string name="controls_dpad">方向键</string>
+    <string name="controls_open_test">打开手柄全屏试用</string>
+    <string name="controls_test_prompt">试试按键和摇杆</string>
+    <string name="controls_back_to_settings">返回手柄设置</string>
+    <string name="controls_gamepad_stick">手柄 %1$s 摇杆</string>
+    <string name="controls_virtual_gamepad">虚拟手柄</string>
+    <string name="controls_gamepad_up">手柄 方向上</string>
+    <string name="controls_gamepad_down">手柄 方向下</string>
+    <string name="controls_gamepad_left">手柄 方向左</string>
+    <string name="controls_gamepad_right">手柄 方向右</string>
+    <string name="controls_gamepad_button">手柄 %1$s</string>
+    <string name="controls_off">关闭</string>
+    <string name="controls_gyro_lt">按住 LT 瞄准</string>
+    <string name="controls_gyro_always">始终启用</string>
+    <string name="controls_right_stick">右摇杆</string>
+    <string name="controls_relative_mouse">相对鼠标</string>
+    <string name="controls_keyboard">键盘</string>
+    <string name="controls_hide_keyboard">收起键盘</string>
+</resources>

@@ -1,0 +1,17 @@
+# Preserve receipt bytes unless a checkout format is specified.
+* -text
+/start-lunet.bat text eol=crlf
+*.sh text eol=lf
+*.bash text eol=lf
+*.patch text eol=lf
+*.diff text eol=lf
+Makefile text eol=lf
+/scripts/lunet-panvk/patches/series text eol=lf
+
+# Embedded verbatim and run inside the Linux guest.
+/crates/lunet-guest-launcher/guest/lunet-gl-gate text eol=lf
+/crates/lunet-guest-launcher/guest/lunet-lsof text eol=lf
+/crates/lunet-guest-launcher/guest/lunet-plasma text eol=lf
+/crates/lunet-guest-launcher/guest/lunet-steam text eol=lf
+/crates/lunet-guest-launcher/guest/lunet-x11-echo-session text eol=lf
+/crates/lunet-guest-launcher/guest/lunet-xim-session text eol=lf

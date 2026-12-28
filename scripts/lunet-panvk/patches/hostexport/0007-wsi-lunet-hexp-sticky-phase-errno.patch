@@ -1,0 +1,278 @@
+From: Grok Bot
+Subject: [PATCH 7/7] wsi: log sticky reason, phase and errno on first fallback
+
+The first process-level sticky mark now records a short phase token
+(handshake, pool_request, import, ...) and the connect errno. Fallback
+and skip log lines include reason, detail, phase and errno so a first
+session PROTOCOL/error can be attributed without relying on stderr_tail
+alone. The run log is always appended, even when logcat succeeds.
+
+diff --git a/src/vulkan/wsi/wsi_lunet_hexp_sticky.h b/src/vulkan/wsi/wsi_lunet_hexp_sticky.h
+--- a/src/vulkan/wsi/wsi_lunet_hexp_sticky.h
++++ b/src/vulkan/wsi/wsi_lunet_hexp_sticky.h
+@@ -26,10 +26,17 @@
+ 
+ /* Mark host-export unavailable for the rest of the process, unless
+  * LUNET_HOST_EXPORT_RETRY=1. Returns true only the first time the
+- * process becomes sticky (the full fallback reason should be printed
+- * then, and only then). */
++ * process becomes sticky (the full fallback reason, phase and errno
++ * should be printed then, and only then). [phase] is a short stable
++ * token such as handshake / pool_request / import. */
+ bool wsi_lunet_hexp_process_mark_sticky(const char *reason,
+                                         const char *detail);
++bool wsi_lunet_hexp_process_mark_sticky_ex(const char *reason,
++                                           const char *detail,
++                                           const char *phase,
++                                           int sticky_errno);
++const char *wsi_lunet_hexp_process_sticky_phase(void);
++int wsi_lunet_hexp_process_sticky_errno(void);
+ 
+ void wsi_lunet_hexp_sticky_reset_for_tests(void);
+ 
+diff --git a/src/vulkan/wsi/wsi_lunet_hexp_sticky.c b/src/vulkan/wsi/wsi_lunet_hexp_sticky.c
+--- a/src/vulkan/wsi/wsi_lunet_hexp_sticky.c
++++ b/src/vulkan/wsi/wsi_lunet_hexp_sticky.c
+@@ -15,6 +15,8 @@
+ static int sticky_on;
+ static char sticky_reason[64];
+ static char sticky_detail[96];
++static char sticky_phase[32];
++static int sticky_errno;
+ 
+ static int
+ truthy_debug_flag(const char *v)
+@@ -71,6 +73,13 @@
+ bool
+ wsi_lunet_hexp_process_mark_sticky(const char *reason, const char *detail)
+ {
++   return wsi_lunet_hexp_process_mark_sticky_ex(reason, detail, "-", 0);
++}
++
++bool
++wsi_lunet_hexp_process_mark_sticky_ex(const char *reason, const char *detail,
++                                      const char *phase, int errn)
++{
+    bool first = false;
+ 
+    if (wsi_lunet_hexp_retry_enabled())
+@@ -83,10 +92,35 @@
+                reason && reason[0] ? reason : "error");
+       snprintf(sticky_detail, sizeof(sticky_detail), "%s",
+                detail && detail[0] ? detail : "-");
++      snprintf(sticky_phase, sizeof(sticky_phase), "%s",
++               phase && phase[0] ? phase : "-");
++      sticky_errno = errn;
+       first = true;
+    }
+    pthread_mutex_unlock(&sticky_mu);
+    return first;
++}
++
++const char *
++wsi_lunet_hexp_process_sticky_phase(void)
++{
++   const char *p;
++
++   pthread_mutex_lock(&sticky_mu);
++   p = sticky_on ? sticky_phase : "";
++   pthread_mutex_unlock(&sticky_mu);
++   return p;
++}
++
++int
++wsi_lunet_hexp_process_sticky_errno(void)
++{
++   int e;
++
++   pthread_mutex_lock(&sticky_mu);
++   e = sticky_on ? sticky_errno : 0;
++   pthread_mutex_unlock(&sticky_mu);
++   return e;
+ }
+ 
+ void
+@@ -96,6 +130,8 @@
+    sticky_on = 0;
+    sticky_reason[0] = '\0';
+    sticky_detail[0] = '\0';
++   sticky_phase[0] = '\0';
++   sticky_errno = 0;
+    pthread_mutex_unlock(&sticky_mu);
+ }
+ 
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.c b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+--- a/src/vulkan/wsi/wsi_common_lunet_host_export.c
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+@@ -214,8 +214,10 @@
+    fflush(stderr);
+ 
+    logcat_ok = hexp_try_logcat(body);
+-   if (!logcat_ok)
+-      hexp_write_run_log(line);
++   (void)logcat_ok;
++   /* Always append the run log so the first sticky reason/phase/errno
++    * survives a short stderr_tail even when logcat also succeeds. */
++   hexp_write_run_log(line);
+ }
+ 
+ static void
+@@ -276,28 +278,55 @@
+       sha, so, socket_path ? socket_path : "(null)", cres, cerr, errstr);
+ }
+ 
++static const char *
++hexp_errno_str(int errn)
++{
++   const char *s;
++
++   if (errn == 0)
++      return "Success";
++   if (errn < 0)
++      return "n/a";
++   s = strerror(errn);
++   return s ? s : "?";
++}
++
+ static void
+-wsi_lunet_hexp_log_fallback(const char *reason, const char *detail)
+-{
+-   wsi_lunet_hexp_trace("fallback reason=%s detail=%s",
+-                        reason ? reason : "unknown",
+-                        detail ? detail : "-");
++wsi_lunet_hexp_log_fallback(const char *reason, const char *detail,
++                            const char *phase, int errn)
++{
++   wsi_lunet_hexp_trace(
++      "fallback reason=%s detail=%s phase=%s errno=%d (%s)",
++      reason ? reason : "unknown",
++      detail ? detail : "-",
++      phase && phase[0] ? phase : "-",
++      errn,
++      hexp_errno_str(errn));
+ }
+ 
+ static void
+ wsi_lunet_hexp_log_skip_sticky(void)
+ {
+    const char *r = wsi_lunet_hexp_process_sticky_reason();
+-   wsi_lunet_hexp_trace("skip sticky reason=%s",
+-                        r && r[0] ? r : "unknown");
+-}
+-
+-/* Mark process sticky and print the full reason only the first time. */
++   const char *d = wsi_lunet_hexp_process_sticky_detail();
++   const char *p = wsi_lunet_hexp_process_sticky_phase();
++   int errn = wsi_lunet_hexp_process_sticky_errno();
++   wsi_lunet_hexp_trace(
++      "skip sticky reason=%s detail=%s phase=%s errno=%d (%s)",
++      r && r[0] ? r : "unknown",
++      d && d[0] ? d : "-",
++      p && p[0] ? p : "-",
++      errn,
++      hexp_errno_str(errn));
++}
++
++/* Mark process sticky and print reason, phase and errno only the first time. */
+ static bool
+-wsi_lunet_hexp_note_sticky(const char *reason, const char *detail)
+-{
+-   if (wsi_lunet_hexp_process_mark_sticky(reason, detail)) {
+-      wsi_lunet_hexp_log_fallback(reason, detail);
++wsi_lunet_hexp_note_sticky(const char *reason, const char *detail,
++                           const char *phase, int errn)
++{
++   if (wsi_lunet_hexp_process_mark_sticky_ex(reason, detail, phase, errn)) {
++      wsi_lunet_hexp_log_fallback(reason, detail, phase, errn);
+       return true;
+    }
+    return false;
+@@ -625,7 +654,7 @@
+       return;
+    }
+    if (!lunet_hexp_env_enabled()) {
+-      if (wsi_lunet_hexp_note_sticky("env_disabled", "LUNET_HOST_EXPORT")) {
++      if (wsi_lunet_hexp_note_sticky("env_disabled", "LUNET_HOST_EXPORT", "env", 0)) {
+          mesa_logi("lunet-hexp: LUNET_HOST_EXPORT disables host-export; "
+                    "using existing WSI");
+          wsi_lunet_hexp_log_enter(NULL, sock_path);
+@@ -634,7 +663,7 @@
+    }
+    if (!vk_format_to_hexp_names(format, vk_name, sizeof(vk_name),
+                                 fourcc, sizeof(fourcc))) {
+-      if (wsi_lunet_hexp_note_sticky("error", "unsupported format")) {
++      if (wsi_lunet_hexp_note_sticky("error", "unsupported format", "format", 0)) {
+          mesa_logi("lunet-hexp: unsupported format %u — falling back",
+                    (unsigned)format);
+          wsi_lunet_hexp_log_enter(NULL, sock_path);
+@@ -648,7 +677,7 @@
+       return;
+    h->session = lunet_hexp_session_create(hexp_mesa_log, NULL);
+    if (!h->session) {
+-      if (wsi_lunet_hexp_note_sticky("error", "nomem"))
++      if (wsi_lunet_hexp_note_sticky("error", "nomem", "nomem", 0))
+          wsi_lunet_hexp_log_enter(NULL, sock_path);
+       vk_free(&chain->alloc, h);
+       return;
+@@ -660,7 +689,9 @@
+          st, lunet_hexp_session_connect_errno(h->session));
+       const char *detail = (st == LUNET_HEXP_DISABLED)
+          ? "LUNET_HOST_EXPORT" : lunet_hexp_status_str(st);
+-      if (wsi_lunet_hexp_note_sticky(reason, detail)) {
++      if (wsi_lunet_hexp_note_sticky(
++             reason, detail, "handshake",
++             lunet_hexp_session_connect_errno(h->session))) {
+          wsi_lunet_hexp_log_enter(h->session, sock_path);
+          mesa_logi("lunet-hexp: handshake %s — falling back to existing WSI",
+                    lunet_hexp_status_str(st));
+@@ -681,7 +712,9 @@
+    if (st != LUNET_HEXP_OK) {
+       if (wsi_lunet_hexp_note_sticky(
+              wsi_lunet_hexp_reason_from_status(st, 0),
+-             lunet_hexp_status_str(st))) {
++             lunet_hexp_status_str(st),
++             "pool_request",
++             lunet_hexp_session_connect_errno(h->session))) {
+          wsi_lunet_hexp_log_enter(h->session, sock_path);
+          mesa_logi("lunet-hexp: pool_request %s — falling back",
+                    lunet_hexp_status_str(st));
+@@ -696,7 +729,7 @@
+    }
+ 
+    if (lunet_hexp_pool_count(h->session) != image_count) {
+-      if (wsi_lunet_hexp_note_sticky("error", "pool count mismatch")) {
++      if (wsi_lunet_hexp_note_sticky("error", "pool count mismatch", "pool_count", 0)) {
+          wsi_lunet_hexp_log_enter(h->session, sock_path);
+          mesa_logi("lunet-hexp: host offered %u buffers, swapchain wants %u — "
+                    "falling back",
+@@ -709,7 +742,7 @@
+    }
+ 
+    if (hexp_ensure_dma_buf_semaphore(chain, h) != VK_SUCCESS) {
+-      if (wsi_lunet_hexp_note_sticky("error", "no release sync_fd")) {
++      if (wsi_lunet_hexp_note_sticky("error", "no release sync_fd", "release_sync", 0)) {
+          wsi_lunet_hexp_log_enter(h->session, sock_path);
+          mesa_loge("lunet-hexp: cannot export a release SYNC_FD — falling back");
+       }
+@@ -768,7 +801,7 @@
+    }
+    vk_free(&chain->alloc, h);
+    chain->lunet_hexp = NULL;
+-   if (wsi_lunet_hexp_note_sticky("error", "import failed"))
++   if (wsi_lunet_hexp_note_sticky("error", "import failed", "import", 0))
+       mesa_logi("lunet-hexp: unbound, using existing WSI");
+ }
+ 
+@@ -804,9 +837,10 @@
+    if (st == LUNET_HEXP_TIMEOUT)
+       return timeout_ns == 0 ? VK_NOT_READY : VK_TIMEOUT;
+    if (st != LUNET_HEXP_OK) {
+-      wsi_lunet_hexp_process_mark_sticky(
++      wsi_lunet_hexp_process_mark_sticky_ex(
+          wsi_lunet_hexp_reason_from_status(st, 0),
+-         lunet_hexp_status_str(st));
++         lunet_hexp_status_str(st),
++         "acquire", 0);
+       mesa_loge("lunet-hexp: acquire failed: %s", lunet_hexp_status_str(st));
+       return VK_ERROR_SURFACE_LOST_KHR;
+    }

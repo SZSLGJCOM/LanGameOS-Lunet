@@ -1,0 +1,415 @@
+--- a/dlls/mfreadwrite/reader.c
++++ b/dlls/mfreadwrite/reader.c
+@@ -32,6 +32,8 @@
+ #include "mfreadwrite.h"
+ #include "d3d9.h"
+ #include "initguid.h"
++#include "d3d11.h"
++#include "d3d10.h"
+ #include "dxva2api.h"
+ 
+ #include "wine/debug.h"
+@@ -84,12 +86,19 @@
+     BOOL attributes_initialized;
+ };
+ 
++enum video_delivery
++{
++    VIDEO_NONE, VIDEO_DIRECT, VIDEO_GPU_COPY, VIDEO_CPU_COPY
++};
++
+ struct media_stream
+ {
+     IMFMediaStream *stream;
+     IMFMediaType *current;
+     struct list transforms;
+     IMFVideoSampleAllocatorEx *allocator;
++    BOOL allow_surface_copy, allow_surface_reuse;
++    enum video_delivery last_delivery;
+     IMFTransform *transform_service;
+     DWORD id;
+     unsigned int index;
+@@ -434,37 +443,37 @@
+         stream->requests--;
+ }
+ 
+-static void source_reader_copy_sample_buffer(IMFSample *src, IMFSample *dst)
++static HRESULT source_reader_copy_sample_metadata(IMFSample *src, IMFSample *dst)
++{
++    LONGLONG time = 0, duration = 0;
++    DWORD flags;
++    HRESULT hr;
++
++    if (FAILED(hr = IMFSample_GetSampleTime(src, &time)) && hr != MF_E_NO_SAMPLE_TIMESTAMP) return hr;
++    if (FAILED(hr = IMFSample_GetSampleDuration(src, &duration)) && hr != MF_E_NO_SAMPLE_DURATION) return hr;
++    if (FAILED(hr = IMFSample_GetSampleFlags(src, &flags))) return hr;
++    if (FAILED(hr = IMFSample_CopyAllItems(src, (IMFAttributes *)dst))) return hr;
++    if (FAILED(hr = IMFSample_SetSampleTime(dst, time))) return hr;
++    if (FAILED(hr = IMFSample_SetSampleDuration(dst, duration))) return hr;
++    return IMFSample_SetSampleFlags(dst, flags);
++}
++
++static HRESULT source_reader_copy_sample_buffer(IMFSample *src, IMFSample *dst)
+ {
+     IMFMediaBuffer *buffer;
+-    LONGLONG time;
+-    DWORD flags;
+-    HRESULT hr;
+-
+-    IMFSample_CopyAllItems(src, (IMFAttributes *)dst);
+-
+-    IMFSample_SetSampleDuration(dst, 0);
+-    IMFSample_SetSampleTime(dst, 0);
+-    IMFSample_SetSampleFlags(dst, 0);
+-
+-    if (SUCCEEDED(IMFSample_GetSampleDuration(src, &time)))
+-        IMFSample_SetSampleDuration(dst, time);
+-
+-    if (SUCCEEDED(IMFSample_GetSampleTime(src, &time)))
+-        IMFSample_SetSampleTime(dst, time);
+-
+-    if (SUCCEEDED(IMFSample_GetSampleFlags(src, &flags)))
+-        IMFSample_SetSampleFlags(dst, flags);
+-
+-    if (SUCCEEDED(IMFSample_ConvertToContiguousBuffer(src, NULL)))
+-    {
+-        if (SUCCEEDED(IMFSample_GetBufferByIndex(dst, 0, &buffer)))
+-        {
+-            if (FAILED(hr = IMFSample_CopyToBuffer(src, buffer)))
+-                WARN("Failed to copy a buffer, hr %#lx.\n", hr);
+-            IMFMediaBuffer_Release(buffer);
+-        }
+-    }
++    DWORD count, expected, written;
++    HRESULT hr;
++
++    if (FAILED(hr = source_reader_copy_sample_metadata(src, dst))) return hr;
++    if (FAILED(hr = IMFSample_GetBufferCount(src, &count))) return hr;
++    if (!count) return E_UNEXPECTED;
++    if (FAILED(hr = IMFSample_GetTotalLength(src, &expected))) return hr;
++    if (FAILED(hr = IMFSample_GetBufferByIndex(dst, 0, &buffer))) return hr;
++    hr = IMFSample_CopyToBuffer(src, buffer);
++    if (SUCCEEDED(hr) && SUCCEEDED(hr = IMFMediaBuffer_GetCurrentLength(buffer, &written)) && written != expected)
++        hr = E_UNEXPECTED;
++    IMFMediaBuffer_Release(buffer);
++    return hr;
+ }
+ 
+ static HRESULT source_reader_queue_response(struct source_reader *reader, struct media_stream *stream, HRESULT status,
+@@ -1239,6 +1248,239 @@
+     return response;
+ }
+ 
++struct video_surface
++{
++    IMFMediaBuffer *buffer;
++    ID3D11Texture2D *texture;
++    ID3D11Device *device;
++    D3D11_TEXTURE2D_DESC desc;
++};
++
++static void video_surface_release(struct video_surface *surface)
++{
++    if (surface->device) ID3D11Device_Release(surface->device);
++    if (surface->texture) ID3D11Texture2D_Release(surface->texture);
++    if (surface->buffer) IMFMediaBuffer_Release(surface->buffer);
++}
++
++/* Only full, packed RGB surfaces with an unambiguous subresource and layout. */
++static BOOL video_surface_matches(const D3D11_TEXTURE2D_DESC *desc, UINT64 size, DXGI_FORMAT format)
++{
++    return desc->Format == format && desc->Width == (UINT)(size >> 32) && desc->Height == (UINT)size &&
++            desc->ArraySize == 1 && desc->MipLevels == 1 && desc->SampleDesc.Count == 1 &&
++            !desc->SampleDesc.Quality && desc->Usage == D3D11_USAGE_DEFAULT && !desc->CPUAccessFlags &&
++            !(desc->MiscFlags & ~D3D11_RESOURCE_MISC_SHARED);
++}
++
++static BOOL video_surface_get(IMFSample *sample, UINT64 size, DXGI_FORMAT format, struct video_surface *surface)
++{
++    IMFDXGIBuffer *dxgi;
++    UINT subresource;
++    DWORD count;
++    HRESULT hr;
++
++    if (FAILED(IMFSample_GetBufferCount(sample, &count)) || count != 1 ||
++            FAILED(IMFSample_GetBufferByIndex(sample, 0, &surface->buffer)) ||
++            FAILED(IMFMediaBuffer_QueryInterface(surface->buffer, &IID_IMFDXGIBuffer, (void **)&dxgi))) return FALSE;
++
++    hr = IMFDXGIBuffer_GetSubresourceIndex(dxgi, &subresource);
++    if (SUCCEEDED(hr) && !subresource)
++        hr = IMFDXGIBuffer_GetResource(dxgi, &IID_ID3D11Texture2D, (void **)&surface->texture);
++    IMFDXGIBuffer_Release(dxgi);
++    if (FAILED(hr) || !surface->texture) return FALSE;
++    ID3D11Texture2D_GetDesc(surface->texture, &surface->desc);
++    if (!video_surface_matches(&surface->desc, size, format)) return FALSE;
++    ID3D11Texture2D_GetDevice(surface->texture, &surface->device);
++    return !!surface->device;
++}
++
++static BOOL video_same_object(IUnknown *left, IUnknown *right)
++{
++    IUnknown *a = NULL, *b = NULL;
++    BOOL same = SUCCEEDED(IUnknown_QueryInterface(left, &IID_IUnknown, (void **)&a)) &&
++            SUCCEEDED(IUnknown_QueryInterface(right, &IID_IUnknown, (void **)&b)) && a == b;
++    if (a) IUnknown_Release(a);
++    if (b) IUnknown_Release(b);
++    return same;
++}
++
++static BOOL video_surface_is_shareable(const struct video_surface *surface)
++{
++    IDXGIResource *resource;
++    HANDLE handle = NULL;
++    HRESULT hr;
++
++    if (surface->desc.MiscFlags != D3D11_RESOURCE_MISC_SHARED ||
++            surface->desc.BindFlags != D3D11_BIND_SHADER_RESOURCE ||
++            FAILED(ID3D11Texture2D_QueryInterface(surface->texture, &IID_IDXGIResource, (void **)&resource)))
++        return FALSE;
++    hr = IDXGIResource_GetSharedHandle(resource, &handle);
++    IDXGIResource_Release(resource);
++    return hr == S_OK && handle && handle != INVALID_HANDLE_VALUE;
++}
++
++static BOOL attribute_matches(IMFAttributes *attributes, const GUID *key, UINT32 expected)
++{
++    UINT32 value;
++    HRESULT hr = IMFAttributes_GetUINT32(attributes, key, &value);
++    return hr == MF_E_ATTRIBUTENOTFOUND || (hr == S_OK && value == expected);
++}
++
++static BOOL video_surface_policy(IMFAttributes *attributes)
++{
++    static const GUID *const pool_counts[] =
++    {
++        &MF_SA_REQUIRED_SAMPLE_COUNT, &MF_SA_REQUIRED_SAMPLE_COUNT_PROGRESSIVE,
++        &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT_PROGRESSIVE,
++    };
++    MF_ATTRIBUTE_TYPE type;
++    unsigned int i;
++
++    if (IMFAttributes_GetItemType(attributes, &MF_SA_D3D11_SHARED, &type) != MF_E_ATTRIBUTENOTFOUND ||
++            !attribute_matches(attributes, &MF_SA_D3D11_SHARED_WITHOUT_MUTEX, TRUE) ||
++            !attribute_matches(attributes, &MF_SA_D3D11_HW_PROTECTED, FALSE) ||
++            !attribute_matches(attributes, &MF_MT_DRM_FLAGS, 0) ||
++            !attribute_matches(attributes, &MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT) ||
++            !attribute_matches(attributes, &MF_SA_BUFFERS_PER_SAMPLE, 1))
++        return FALSE;
++    for (i = 0; i < ARRAY_SIZE(pool_counts); ++i)
++        if (IMFAttributes_GetItemType(attributes, pool_counts[i], &type) != MF_E_ATTRIBUTENOTFOUND) return FALSE;
++    return TRUE;
++}
++
++static BOOL video_reader_read_only(IMFAttributes *attributes)
++{
++    UINT32 source = 0, allocator = 0;
++    HRESULT source_hr = IMFAttributes_GetUINT32(attributes, &MF_SOURCE_READER_D3D11_BIND_FLAGS, &source);
++    HRESULT allocator_hr = IMFAttributes_GetUINT32(attributes, &MF_SA_D3D11_BINDFLAGS, &allocator);
++
++    /* Without an explicit consumer bind, keep the allocator's format-specific default. */
++    return (source_hr == S_OK || source_hr == MF_E_ATTRIBUTENOTFOUND) &&
++            (allocator_hr == S_OK || allocator_hr == MF_E_ATTRIBUTENOTFOUND) &&
++            (source | allocator) == D3D11_BIND_SHADER_RESOURCE;
++}
++
++static DXGI_FORMAT video_surface_format(IMFMediaType *type)
++{
++    GUID subtype;
++
++    if (FAILED(IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype))) return DXGI_FORMAT_UNKNOWN;
++    if (IsEqualGUID(&subtype, &MFVideoFormat_ARGB32)) return DXGI_FORMAT_B8G8R8A8_UNORM;
++    if (IsEqualGUID(&subtype, &MFVideoFormat_RGB32)) return DXGI_FORMAT_B8G8R8X8_UNORM;
++    if (IsEqualGUID(&subtype, &MFVideoFormat_ABGR32)) return DXGI_FORMAT_R8G8B8A8_UNORM;
++    return DXGI_FORMAT_UNKNOWN;
++}
++
++static void video_record_delivery(struct media_stream *stream, enum video_delivery route, const char *reason)
++{
++    static const char *const names[] = {"none", "direct", "gpu-copy", "cpu-copy"};
++
++    if (stream->last_delivery != route)
++        MESSAGE("mf-video route=%s reason=%s\n", names[route], reason);
++    stream->last_delivery = route;
++}
++
++/* Hold either the producer's tracked sample or an independent allocator sample for
++ * the entire consumer lifetime. A failed allocation alone leaves the response queued. */
++static HRESULT video_deliver_sample(struct source_reader *reader, struct media_stream *stream, IMFSample *input,
++        IMFSample **output, BOOL *allocation_failed)
++{
++    struct video_surface src = {0}, dst = {0};
++    IMFDXGIDeviceManager *manager = NULL;
++    ID3D11DeviceContext *context = NULL;
++    ID3D10Multithread *multithread = NULL;
++    IMFTrackedSample *tracked = NULL;
++    ID3D11Device *device = NULL;
++    HANDLE device_handle = NULL;
++    const char *reason = "allocator-contract";
++    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
++    BOOL can_copy = FALSE;
++    UINT64 size = 0;
++    DWORD bytes = 0;
++    HRESULT hr;
++
++    *output = NULL;
++    *allocation_failed = FALSE;
++    if (!stream->allow_surface_copy || !video_surface_policy((IMFAttributes *)stream->current)) goto allocate;
++
++    reason = "source-layout";
++    format = video_surface_format(stream->current);
++    if (format == DXGI_FORMAT_UNKNOWN || FAILED(IMFMediaType_GetUINT64(stream->current, &MF_MT_FRAME_SIZE, &size)) ||
++            !video_surface_get(input, size, format, &src) ||
++            FAILED(IMFMediaBuffer_GetCurrentLength(src.buffer, &bytes)) || !bytes ||
++            (UINT64)src.desc.Width * src.desc.Height != bytes / 4 || bytes % 4) goto allocate;
++
++    reason = "producer-ownership";
++    if (FAILED(IMFSample_QueryInterface(input, &IID_IMFTrackedSample, (void **)&tracked))) goto allocate;
++
++    reason = "manager-device";
++    if (FAILED(IUnknown_QueryInterface(reader->device_manager, &IID_IMFDXGIDeviceManager, (void **)&manager)) ||
++            FAILED(IMFDXGIDeviceManager_OpenDeviceHandle(manager, &device_handle)) ||
++            FAILED(IMFDXGIDeviceManager_GetVideoService(manager, device_handle, &IID_ID3D11Device, (void **)&device)) ||
++            !video_same_object((IUnknown *)src.device, (IUnknown *)device)) goto allocate;
++
++    reason = "device-context";
++    if (ID3D11Device_GetCreationFlags(device) & D3D11_CREATE_DEVICE_SINGLETHREADED) goto allocate;
++    ID3D11Device_GetImmediateContext(device, &context);
++    if (!context || FAILED(ID3D11DeviceContext_QueryInterface(context, &IID_ID3D10Multithread,
++            (void **)&multithread))) goto allocate;
++
++    if (stream->allow_surface_reuse && attribute_matches((IMFAttributes *)stream->current, &MF_SA_D3D11_BINDFLAGS,
++            D3D11_BIND_SHADER_RESOURCE) && video_surface_is_shareable(&src))
++    {
++        ID3D10Multithread_Enter(multithread);
++        ID3D11DeviceContext_Flush(context);
++        ID3D10Multithread_Leave(multithread);
++        if (FAILED(hr = ID3D11Device_GetDeviceRemovedReason(device)) ||
++                FAILED(hr = IMFDXGIDeviceManager_TestDevice(manager, device_handle))) goto done;
++        /* Transfer the queued sample reference intact, including tracking and metadata. */
++        video_record_delivery(stream, VIDEO_DIRECT, "tracked-shared-surface");
++        goto done;
++    }
++    can_copy = TRUE;
++    reason = "allocator-output";
++allocate:
++    if (FAILED(hr = IMFVideoSampleAllocatorEx_AllocateSample(stream->allocator, output)))
++    {
++        *allocation_failed = TRUE;
++        goto done;
++    }
++    if (can_copy && video_surface_get(*output, size, format, &dst) &&
++            video_same_object((IUnknown *)dst.device, (IUnknown *)device) &&
++            !video_same_object((IUnknown *)src.texture, (IUnknown *)dst.texture))
++    {
++        if (FAILED(hr = source_reader_copy_sample_metadata(input, *output)) ||
++                FAILED(hr = IMFMediaBuffer_SetCurrentLength(dst.buffer, bytes))) goto done;
++
++        ID3D10Multithread_Enter(multithread);
++        ID3D11DeviceContext_CopySubresourceRegion(context, (ID3D11Resource *)dst.texture, 0, 0, 0, 0,
++                (ID3D11Resource *)src.texture, 0, NULL);
++        if (dst.desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED) ID3D11DeviceContext_Flush(context);
++        ID3D10Multithread_Leave(multithread);
++        if (FAILED(hr = ID3D11Device_GetDeviceRemovedReason(device)) ||
++                FAILED(hr = IMFDXGIDeviceManager_TestDevice(manager, device_handle))) goto done;
++        video_record_delivery(stream, VIDEO_GPU_COPY, reason);
++    }
++    else
++    {
++        if (can_copy) reason = "destination-layout";
++        hr = source_reader_copy_sample_buffer(input, *output);
++        if (SUCCEEDED(hr) && (reader->flags & SOURCE_READER_DXGI_DEVICE_MANAGER))
++            video_record_delivery(stream, VIDEO_CPU_COPY, reason);
++    }
++
++done:
++    if (tracked) IMFTrackedSample_Release(tracked);
++    if (multithread) ID3D10Multithread_Release(multithread);
++    if (context) ID3D11DeviceContext_Release(context);
++    if (device) ID3D11Device_Release(device);
++    if (device_handle) IMFDXGIDeviceManager_CloseDeviceHandle(manager, device_handle);
++    if (manager) IMFDXGIDeviceManager_Release(manager);
++    video_surface_release(&dst);
++    video_surface_release(&src);
++    return hr;
++}
++
+ static struct stream_response *media_stream_pop_response(struct source_reader *reader, struct media_stream *stream)
+ {
+     struct stream_response *response;
+@@ -1253,23 +1495,32 @@
+         if (!stream && response->stream_index < reader->stream_count)
+             stream = &reader->streams[response->stream_index];
+ 
+-        if (response->sample && stream->allocator)
+-        {
+-            /* Return allocation error to the caller, while keeping original response sample in for later. */
+-            if (SUCCEEDED(hr = IMFVideoSampleAllocatorEx_AllocateSample(stream->allocator, &sample)))
++        if (response->sample && stream && stream->allocator)
++        {
++            BOOL allocation_failed;
++
++            hr = video_deliver_sample(reader, stream, response->sample, &sample, &allocation_failed);
++            if (allocation_failed)
+             {
+-                source_reader_copy_sample_buffer(response->sample, sample);
+-                IMFSample_Release(response->sample);
+-                response->sample = sample;
+-            }
+-            else
+-            {
+-                if (!(response = calloc(1, sizeof(*response))))
+-                    return NULL;
+-
++                if (!(response = calloc(1, sizeof(*response)))) return NULL;
++                response->stream_index = stream->index;
+                 response->status = hr;
+                 response->stream_flags = MF_SOURCE_READERF_ERROR;
+                 return response;
++            }
++            if (FAILED(hr))
++            {
++                WARN("Failed to deliver video sample, hr %#lx.\\n", hr);
++                if (sample) IMFSample_Release(sample);
++                IMFSample_Release(response->sample);
++                response->sample = NULL;
++                response->status = hr;
++                response->stream_flags |= MF_SOURCE_READERF_ERROR;
++            }
++            else if (sample)
++            {
++                IMFSample_Release(response->sample);
++                response->sample = sample;
+             }
+         }
+ 
+@@ -2012,9 +2263,13 @@
+ {
+     struct media_stream *stream = &reader->streams[index];
+     IMFAttributes *attributes = NULL;
++    IMFStreamDescriptor *descriptor;
++    BOOL selected;
+     GUID major = { 0 };
+     HRESULT hr;
+ 
++    stream->last_delivery = VIDEO_NONE;
++    stream->allow_surface_copy = stream->allow_surface_reuse = FALSE;
+     IMFMediaType_GetMajorType(stream->current, &major);
+     if (!IsEqualGUID(&major, &MFMediaType_Video))
+         return S_OK;
+@@ -2045,6 +2300,16 @@
+             attributes, stream->current)))
+     {
+         WARN("Failed to initialize sample allocator, hr %#lx.\n", hr);
++    }
++
++    /* Use the original allocator and its bind/sharing policy for every fallback. */
++    if (SUCCEEDED(hr) && (reader->flags & SOURCE_READER_DXGI_DEVICE_MANAGER) && reader->attributes &&
++            video_surface_policy(reader->attributes) &&
++            SUCCEEDED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(reader->descriptor, index, &selected, &descriptor)))
++    {
++        stream->allow_surface_copy = attribute_matches((IMFAttributes *)descriptor, &MF_SD_PROTECTED, FALSE);
++        stream->allow_surface_reuse = stream->allow_surface_copy && video_reader_read_only(reader->attributes);
++        IMFStreamDescriptor_Release(descriptor);
+     }
+ 
+     if (attributes)

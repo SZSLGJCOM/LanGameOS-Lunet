@@ -1,0 +1,26 @@
+{
+  "schema": "langame.arcade-hardware-source-evidence.v1",
+  "records": [
+    {
+      "evidence_id": "fujitsu_mbm29f016a_ds05_20844_4e",
+      "publisher": "Fujitsu Semiconductor Limited",
+      "document_id": "DS05-20844-4E",
+      "document_title": "MBM29F016A-70/-90/-12 FLASH MEMORY CMOS 16M (2M x 8) BIT",
+      "device": "MBM29F016A",
+      "retrieved_at": "2026-08-28",
+      "retrieval_url": "https://datasheet.eeworld.com.cn/view/1160348.html",
+      "archival_cross_check_url": "https://www.alldatasheet.jp/html-pdf/61796/FUJITSU/MBM29F016A-90PFTN/3127/12/MBM29F016A-90PFTN.html",
+      "rights_boundary": "Public hardware-document facts are used only for an independent, clean-room research implementation. No document text, diagram, ROM, key, MAME source, driver table, generated vector, capture, or binary is retained in this repository.",
+      "allowed_facts": [
+        "Each MBM29F016A device is a 2 MiB by 8-bit array with 32 uniform 64 KiB erase sectors.",
+        "The command register uses low address patterns 0x555 and 0x2aa; an incorrect command sequence returns the device to read mode.",
+        "Read/reset, autoselect, byte-program, chip-erase, and sector-erase use the published JEDEC command sequences; autoselect identifies Fujitsu as 0x04 and MBM29F016A as 0xad.",
+        "Byte programming cannot convert a stored 0 bit back to 1; an erase operation is required before that transition."
+      ],
+      "not_adopted": [
+        "High-voltage sector protection and temporary unprotection wiring.",
+        "RY/BY pin wiring, physical timing, data-polling, toggle-bit, erase-suspend, and erase-resume behavior absent a separately reviewed CPS-3 timing and pin-level integration source."
+      ]
+    }
+  ]
+}

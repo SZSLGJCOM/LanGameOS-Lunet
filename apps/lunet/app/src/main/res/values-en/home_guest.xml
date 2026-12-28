@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_guest_lang_title">Linux session language</string>
+    <string name="home_guest_lang_follow_system">Use system language</string>
+    <string name="home_guest_lang_current">current</string>
+    <string name="home_guest_lang_unknown">Unknown until the first session</string>
+    <string name="home_guest_lang_next_session">Applies to the next session. Running sessions are unaffected.</string>
+    <string name="home_guest_lang_scope">Linux and Steam use this language unless you set a different one in Steam. If the language is unavailable in Linux, the session will use English.</string>
+    <string name="home_guest_lang_source">Based on the last session startup record.</string>
+    <string name="home_guest_lang_actual_prefix">Last session:\u0020</string>
+    <string name="home_guest_lang_as_chosen">\u0020(as requested)</string>
+    <string name="home_guest_lang_fell_back_no_request">\u0020(default used, no language requested)</string>
+    <string name="home_guest_lang_fell_back_missing_prefix">\u0020(default used,\u0020</string>
+    <string name="home_guest_lang_fell_back_missing_suffix">was unavailable)</string>
+    <string name="home_guest_lang_recorded_at">Recorded:\u0020</string>
+    <string name="home_setup_manage_storage">Manage storage</string>
+    <string name="home_setup_manage_storage_desc">Return after cleanup to check space again. Your downloads stay selected.</string>
+    <string name="home_setup_back_to_setup">Back to setup</string>
+    <string name="home_setup_checking_space">Checking runtime files and storage again…</string>
+    <string name="home_setup_continue_ready">Confirm and continue</string>
+    <string name="home_setup_install_shortfall">You need %1$s more space. No download has started. Free up space in “Manage storage” and tap “Back to setup” to check again, or tap “Recheck space” after cleanup.</string>
+    <string name="home_storage_setup_safe_only">Setup is waiting. Clean up the items below, then return to setup. Exit setup first for other storage actions.</string>
+</resources>

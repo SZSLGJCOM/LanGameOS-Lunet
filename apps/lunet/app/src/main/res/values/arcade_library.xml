@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_library_title">街机游戏</string>
+    <string name="arcade_library_start">开始游戏</string>
+    <string name="arcade_library_empty">支持 ZIP 和 LGARC 游戏文件，可多选，无需解压。</string>
+    <string name="arcade_library_import">导入游戏</string>
+    <string name="arcade_library_help">导入说明</string>
+    <string name="arcade_library_games">游戏文件</string>
+    <string name="arcade_library_games_hint">请选择完整的街机 ZIP 或 LGARC 文件。保留原文件名，无需解压。可一次选择多个文件，Lunet 会检查内容并保存副本。</string>
+    <string name="arcade_library_firmware">配套固件</string>
+    <string name="arcade_library_firmware_hint">如果游戏需要固件，可和游戏一起选择，或先单独导入。请自行准备，Lunet 不提供游戏或固件。</string>
+    <string name="arcade_library_qsound">CPS-2 可导入 qsound.zip 或 dl-1425.bin。</string>
+    <string name="arcade_library_neogeo">Neo Geo 可导入 neogeo.zip 或 aes.zip。</string>
+    <string name="arcade_library_pgm">PGM 可导入主板固件 pgm.zip。游戏版本仍需引擎支持。</string>
+    <string name="arcade_library_loading">正在读取游戏库…</string>
+    <string name="arcade_library_copying">正在复制并检查文件…</string>
+    <string name="arcade_library_description">%1$s · %2$d 人 · %3$d 键 · %4$s</string>
+    <string name="arcade_library_controls">%1$d 人　·　%2$d 键</string>
+    <string name="arcade_library_play">启动 %1$s，%2$s</string>
+    <string name="arcade_library_picker_error">无法打开文件，请启用系统文件选择器。</string>
+    <string name="arcade_library_unreadable">无法读取文件，请检查访问权限后重试。</string>
+    <string name="arcade_library_load_error">无法读取街机游戏库，请检查设备存储空间。</string>
+    <string name="arcade_library_core_error">街机引擎加载失败，请检查应用安装是否完整。</string>
+    <string name="arcade_library_new_games">已添加 %1$d 款游戏</string>
+    <string name="arcade_library_new_firmware">已添加 %1$d 份固件</string>
+    <string name="arcade_library_duplicates">%1$d 个文件已在库中</string>
+    <string name="arcade_library_issues">%1$d 个文件未导入，查看原因</string>
+    <string name="arcade_library_problem_title">未导入的文件</string>
+    <string name="arcade_library_problem_hint">若提示缺少文件，请核对游戏包和配套固件。若提示空间不足，请先腾出存储空间。</string>
+</resources>

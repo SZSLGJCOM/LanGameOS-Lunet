@@ -1,0 +1,224 @@
+From: Grok Bot
+Subject: [PATCH 8/8] wsi/lunet: negotiate host-export buffer counts
+
+wanted=5 in hello logs is wanted_caps.len, not a buffer request.
+Mesa Wayland WSI advertises minImageCount=WSI_WL_BUMPED_NUM_IMAGES (4)
+when wp_fifo is absent, so vkcube pool_request uses count=4.
+The host used to advertise max_buffers=3 and ignore AllocPool.count,
+so it offered 3 and the guest rejected the pool.
+
+After caps, lunet_hexp_negotiate_image_count clamps the request into
+the host max_buffers (protocol default 6) and falls back clearly when
+the application's minImageCount exceeds that cap. Surface caps
+maxImageCount is lowered to the same host limit. try_bind keeps
+chain->image_count in lock-step with the negotiated pool size.
+
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.h b/src/vulkan/wsi/lunet_hexp_proto.h
+--- a/src/vulkan/wsi/lunet_hexp_proto.h	2026-11-10 23:07:48.000000000 +0800
++++ b/src/vulkan/wsi/lunet_hexp_proto.h	2026-11-11 14:30:40.473353795 +0800
+@@ -31,6 +31,9 @@
+ #define LUNET_HEXP_DEFAULT_SOCK      "/run/lunet/host-export.sock"
+ #define LUNET_HEXP_HELLO_TIMEOUT_MS  3000
+ #define LUNET_HEXP_MAX_BUFFERS       8
++/* Advertised host cap; must match lunet-pc-runtime MAX_POOL_BUFFERS. */
++#define LUNET_HEXP_HOST_MAX_BUFFERS  6
++#define LUNET_HEXP_HOST_MIN_BUFFERS  3
+ #define LUNET_HEXP_MAX_PLANES        4
+ #define LUNET_HEXP_MAX_DAMAGE        16
+ #define LUNET_HEXP_MAX_FEATURES      16
+@@ -223,6 +226,22 @@
+ 
+ uint32_t lunet_hexp_pool_count(const struct lunet_hexp_session *s);
+ uint32_t lunet_hexp_pool_generation(const struct lunet_hexp_session *s);
++
++/* After caps: pick the pool_request count.
++ * - If min_image_count > max_buffers, returns LUNET_HEXP_SIZE and does
++ *   not write *out_count (caller must fall back).
++ * - Otherwise writes a count in [min_image_count, max_buffers], raised
++ *   to LUNET_HEXP_HOST_MIN_BUFFERS when that still fits the cap, and
++ *   clamped down to max_buffers when image_count is higher.
++ * - *clamped (optional) is 1 when the result is below image_count.
++ * max_buffers == 0 returns LUNET_HEXP_UNAVAILABLE.
++ */
++enum lunet_hexp_status
++lunet_hexp_negotiate_image_count(uint32_t min_image_count,
++                                 uint32_t image_count,
++                                 uint32_t max_buffers,
++                                 uint32_t *out_count,
++                                 int *clamped);
+ const struct lunet_hexp_buffer *
+ lunet_hexp_pool_buffer(const struct lunet_hexp_session *s, uint32_t index);
+ 
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.c b/src/vulkan/wsi/lunet_hexp_proto.c
+--- a/src/vulkan/wsi/lunet_hexp_proto.c	2026-11-10 23:07:48.000000000 +0800
++++ b/src/vulkan/wsi/lunet_hexp_proto.c	2026-11-11 14:30:40.475851345 +0800
+@@ -1770,6 +1770,43 @@
+    pthread_mutex_unlock(&s->lock);
+ }
+ 
++enum lunet_hexp_status
++lunet_hexp_negotiate_image_count(uint32_t min_image_count,
++                                 uint32_t image_count,
++                                 uint32_t max_buffers,
++                                 uint32_t *out_count,
++                                 int *clamped)
++{
++   uint32_t want;
++
++   if (clamped)
++      *clamped = 0;
++   if (!out_count)
++      return LUNET_HEXP_PROTOCOL;
++   if (max_buffers == 0)
++      return LUNET_HEXP_UNAVAILABLE;
++   if (min_image_count == 0)
++      min_image_count = image_count ? image_count : 1;
++   if (min_image_count > max_buffers)
++      return LUNET_HEXP_SIZE;
++
++   want = image_count;
++   if (want < min_image_count)
++      want = min_image_count;
++   if (want < LUNET_HEXP_HOST_MIN_BUFFERS &&
++       LUNET_HEXP_HOST_MIN_BUFFERS <= max_buffers)
++      want = LUNET_HEXP_HOST_MIN_BUFFERS;
++   if (want > max_buffers) {
++      want = max_buffers;
++      if (clamped)
++         *clamped = 1;
++   } else if (want < image_count && clamped) {
++      *clamped = 1;
++   }
++   *out_count = want;
++   return LUNET_HEXP_OK;
++}
++
+ void
+ lunet_hexp_bye(struct lunet_hexp_session *s, const char *reason)
+ {
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.h b/src/vulkan/wsi/wsi_common_lunet_host_export.h
+--- a/src/vulkan/wsi/wsi_common_lunet_host_export.h	2026-11-10 23:07:48.000000000 +0800
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.h	2026-11-11 14:30:40.477957933 +0800
+@@ -63,9 +63,16 @@
+ wsi_lunet_hexp_try_bind_swapchain(struct wsi_swapchain *chain,
+                                   uint32_t width, uint32_t height,
+                                   VkFormat format, uint32_t image_count,
++                                  uint32_t min_image_count,
+                                   const char *surface_kind,
+                                   const uint32_t *x_window);
+ 
++/* After Mesa fills surface caps, cap maxImageCount to the host-export
++ * limit (and lower minImageCount if it would exceed that). No-op when
++ * LUNET_HOST_EXPORT disables the path. */
++void
++wsi_lunet_hexp_apply_surface_image_counts(VkSurfaceCapabilitiesKHR *caps);
++
+ /* Undo a successful bind and restore the original image_info, so the
+  * same vkCreateSwapchainKHR can retry the existing WSI path after an
+  * import failure. */
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.c b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+--- a/src/vulkan/wsi/wsi_common_lunet_host_export.c	2026-11-11 13:49:42.000000000 +0800
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.c	2026-11-11 14:30:40.480357431 +0800
+@@ -629,9 +629,25 @@
+ }
+ 
+ void
++wsi_lunet_hexp_apply_surface_image_counts(VkSurfaceCapabilitiesKHR *caps)
++{
++   uint32_t host_max = LUNET_HEXP_HOST_MAX_BUFFERS;
++
++   if (!caps)
++      return;
++   if (!lunet_hexp_env_enabled())
++      return;
++   if (caps->maxImageCount == 0 || caps->maxImageCount > host_max)
++      caps->maxImageCount = host_max;
++   if (caps->minImageCount > caps->maxImageCount)
++      caps->minImageCount = caps->maxImageCount;
++}
++
++void
+ wsi_lunet_hexp_try_bind_swapchain(struct wsi_swapchain *chain,
+                                   uint32_t width, uint32_t height,
+                                   VkFormat format, uint32_t image_count,
++                                  uint32_t min_image_count,
+                                   const char *surface_kind,
+                                   const uint32_t *x_window)
+ {
+@@ -706,6 +722,38 @@
+    mods = caps && caps->n_modifiers ? caps->modifiers : NULL;
+    n_mods = caps ? caps->n_modifiers : 0;
+ 
++   {
++      uint32_t want = image_count;
++      int clamped = 0;
++      uint32_t max_buffers = caps ? caps->max_buffers : 0;
++      st = lunet_hexp_negotiate_image_count(min_image_count, image_count,
++                                            max_buffers, &want, &clamped);
++      if (st != LUNET_HEXP_OK) {
++         char detail[160];
++         snprintf(detail, sizeof(detail),
++                  "minImageCount=%u image_count=%u exceeds host max_buffers=%u",
++                  min_image_count, image_count, max_buffers);
++         if (wsi_lunet_hexp_note_sticky("error", detail, "image_count", 0)) {
++            wsi_lunet_hexp_log_enter(h->session, sock_path);
++            mesa_logi("lunet-hexp: %s -- falling back to existing WSI",
++                      detail);
++         }
++         lunet_hexp_bye(h->session, "client_fallback");
++         lunet_hexp_session_destroy(h->session);
++         vk_free(&chain->alloc, h);
++         return;
++      }
++      if (clamped) {
++         mesa_logi("lunet-hexp: clamping image_count %u (minImageCount=%u) "
++                   "to host max_buffers=%u -> request %u",
++                   image_count, min_image_count, max_buffers, want);
++      }
++      /* Keep WSI image_count in lock-step with the host pool size. */
++      if (chain->image_count != want)
++         chain->image_count = want;
++      image_count = want;
++   }
++
+    st = lunet_hexp_pool_request(h->session, width, height, fourcc, vk_name,
+                                 usage, image_count, mods, n_mods,
+                                 surface_kind, x_window);
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+--- a/src/vulkan/wsi/wsi_common_wayland.c	2026-11-11 10:43:22.000000000 +0800
++++ b/src/vulkan/wsi/wsi_common_wayland.c	2026-11-11 14:30:40.481730424 +0800
+@@ -1886,6 +1886,7 @@
+ 
+    /* There is no real maximum */
+    caps->surfaceCapabilities.maxImageCount = 0;
++   wsi_lunet_hexp_apply_surface_image_counts(&caps->surfaceCapabilities);
+ 
+    caps->surfaceCapabilities.currentExtent = (VkExtent2D) { UINT32_MAX, UINT32_MAX };
+    caps->surfaceCapabilities.minImageExtent = (VkExtent2D) { 1, 1 };
+@@ -4188,6 +4189,7 @@
+    wsi_lunet_hexp_try_bind_swapchain(&chain->base,
+                                      chain->extent.width, chain->extent.height,
+                                      chain->vk_format, chain->base.image_count,
++                                     pCreateInfo->minImageCount,
+                                      "wayland", NULL);
+ 
+    {
+diff --git a/src/vulkan/wsi/wsi_common_x11.c b/src/vulkan/wsi/wsi_common_x11.c
+--- a/src/vulkan/wsi/wsi_common_x11.c	2026-11-10 20:53:48.000000000 +0800
++++ b/src/vulkan/wsi/wsi_common_x11.c	2026-11-11 14:30:40.483356276 +0800
+@@ -825,6 +825,7 @@
+ 
+    /* There is no real maximum */
+    caps->surfaceCapabilities.maxImageCount = 0;
++   wsi_lunet_hexp_apply_surface_image_counts(&caps->surfaceCapabilities);
+ 
+    caps->surfaceCapabilities.supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    caps->surfaceCapabilities.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+@@ -3569,6 +3570,7 @@
+                                         chain->extent.width, chain->extent.height,
+                                         pCreateInfo->imageFormat,
+                                         chain->base.image_count,
++                                        pCreateInfo->minImageCount,
+                                         "x11", &xwin);
+    }
+ 

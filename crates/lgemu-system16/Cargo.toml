@@ -1,0 +1,24 @@
+[package]
+name = "lgemu-system16"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Sega System 16 hardware emulation and execution probes"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[dependencies]
+langameos-codec = { path = "../langameos-codec" }
+serde.workspace = true
+sha2.workspace = true
+lgemu-m68k = { path = "../lgemu-m68k" }
+lgemu-mcs48 = { path = "../lgemu-mcs48" }
+lgemu-rf5c68 = { path = "../lgemu-rf5c68" }
+lgemu-upd7759 = { path = "../lgemu-upd7759" }
+lgemu-ym2151 = { path = "../lgemu-ym2151" }
+lgemu-ym3438 = { path = "../lgemu-ym3438" }
+lgemu-z80 = { path = "../lgemu-z80" }
+zip.workspace = true

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_wine_ready">Ready: %1$s</string>
+    <string name="setup_wine_missing">Missing %1$s. Download size: %2$s.</string>
+    <string name="setup_wine_blocked">Can’t install yet. %1$s</string>
+    <string name="setup_wine_separator">,\u0020</string>
+    <string name="setup_wine_title">Windows compatibility layer</string>
+    <string name="setup_wine_about">Windows games run through Wine and also need DXVK to translate D3D9–11 graphics to Vulkan and FEX for x86 translation. Lunet automatically selects the best installed versions unless you choose them yourself.</string>
+    <string name="setup_wine_steam">After installation, Lunet Wine will be added as a compatibility tool when you start Steam. Select it under Properties → Compatibility for a Windows game in Steam. Lunet won’t change your Steam settings.</string>
+    <string name="setup_wine_no_catalog">Set up a component catalog before installing.</string>
+    <string name="setup_wine_unsupported">This device can’t run Linux sessions locally, so the Windows compatibility layer isn’t needed.</string>
+    <string name="setup_wine_no_source">No download source configured</string>
+    <string name="setup_wine_no_candidate">No version for this device</string>
+    <string name="setup_wine_failed_reason">Can’t install (%1$s)</string>
+    <string name="setup_wine_checking">Checking installed components…</string>
+    <string name="setup_wine_check_failed">Couldn’t read component status. %1$s</string>
+    <string name="setup_wine_status">Current status</string>
+    <string name="setup_wine_ready_desc">Compatibility layer ready</string>
+    <string name="setup_wine_install_missing">Install missing components</string>
+    <string name="setup_wine_download_size">Download size %1$s. Unavailable during a session</string>
+    <string name="setup_wine_versions">View all components and versions</string>
+    <string name="setup_wine_install">Install %1$s</string>
+    <string name="setup_wine_downloaded">\u0020(%1$s downloaded, will resume)</string>
+    <string name="setup_wine_space">Download and installation need up to %1$s. Estimated total after unpacking on first launch is %2$s. Available now: %3$s.</string>
+    <string name="setup_wine_shortfall">Free up %1$s more space before installing.</string>
+    <string name="setup_wine_start">Start installation</string>
+    <string name="setup_wine_cancel">Cancel installation</string>
+    <string name="setup_wine_cancel_desc">Keep downloaded data and resume next time</string>
+    <string name="setup_wine_no_space">Free up space before installing</string>
+    <string name="setup_wine_connecting">%1$s · Connecting to the download source…</string>
+    <string name="setup_wine_verifying">%1$s · Verifying and installing…</string>
+    <string name="setup_wine_installed">Installed %1$s</string>
+    <string name="setup_wine_incomplete">Installation finished, but the compatibility layer is incomplete. %1$s</string>
+    <string name="setup_wine_cancelled">Installation cancelled. Downloaded data was kept.</string>
+    <string name="setup_wine_failed">Installation failed. %1$s</string>
+</resources>

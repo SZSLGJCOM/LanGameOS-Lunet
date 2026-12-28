@@ -1,0 +1,183 @@
+package com.langame.lunet
+
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+class UpdateTransferTest {
+    @get:Rule val root = TemporaryFolder()
+    private val first = "https://a.example.org/client.apk"
+    private val second = "https://b.example.org/client.apk"
+    private val sources = listOf(first, second)
+    private val payload = "original".toByteArray()
+    private val spec = UpdateFile(payload.size.toLong(), UpdateProtocol.sha(payload), sources)
+    private class Response(
+        target: URL,
+        val status: Int = 200,
+        val data: ByteArray,
+        val range: String? = null,
+        val redirect: String? = null,
+    ) : HttpURLConnection(target) {
+        var closed = false
+        override fun connect() = Unit
+        override fun disconnect() { closed = true }
+        override fun usingProxy() = false
+        override fun getResponseCode() = status
+        override fun getInputStream() = ByteArrayInputStream(data)
+        override fun getHeaderField(name: String?) = when (name) {
+            "Content-Range" -> range
+            "Location" -> redirect
+            else -> null
+        }
+    }
+
+    @Test fun interruptedPrimaryResumesOnSecondSourceWithValidatedOffset() {
+        val requests = mutableListOf<Response>()
+        val job = UpdateTransfer({ it in sources }, { false }) {
+            if (it.toString() == first) Response(it, data = payload.copyOf(3)).also(requests::add)
+            else Response(it, 206, payload.drop(3).toByteArray(), "bytes 3-7/8").also(requests::add)
+        }
+        val file = root.newFile()
+        job.obtain(spec, file, sources, {})
+        assertArrayEquals(payload, file.readBytes())
+        assertEquals("bytes=3-", requests.last().getRequestProperty("Range"))
+        assertTrue(requests.all { it.closed })
+    }
+
+    @Test fun corruptPrefixFromPrimaryCanBeRepairedBySameBackupWithoutRange() {
+        val requests = mutableListOf<Response>()
+        val job = UpdateTransfer({ it in sources }, { false }) { url ->
+            when (requests.size) {
+                0 -> Response(url, data = ByteArray(3))
+                1 -> Response(url, 206, payload.drop(3).toByteArray(), "bytes 3-7/8")
+                2 -> Response(url, data = payload)
+                else -> throw AssertionError("Unexpected retry")
+            }.also(requests::add)
+        }
+        val file = root.newFile()
+        job.obtain(spec, file, sources, {})
+        assertEquals(listOf(first, second, second), requests.map { it.url.toString() })
+        assertEquals(listOf(null, "bytes=3-", null), requests.map { it.getRequestProperty("Range") })
+        assertTrue(requests.all { it.closed })
+        assertArrayEquals(payload, file.readBytes())
+    }
+
+    @Test fun corruptResumedResponseGetsOnlyOneFullRetryAndStillRequiresDigest() {
+        val file = root.newFile().apply { writeBytes(ByteArray(3)) }
+        var calls = 0
+        val job = UpdateTransfer({ true }, { false }) { url ->
+            when (++calls) {
+                1 -> Response(url, 206, ByteArray(5), "bytes 3-7/8")
+                2 -> Response(url, data = ByteArray(8))
+                else -> throw AssertionError("Unexpected retry")
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { job.obtain(spec, file, listOf(first), {}) }
+        assertEquals(2, calls)
+        assertFalse(file.exists())
+    }
+
+    @Test fun offlineResumeSkipsExistingBytesAndRepairsCorruptPrefixWithoutNetwork() {
+        val file = root.newFile().apply { writeBytes(payload.copyOf(3)) }
+        val job = UpdateTransfer({ true }, { false }) { throw AssertionError("Network in offline mode") }
+        val skipped = mutableListOf<Long>()
+        var opens = 0
+        fun open() = object : ByteArrayInputStream(payload) {
+            override fun skip(n: Long): Long = super.skip(n).also(skipped::add)
+        }.also { opens++ }
+        job.obtain(spec, file, sources, {}, ::open)
+        assertEquals(1, opens)
+        assertEquals(listOf(3L), skipped)
+        assertArrayEquals(payload, file.readBytes())
+        file.writeBytes(ByteArray(3))
+        job.obtain(spec, file, sources, {}, ::open)
+        assertEquals(3, opens)
+        assertArrayEquals(payload, file.readBytes())
+    }
+
+    @Test fun truncatedOfflineInputCannotOverwriteLongerCheckpoint() {
+        val file = root.newFile().apply { writeBytes(payload.copyOf(3)) }
+        val job = UpdateTransfer({ true }, { false }) { throw AssertionError("Network in offline mode") }
+        assertThrows(java.io.IOException::class.java) {
+            job.obtain(spec, file, sources, {}) { ByteArrayInputStream(ByteArray(2)) }
+        }
+        assertArrayEquals(payload.copyOf(3), file.readBytes())
+    }
+
+    @Test fun offlineVolumeResumeSkipsOnlyLocalPrefixEvenWhenStreamCannotSeek() {
+        val file = root.newFile().apply { writeBytes(payload.copyOf(5)) }
+        val secondVolume = object : ByteArrayInputStream(payload.copyOfRange(4, 8)) {
+            override fun skip(n: Long) = 0L
+        }
+        val progress = mutableListOf<Long>()
+        UpdateTransfer({ false }, { false }).copy(secondVolume, file, 5, 8, skip = 1) { progress.add(it) }
+        assertEquals(listOf(8L), progress)
+        assertArrayEquals(payload, file.readBytes())
+    }
+
+    @Test fun cancellingWhileSkippingOfflineDataPreservesCheckpoint() {
+        val file = root.newFile().apply { writeBytes(payload.copyOf(3)) }
+        var cancelled = false
+        val input = object : ByteArrayInputStream(payload) {
+            override fun skip(n: Long) = super.skip(n).also { cancelled = true }
+        }
+        val job = UpdateTransfer({ false }, { cancelled })
+        assertThrows(DownloadCancelled::class.java) { job.obtain(spec, file, sources, {}) { input } }
+        assertArrayEquals(payload.copyOf(3), file.readBytes())
+    }
+
+    @Test fun wrongRangeNeverAppendedAndIgnoredRangeRestartsFromZero() {
+        val file = root.newFile().apply { writeBytes(payload.take(2).toByteArray()) }
+        val job = UpdateTransfer({ true }, { false }) {
+            if (it.toString() == first) Response(it, 206, payload, "bytes 0-7/8")
+            else {
+                assertEquals(2L, file.length())
+                Response(it, data = payload)
+            }
+        }
+        job.obtain(spec, file, sources, {})
+        assertArrayEquals(payload, file.readBytes())
+    }
+
+    @Test fun corruptFullPartAndCorruptFirstSourceCannotPoisonSecond() {
+        val file = root.newFile().apply { writeBytes(ByteArray(payload.size)) }
+        var calls = 0
+        val job = UpdateTransfer({ true }, { false }) { url ->
+            calls++
+            Response(url, data = if (url.toString() == first) ByteArray(payload.size) else payload)
+        }
+        job.obtain(spec, file, sources, {})
+        assertEquals(2, calls)
+        assertArrayEquals(payload, file.readBytes())
+        job.obtain(spec, file, sources, {})
+        assertEquals(2, calls)
+    }
+
+    @Test fun rejectUntrustedRedirectBeforeOpeningItAndBoundUnspecifiedLength() {
+        var calls = 0
+        val job = UpdateTransfer({ it in sources }, { false }) {
+            calls++
+            Response(it, 302, payload, redirect = "https://untrusted.example.org/manifest.json")
+        }
+        assertThrows(IllegalStateException::class.java) { job.document(first) }
+        assertEquals(1, calls)
+        assertThrows(IllegalArgumentException::class.java) {
+            UpdateTransfer.readDocument(ByteArrayInputStream(ByteArray(65537)))
+        }
+    }
+
+    @Test fun cancellationAndOfflineFailureNeverFallThroughToNetwork() {
+        val file = root.newFile()
+        val job = UpdateTransfer({ true }, { false }) { throw AssertionError("Network in offline mode") }
+        assertThrows(IllegalStateException::class.java) {
+            job.obtain(spec, file, sources, {}) { ByteArrayInputStream(ByteArray(payload.size)) }
+        }
+        assertFalse(file.exists())
+        val cancelled = UpdateTransfer({ true }, { true }) { throw AssertionError("Cancelled") }
+        assertThrows(DownloadCancelled::class.java) { cancelled.obtain(spec, file, sources, {}) }
+    }
+}

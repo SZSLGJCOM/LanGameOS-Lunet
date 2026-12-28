@@ -1,0 +1,18 @@
+[package]
+name = "lunet-stream-protocol"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Wire formats for Lunet pairing, media, input and stream control"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

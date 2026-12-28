@@ -1,0 +1,315 @@
+ntdll, wineserver: Share matching large DLL pages in a session-scoped sealed memfd.
+
+Independent Lunet implementation for Wine 11.21 and Valve Wine 957ac7cfa4f5.
+Inspired by the memory problem described by maxjivi05 in the DroidDeck-Proton
+11-19.9 ntdll-share-large-image-pages patch. Instead of a prefix file, use
+the lifetime of the Wine section, the existing shared_file transport, byte
+comparison and kernel seals. No protocol changes or persistent cache.
+WINE_LUNET_SHARE_IMAGES=0 preserves the anonymous loader. WINE_IMAGE_MMAP=1
+still requests the upstream path.
+
+--- a/server/mapping.c
++++ b/server/mapping.c
+@@ -95,4 +95,5 @@
+     struct fd      *fd;              /* file descriptor of the mapped PE file */
+     struct file    *file;            /* temp file holding the shared data */
++    size_t          image_budget;    /* nonzero only for the optional Lunet private-page store */
+     struct list     entry;           /* entry in global shared maps list */
+ };
+@@ -127,4 +128,5 @@
+
+ static struct list shared_map_list = LIST_INIT( shared_map_list );
++static size_t lunet_image_reserved;
+
+ /* memory view mapped in client address space */
+@@ -324,4 +326,5 @@
+     struct shared_map *shared = (struct shared_map *)obj;
+
++    lunet_image_reserved -= shared->image_budget;
+     release_object( shared->fd );
+     release_object( shared->file );
+@@ -534,10 +537,10 @@
+
+ /* find the shared PE mapping for a given mapping */
+-static struct shared_map *get_shared_file( struct fd *fd )
++static struct shared_map *get_shared_file( struct fd *fd, int image )
+ {
+     struct shared_map *ptr;
+
+     LIST_FOR_EACH_ENTRY( ptr, &shared_map_list, struct shared_map, entry )
+-        if (is_same_file_fd( ptr->fd, fd ))
++        if ((ptr->image_budget != 0) == image && is_same_file_fd( ptr->fd, fd ))
+             return (struct shared_map *)grab_object( ptr );
+     return NULL;
+@@ -650,4 +653,50 @@
+ }
+
++#if defined(__linux__) && defined(HAVE_MEMFD_CREATE) && defined(F_ADD_SEALS)
++/* Do not read game files on the server thread. Lend clients a bounded, sparse
++ * memfd through the existing shared_file handle, only when PE shared writable
++ * sections do not need it. Views keep it alive and the final unmap drops it. */
++static void lunet_offer_image_store( struct mapping *mapping )
++{
++    const char *env;
++    struct shared_map *shared;
++    struct file *file;
++    size_t budget;
++    int fd;
++
++    if (!(mapping->image.image_charact & IMAGE_FILE_DLL) ||
++        (mapping->image.image_flags & IMAGE_FLAGS_ImageMappedFlat) ||
++        mapping->image.file_size < 8 * 1024 * 1024 || is_fd_removable( mapping->fd )) return;
++    if ((env = getenv( "WINE_IMAGE_MMAP" )) && env[0] == '1') return;
++    if ((env = getenv( "WINE_LUNET_SHARE_IMAGES" )) && env[0] == '0') return;
++    if ((mapping->shared = get_shared_file( mapping->fd, 1 ))) return;
++
++    /* Bound the first loader's temporary extra memory and total shared pages.
++     * An existing store stays available even at the limit. */
++    budget = min( mapping->image.map_size, 32 * 1024 * 1024 ) & ~(get_page_size() - 1);
++    if (!budget || lunet_image_reserved + budget > 192 * 1024 * 1024) return;
++    fd = memfd_create( "lunet-pe", MFD_CLOEXEC | MFD_ALLOW_SEALING );
++    if (fd < 0) return;
++    if (ftruncate( fd, budget ) || fcntl( fd, F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK ))
++    {
++        close( fd );
++        return;
++    }
++
++    if (!(file = create_file_for_fd( fd, FILE_GENERIC_READ | FILE_GENERIC_WRITE, 0 ))) return;
++    if (!(shared = alloc_object( &shared_map_ops )))
++    {
++        release_object( file );
++        return;
++    }
++    shared->file = file;
++    shared->fd = (struct fd *)grab_object( mapping->fd );
++    shared->image_budget = budget;
++    lunet_image_reserved += budget;
++    list_add_head( &shared_map_list, &shared->entry );
++    mapping->shared = shared;
++}
++#endif
++
+ /* allocate and fill the temp file for a shared PE image mapping */
+ static int build_shared_mapping( struct mapping *mapping, size_t align_mask, int fd,
+@@ -677,7 +726,15 @@
+         }
+     }
+-    if (!total_size) return 1;  /* nothing to do */
+-
+-    if ((mapping->shared = get_shared_file( mapping->fd ))) return 1;
++    if (!total_size)
++    {
++#if defined(__linux__) && defined(HAVE_MEMFD_CREATE) && defined(F_ADD_SEALS)
++        unsigned int saved = get_error();
++        lunet_offer_image_store( mapping );
++        set_error( saved );  /* store exhaustion must not fail a section request */
++#endif
++        return 1;
++    }
++
++    if ((mapping->shared = get_shared_file( mapping->fd, 0 ))) return 1;
+
+     /* create a temp file for the mapping */
+@@ -718,4 +775,5 @@
+     shared->fd = (struct fd *)grab_object( mapping->fd );
+     shared->file = file;
++    shared->image_budget = 0;
+     list_add_head( &shared_map_list, &shared->entry );
+     mapping->shared = shared;
+@@ -1610,6 +1668,10 @@
+
+     if (mapping->shared)
++    {
++        unsigned int saved = get_error();
+         reply->shared_file = alloc_handle( current->process, mapping->shared->file,
+                                            GENERIC_READ|GENERIC_WRITE, 0 );
++        if (!reply->shared_file && mapping->shared->image_budget) set_error( saved );
++    }
+     release_object( mapping );
+ }
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -3275,4 +3275,141 @@
+
+
++#if defined(__linux__) && defined(F_ADD_SEALS) && defined(F_GET_SEALS)
++struct lunet_image_span
++{
++    char *addr;
++    size_t size;
++};
++
++/* Android can allow memfd sealing but deny advisory locks. Concurrent
++ * loaders may both populate the store. Only a write seal publishes it,
++ * and each loader still compares the sealed bytes with its own image.
++ * A failed or interrupted write leaves the unsealed store reusable. */
++static BOOL lunet_seal_image( int fd, const struct lunet_image_span *spans, unsigned int count )
++{
++    off_t offset = 0;
++    unsigned int i;
++    int seals;
++
++    for (i = 0; i < count; i++)
++    {
++        size_t written = 0;
++
++        while (written < spans[i].size)
++        {
++            ssize_t n = pwrite( fd, spans[i].addr + written, spans[i].size - written, offset );
++            if (n < 0 && errno == EINTR) continue;
++            if (n <= 0) goto check_peer;
++            written += n;
++            offset += n;
++        }
++    }
++    if (!fcntl( fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SEAL )) return TRUE;
++
++check_peer:
++    /* Another loader may have sealed the store during pwrite. */
++    seals = fcntl( fd, F_GET_SEALS );
++    return seals >= 0 && (seals & F_SEAL_WRITE);
++}
++
++/* Some Android policies reject the executable transition after a private
++ * relocation dirties a file-backed page. Test a throwaway page first. */
++static BOOL lunet_image_can_relocate( int fd )
++{
++    char *probe = mmap( NULL, host_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0 );
++    BOOL ok;
++
++    if (probe == MAP_FAILED) return FALSE;
++    *(volatile char *)probe = 0;
++    ok = !mprotect( probe, host_page_size, PROT_READ | PROT_EXEC );
++    munmap( probe, host_page_size );
++    return ok;
++}
++
++/* Called after normal PE reads and before ARM64X fixups and relocations.
++ * Compare the sealed bytes against this process's actual file contents, even
++ * for the builder. Neither another client nor an in-place game update can
++ * substitute different bytes through the cache. */
++static NTSTATUS lunet_share_image( int fd, char *base, size_t size,
++                                   const IMAGE_SECTION_HEADER *sections, unsigned int count )
++{
++    const int fixed = F_SEAL_GROW | F_SEAL_SHRINK;
++    struct lunet_image_span spans[96];
++    const char *env = getenv( "WINE_LUNET_SHARE_IMAGES" );
++    size_t budget, used = 0, previous = 0, shared = 0;
++    unsigned int i, n = 0;
++    struct stat st;
++    int seals, can_relocate = -1;
++
++    if ((env && env[0] == '0') || count > ARRAY_SIZE(spans) || ((ULONG_PTR)base & host_page_mask))
++        return STATUS_SUCCESS;
++    seals = fcntl( fd, F_GET_SEALS );
++    if (seals < 0 || (seals & fixed) != fixed || fstat( fd, &st ) ||
++        st.st_size <= 0 || st.st_size > 32 * 1024 * 1024) return STATUS_SUCCESS;
++    budget = st.st_size & ~host_page_mask;
++
++    for (i = 0; i < count; i++)
++    {
++        const IMAGE_SECTION_HEADER *sec = &sections[i];
++        size_t start = sec->VirtualAddress, len = sec->SizeOfRawData, first, end;
++
++        if ((sec->Characteristics & (IMAGE_SCN_MEM_SHARED | IMAGE_SCN_MEM_WRITE)) ==
++            (IMAGE_SCN_MEM_SHARED | IMAGE_SCN_MEM_WRITE)) return STATUS_SUCCESS;
++        if (!sec->PointerToRawData || !len) continue;
++        if (sec->Misc.VirtualSize) len = min( len, sec->Misc.VirtualSize );
++        if (start < previous || start > size || len > size - start) return STATUS_SUCCESS;
++        previous = start + len;
++        if (!(sec->Characteristics & IMAGE_SCN_MEM_READ) ||
++            (sec->Characteristics & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_DISCARDABLE))) continue;
++
++        /* A 16 KiB host page can also contain bytes from the preceding
++         * or following PE section. Leave both partial edges anonymous. */
++        first = (start + host_page_mask) & ~host_page_mask;
++        end = (start + len) & ~host_page_mask;
++        if (end <= first) continue;
++        len = min( end - first, budget - used );
++        if (len < 64 * 1024) continue;
++        /* A denied executable transition only disqualifies code. */
++        if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)
++        {
++            if (can_relocate < 0) can_relocate = lunet_image_can_relocate( fd );
++            if (!can_relocate) continue;
++        }
++        spans[n].addr = base + first;
++        spans[n++].size = len;
++        used += len;
++    }
++    if (!n) return STATUS_SUCCESS;
++    if (!(seals & F_SEAL_WRITE) && !lunet_seal_image( fd, spans, n )) return STATUS_SUCCESS;
++
++    for (used = i = 0; i < n; used += spans[i++].size)
++    {
++        char *addr = spans[i].addr;
++        size_t len = spans[i].size;
++        void *copy = mmap( NULL, len, PROT_READ, MAP_PRIVATE, fd, used );
++
++        if (copy == MAP_FAILED) continue;
++        if (!memcmp( addr, copy, len ))
++        {
++            if (mmap( addr, len, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE, fd, used ) == MAP_FAILED)
++            {
++                /* MAP_FIXED may have removed part of the anonymous range. */
++                if (anon_mmap_fixed( addr, len, PROT_READ | PROT_WRITE, 0 ) != addr)
++                {
++                    munmap( copy, len );
++                    return STATUS_NO_MEMORY;
++                }
++                memcpy( addr, copy, len );
++            }
++            else shared += len;
++        }
++        munmap( copy, len );
++    }
++    TRACE_(module)( "Lunet PE shared %zu of %zu bytes at %p.\n", shared, used, base );
++    return STATUS_SUCCESS;
++}
++#endif
++
++
+ /***********************************************************************
+  *           map_image_into_view
+@@ -3395,4 +3532,9 @@
+             (sec[i].Characteristics & IMAGE_SCN_MEM_WRITE))
+         {
++            if (shared_fd < 0)
++            {
++                status = STATUS_INVALID_HANDLE;
++                goto done;
++            }
+             TRACE_(module)( "%s mapping shared section %.8s at %p off %x (%x) size %lx (%lx) flags %x\n",
+                             debugstr_us(nt_name), sec[i].Name, ptr + sec[i].VirtualAddress,
+@@ -3456,4 +3598,13 @@
+     }
+
++#if defined(__linux__) && defined(F_ADD_SEALS) && defined(F_GET_SEALS)
++    if (!use_image_mmap && shared_fd >= 0 &&
++        lunet_share_image( shared_fd, ptr, total_size, sec, nt->FileHeader.NumberOfSections ))
++    {
++        status = STATUS_NO_MEMORY;
++        goto done;
++    }
++#endif
++
+ #ifdef __aarch64__
+     if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG )))
+@@ -3658,2 +3809,3 @@
+     int unix_fd = -1, needs_close;
++    unsigned int shared_error = 0;
+     int shared_fd = -1, shared_needs_close = 0;
+@@ -3673,4 +3825,6 @@
+     {
+-        if (needs_close) close( unix_fd );
+-        return status;
++        /* We already have the original image. The second fd may only
++         * be a page store. Defer its error until a PE section needs it. */
++        shared_error = status;
++        shared_needs_close = 0;
+     }
+@@ -3729,2 +3883,3 @@
+     if (shared_needs_close) close( shared_fd );
++    if (status == STATUS_INVALID_HANDLE && shared_error) return shared_error;
+     return status;

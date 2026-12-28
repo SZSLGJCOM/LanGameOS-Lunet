@@ -1,0 +1,12 @@
+<resources>
+    <string name="arcade_link_rtt">RTT %1$d ms</string>
+    <string name="arcade_link_unknown">RTT —</string>
+    <string name="arcade_link_lockstep">逐帧同步</string>
+    <string name="arcade_link_rollback">回滚窗口 %1$d 帧</string>
+    <string name="arcade_link_corrections">已修正 %1$d 次</string>
+    <string name="arcade_link_waiting">等待同步</string>
+    <string name="arcade_link_wait_seconds">等待同步 %1$d 秒，请保持游戏在前台</string>
+    <string name="arcade_link_recovered">同步已恢复</string>
+    <string name="arcade_link_wifi">Wi-Fi 连接有变化，请确认两台设备仍在同一局域网</string>
+    <string name="arcade_link_wifi_wait">Wi-Fi 连接有变化，等待同步 %1$d 秒</string>
+</resources>

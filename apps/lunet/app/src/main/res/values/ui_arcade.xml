@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_ui_menu">街机菜单</string>
+    <string name="arcade_ui_waiting">街机联机 · 等待同步</string>
+    <string name="arcade_ui_playing">街机联机 · 对战中</string>
+    <string name="arcade_ui_local">本地街机 · 运行中</string>
+    <string name="arcade_ui_pause_menu">暂停菜单</string>
+    <string name="arcade_ui_pause_hint">暂停对战、调整触控布局</string>
+    <string name="arcade_ui_pause_local">保存或读取进度、调整触控布局</string>
+    <string name="arcade_ui_shrink">缩小画面</string>
+    <string name="arcade_ui_expand">放大画面</string>
+    <string name="arcade_ui_shrink_hint">画面避开两侧的触控按键</string>
+    <string name="arcade_ui_expand_hint">触控按键叠加在画面上</string>
+    <string name="arcade_ui_save_cover_failed">无法保存封面</string>
+    <string name="arcade_ui_remove_cover_failed">无法移除自选封面</string>
+    <string name="arcade_ui_library_error">无法读取街机游戏库</string>
+    <string name="arcade_ui_invalid_archive">请选择完整的 ZIP、LGARC 或配套固件，文件名不能包含路径</string>
+    <string name="arcade_ui_conflict">已有同名文件，内容不同，已保留原文件</string>
+    <string name="arcade_ui_game_error">无法读取游戏信息</string>
+    <string name="arcade_ui_too_large">文件过大，最多可导入\u0020</string>
+    <string name="arcade_ui_empty_file">文件为空</string>
+    <string name="arcade_ui_up">上</string>
+    <string name="arcade_ui_down">下</string>
+    <string name="arcade_ui_left">左</string>
+    <string name="arcade_ui_right">右</string>
+    <string name="arcade_ui_chord">组合键 %1$s</string>
+    <string name="arcade_ui_chord_label">组合键　%1$s</string>
+    <string name="arcade_ui_chord_description">组合键 %1$s，单指叠按%2$s</string>
+    <string name="arcade_ui_cover_hint">\u0020· X 封面</string>
+    <string name="arcade_ui_cover_help">长按游戏卡片或按手柄 X，可以从手机选图、更换封面或恢复自动获取。</string>
+    <string name="arcade_ui_cover_unchanged">封面未更改</string>
+    <string name="arcade_ui_cover_fallback">未找到匹配的封面，已使用自动配图。</string>
+    <string name="arcade_ui_cover_pick">从手机选择封面</string>
+    <string name="arcade_ui_cover_failed">无法读取这张图片，请换一张试试。</string>
+    <string name="arcade_ui_cover_auto">恢复自动封面</string>
+    <string name="arcade_ui_cover_clear_failed">无法移除自选封面，请稍后重试。</string>
+    <string name="arcade_ui_cover_fetch">重新获取封面</string>
+    <string name="arcade_ui_cover_network">暂时无法获取封面。请检查网络或从手机选择图片。</string>
+</resources>

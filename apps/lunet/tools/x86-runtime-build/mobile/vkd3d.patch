@@ -1,0 +1,85 @@
+Lunet mobile changes for vkd3d at 4522cc1a8b1347f1ab1b0f7b14a23ed9444d95d1.
+Ref: DroidDeck-Proton 11-19.9 vkd3d-proton 0001. See README.md.
+
+--- a/libs/vkd3d/swapchain.c
++++ b/libs/vkd3d/swapchain.c
+@@ -515,4 +515,7 @@
+     struct present_wait_entry *entry;
+     pthread_mutex_lock(&chain->wait_thread.lock);
++    /* Publish shutdown with the sentinel so in-flight waits can observe it. */
++    if (!present_count)
++        chain->wait_thread.skip_waits = true;
+     vkd3d_array_reserve((void **)&chain->wait_thread.wait_queue, &chain->wait_thread.wait_queue_size,
+             chain->wait_thread.wait_queue_count + 1, sizeof(*chain->wait_thread.wait_queue));
+@@ -3590,4 +3593,32 @@
+ }
+
++/* A withdrawn Android surface may never complete the last present. Give
++ * teardown a cancellation point without holding the queue lock in Vulkan. */
++static void dxgi_vk_swap_chain_wait_for_present(struct dxgi_vk_swap_chain *chain, uint64_t id)
++{
++    const struct vkd3d_vk_device_procs *vk_procs = &chain->queue->device->vk_procs;
++    VkPresentWait2InfoKHR info = {0};
++    bool draining;
++    VkResult vr;
++
++    info.sType = VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR;
++    info.presentId = id;
++    info.timeout = 100000000ull;
++
++    do
++    {
++        if (chain->present.wait2)
++            vr = VK_CALL(vkWaitForPresent2KHR(chain->queue->device->vk_device, chain->present.vk_swapchain, &info));
++        else
++            vr = VK_CALL(vkWaitForPresentKHR(chain->queue->device->vk_device, chain->present.vk_swapchain, id, info.timeout));
++        if (vr != VK_TIMEOUT)
++            return;
++
++        pthread_mutex_lock(&chain->wait_thread.lock);
++        draining = chain->wait_thread.skip_waits;
++        pthread_mutex_unlock(&chain->wait_thread.lock);
++    } while (!draining);
++}
++
+ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
+ {
+@@ -3595,5 +3626,5 @@
+
+     struct vkd3d_queue_timeline_trace *timeline_trace = &chain->queue->device->queue_timeline_trace;
+-    const struct vkd3d_vk_device_procs *vk_procs = &chain->queue->device->vk_procs;
++    bool skip_waits;
+     struct vkd3d_queue_timeline_trace_cookie cookie;
+     struct present_wait_entry entry;
+@@ -3609,4 +3640,5 @@
+             pthread_cond_wait(&chain->wait_thread.cond, &chain->wait_thread.lock);
+         entry = chain->wait_thread.wait_queue[0];
++        skip_waits = chain->wait_thread.skip_waits;
+         pthread_mutex_unlock(&chain->wait_thread.lock);
+
+@@ -3619,23 +3651,6 @@
+             cookie = vkd3d_queue_timeline_trace_register_present_wait(timeline_trace, entry.id);
+             /* In skip wait mode we just need to make sure that we signal latency fences properly. */
+-            if (!chain->wait_thread.skip_waits)
+-            {
+-                /* We don't really care if we observed OUT_OF_DATE or something here. */
+-                if (chain->present.wait2)
+-                {
+-                    VkPresentWait2InfoKHR wait_info;
+-                    memset(&wait_info, 0, sizeof(wait_info));
+-                    wait_info.sType = VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR;
+-                    wait_info.presentId = entry.id;
+-                    wait_info.timeout = UINT64_MAX;
+-                    VK_CALL(vkWaitForPresent2KHR(chain->queue->device->vk_device, chain->present.vk_swapchain,
+-                            &wait_info));
+-                }
+-                else
+-                {
+-                    VK_CALL(vkWaitForPresentKHR(chain->queue->device->vk_device, chain->present.vk_swapchain,
+-                            entry.id, UINT64_MAX));
+-                }
+-            }
++            if (!skip_waits)
++                dxgi_vk_swap_chain_wait_for_present(chain, entry.id);
+             vkd3d_queue_timeline_trace_complete_present_wait(timeline_trace, cookie);
+         }

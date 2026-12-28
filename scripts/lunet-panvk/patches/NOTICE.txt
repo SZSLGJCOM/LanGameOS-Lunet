@@ -1,0 +1,188 @@
+Lunet PanVK patch series
+Source credits and license notices
+
+This notice accompanies the two panvk-kbase-android patch adjustments and
+the eighteen Mesa patches listed in scripts/lunet-panvk/patches/series.
+The file names below identify their source targets. The terms of each
+upstream contribution remain in force. This notice covers the patch
+materials only. It makes no grant for separately fetched components.
+
+Pinned sources
+
+Mesa 26.3.0-devel
+https://gitlab.freedesktop.org/mesa/mesa/-/blob/5a07217f034b3e50d8c7c7794f97a2df1742613b/docs/license.rst
+https://gitlab.freedesktop.org/mesa/mesa/-/blob/5a07217f034b3e50d8c7c7794f97a2df1742613b/licenses/MIT
+
+panvk-kbase-android
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/NOTICE.md
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/LICENSES/README.md
+
+The upstream NOTICE, section 2, identifies Mesa-derived patches as carrying
+the upstream Mesa terms. Its separate MIT license for build and packaging
+scripts applies to that scaffolding. The original Mesa file credits and
+license texts applicable to the targets of this series appear below.
+
+Patch origins
+
+0001 adapts kbase-common/006, credited to panvk-kbase-android worker.
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/patches/kbase-common/006-device-queue-wsi-kbase.patch
+
+0002 reproduces upstream jm-v7-wip/0134 unchanged. The patch credits
+abhay-byte and lists Claude Opus 5.5 in the Co-Authored-By trailer.
+Its targets are panvk_instr.h and panvk_vX_cmd_draw.c.
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/patches/jm-v7-wip/0134-panvk-csf-kbase-let-a-stream-s-deferred-syncs-land-b.patch
+
+0003 adjusts hunk coordinates in wsi/016 and csf-v11/233. The respective
+patch headers credit panvk-kbase-android worker and abhay-byte.
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/patches/wsi/016-android-surface-swapchain.patch
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/patches/csf-v11/233-panvk-fps-log-present-counter.patch
+
+0004 through 0007 are Lunet edits to the command pool, command stream and
+queue files. The final three context lines of 0007 are also present in
+csf-v11/059 by abhay-byte. The target file panvk_vX_gpu_queue.c carries
+the MIT identifier. The upstream patch lists its earlier source as TBD
+and records the work/mesa identifier 07688e5ff72.
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/patches/csf-v11/059-add-opt-in-gpu-waits-for-same-queue-kbase-semaphores.patch
+
+The hostexport subdirectory contains thirteen patches. Their original
+From headers identify Grok Bot for 0001 through 0010, Lunet Maintainers
+for 0011, and Lunet for 0012 and 0013. The patches retain those headers.
+
+Mesa files carrying SPDX-License-Identifier: MIT
+
+src/panfrost/lib/pan_desc.c
+Copyright (C) 2021 Collabora, Ltd.
+Copyright (C) 2026 Arm Ltd.
+
+src/panfrost/lib/pan_layout.h
+Copyright (C) 2026 NXP
+Copyright (C) 2008 VMware, Inc.
+Copyright (C) 2014 Broadcom
+Copyright (C) 2018-2019 Alyssa Rosenzweig
+Copyright (C) 2019-2020 Collabora, Ltd.
+Copyright (C) 2026 Google LLC
+
+src/panfrost/lib/pan_mod.c
+Copyright (C) 2019-2025 Collabora, Ltd.
+Copyright (C) 2018-2019 Alyssa Rosenzweig
+
+src/panfrost/vulkan/csf/panvk_instr.h
+Copyright 2025 Arm Ltd.
+
+src/panfrost/vulkan/csf/panvk_vX_cmd_draw.c
+Copyright © 2024 Collabora Ltd.
+Copyright © 2024 Arm Ltd.
+Copyright © 2026 NXP
+
+Derived from tu_cmd_buffer.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+Copyright © 2024 Collabora Ltd.
+Copyright © 2026 NXP
+
+src/panfrost/vulkan/panvk_cmd_pool.c
+Copyright © 2021 Collabora Ltd.
+
+Derived from tu_cmd_buffer.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/panvk_cmd_pool.h
+Copyright © 2021 Collabora Ltd.
+
+src/panfrost/vulkan/panvk_image.c
+Copyright (C) 2026 NXP
+Copyright © 2025 Arm Ltd.
+Copyright © 2021 Collabora Ltd.
+Copyright © 2026 Google LLC
+
+Derived from tu_image.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/panvk_wsi.c
+Copyright © 2021 Collabora Ltd.
+Copyright © 2025 Arm Ltd.
+
+Derived from tu_wsi.c:
+Copyright © 2016 Red Hat
+Copyright © 2015 Intel Corporation
+
+src/vulkan/wsi/meson.build
+Copyright © 2017 Intel Corporation
+
+Host Export files added with SPDX-License-Identifier: MIT
+
+  src/vulkan/wsi/lunet_acquire.h
+  src/vulkan/wsi/lunet_hexp_frame.c
+  src/vulkan/wsi/lunet_hexp_frame.h
+  src/vulkan/wsi/lunet_hexp_proto.c
+  src/vulkan/wsi/lunet_hexp_proto.h
+  src/vulkan/wsi/wsi_common_lunet_host_export.c
+  src/vulkan/wsi/wsi_common_lunet_host_export.h
+  src/vulkan/wsi/wsi_lunet_hexp_sticky.c
+  src/vulkan/wsi/wsi_lunet_hexp_sticky.h
+  src/vulkan/wsi/wsi_lunet_wsi_dmabuf_debug.c
+  src/vulkan/wsi/wsi_lunet_wsi_dmabuf_debug.h
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+Mesa window-system files with an in-file permission notice
+
+The following four files carry the same permission and disclaimer.
+Their original copyright statements appear with each path.
+
+src/vulkan/wsi/wsi_common.c
+Copyright © 2017 Intel Corporation
+
+src/vulkan/wsi/wsi_common_private.h
+Copyright © 2017 Intel Corporation
+
+src/vulkan/wsi/wsi_common_wayland.c
+Copyright © 2015 Intel Corporation
+Copyright © 2026 NXP
+
+src/vulkan/wsi/wsi_common_x11.c
+Copyright © 2015 Intel Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.

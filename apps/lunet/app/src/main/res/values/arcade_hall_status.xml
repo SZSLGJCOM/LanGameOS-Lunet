@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="arcade_hall_preparing">准备中</string>
+    <string name="arcade_hall_playing">对战中</string>
+    <string name="arcade_hall_full">2/2　%1$s</string>
+    <string name="arcade_hall_seat_changed">机台已满或房间已关闭，请重新选台</string>
+    <string name="arcade_hall_loading_time">加载 %1$d 秒</string>
+    <string name="arcade_hall_waiting_time">1/2　已等待 %1$d 秒</string>
+    <string name="arcade_hall_connecting_time">连接 %1$d 秒</string>
+</resources>

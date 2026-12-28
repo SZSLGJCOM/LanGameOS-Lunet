@@ -1,0 +1,8 @@
+{
+ "source": "dev",
+ "base_url": "http://127.0.0.1:8765",
+ "components": [
+  {"id": "ubuntu-base-vkcube", "slot": "rootfs", "version": "24.04.5-lunet2", "file": "ubuntu-base-24.04.5-lunet2-vkcube-arm64.tar.zst"},
+  {"id": "lunet-test-icd", "slot": "vulkanDriver", "version": "1", "file": "lunet-test-icd-1.tar.zst", "entry": "icd.json"}
+ ]
+}

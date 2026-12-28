@@ -1,0 +1,278 @@
+From: Lunet
+Subject: [PATCH] wsi/lunet: import explicit non-AFBC layouts and identify direct presents
+
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.c b/src/vulkan/wsi/lunet_hexp_proto.c
+index 2e9f063..e9ae3c0 100644
+--- a/src/vulkan/wsi/lunet_hexp_proto.c
++++ b/src/vulkan/wsi/lunet_hexp_proto.c
+@@ -434,20 +434,25 @@ mod_to_str(uint64_t mod, char *out, size_t n)
+    snprintf(out, n, "0x%016" PRIx64, mod);
+ }
+ 
++bool
++lunet_hexp_is_arm_afbc(uint64_t modifier)
++{
++   /* drm_fourcc.h encodes vendor in bits 63..56 and ARM type in 55..52.
++    * AFBC is type 0; ARM MISC and AFRC have different layouts. */
++   return (modifier >> 52) == ((uint64_t)DRM_FORMAT_MOD_VENDOR_ARM << 4);
++}
++
+ bool
+ lunet_hexp_infer_afbc_body_offset(uint32_t width, uint32_t height,
+                                   uint64_t modifier, uint32_t header_align,
+                                   uint64_t *out_body_offset)
+ {
+-   uint64_t vendor, val, bw, bh, bx, by, header, align;
++   uint64_t val, bw, bh, bx, by, header, align;
+    if (!out_body_offset || width == 0 || height == 0 || header_align == 0)
+       return false;
+-   vendor = modifier >> 56;
+-   val = modifier & 0x00ffffffffffffffull;
+-   /* ARM AFBC fourcc_mod_code: vendor 0x08, typ typically in high bits of val.
+-    * The observed modifier 0x0800000000000072 is vendor ARM, val 0x72. */
+-   if (vendor != DRM_FORMAT_MOD_VENDOR_ARM)
++   if (!lunet_hexp_is_arm_afbc(modifier))
+       return false;
++   val = modifier & 0x000fffffffffffffull;
+    if (val & AFBC_FORMAT_MOD_TILED)
+       return false;
+    if ((val & AFBC_BLOCK_SIZE_MASK) == AFBC_BLOCK_SIZE_32x8) {
+@@ -476,17 +481,8 @@ lunet_hexp_validate_buffer(const struct lunet_hexp_buffer *b,
+                            uint32_t expect_w, uint32_t expect_h,
+                            char *err, size_t err_sz)
+ {
+-   uint32_t i;
+    uint64_t inferred;
+ #define SETERR(...) do { if (err && err_sz) snprintf(err, err_sz, __VA_ARGS__); } while (0)
+-   if (!b->has_header_align || b->header_align == 0) {
+-      SETERR("missing or zero header_align (refusing silent 128)");
+-      return LUNET_HEXP_PROTOCOL;
+-   }
+-   if (!b->has_body_offset || b->body_offset == 0) {
+-      SETERR("missing or zero body_offset (refusing silent default)");
+-      return LUNET_HEXP_PROTOCOL;
+-   }
+    if (!b->has_buffer_id || b->buffer_id == 0) {
+       SETERR("missing or zero buffer_id");
+       return LUNET_HEXP_PROTOCOL;
+@@ -504,6 +500,26 @@ lunet_hexp_validate_buffer(const struct lunet_hexp_buffer *b,
+              expect_w, expect_h);
+       return LUNET_HEXP_SIZE;
+    }
++   /* The WSI imports one plane into a VkImageDrmFormatModifierExplicitCreateInfoEXT. */
++   if (b->num_planes != 1 || b->offsets[0] != 0) {
++      SETERR("expected a single plane at offset 0");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (!lunet_hexp_is_arm_afbc(b->modifier)) {
++      if (b->header_align || b->body_offset || !b->strides[0]) {
++         SETERR("non-AFBC buffer needs a stride and no AFBC metadata");
++         return LUNET_HEXP_PROTOCOL;
++      }
++      return LUNET_HEXP_OK;
++   }
++   if (!b->has_header_align || b->header_align == 0) {
++      SETERR("missing or zero header_align (refusing silent 128)");
++      return LUNET_HEXP_PROTOCOL;
++   }
++   if (!b->has_body_offset || b->body_offset == 0) {
++      SETERR("missing or zero body_offset (refusing silent default)");
++      return LUNET_HEXP_PROTOCOL;
++   }
+    if (b->body_offset >= b->alloc_size) {
+       SETERR("body_offset %" PRIu64 " >= alloc_size %" PRIu64,
+              b->body_offset, b->alloc_size);
+@@ -518,12 +534,6 @@ lunet_hexp_validate_buffer(const struct lunet_hexp_buffer *b,
+              b->body_offset, b->header_align);
+       return LUNET_HEXP_SIZE;
+    }
+-   for (i = 0; i < b->num_planes && i < LUNET_HEXP_MAX_PLANES; i++) {
+-      if (b->offsets[i] != 0) {
+-         SETERR("plane %u offset %u must stay 0", i, b->offsets[i]);
+-         return LUNET_HEXP_PROTOCOL;
+-      }
+-   }
+    if (lunet_hexp_infer_afbc_body_offset(b->width, b->height, b->modifier,
+                                          b->header_align, &inferred)) {
+       if (inferred != b->body_offset) {
+@@ -684,6 +694,8 @@ lunet_hexp_msg_encode(const struct lunet_hexp_msg *msg, char *out, size_t out_sz
+           js_key_bool(out, out_sz, &o, "has_release", msg->has_release) ||
+           js_key_u64(out, out_sz, &o, "fd_count", fdc))
+          return -1;
++      if (msg->producer_direct && js_key_str(out, out_sz, &o, "producer_copy", "direct"))
++         return -1;
+       if (msg->has_damage) {
+          if (js_put(out, out_sz, &o, ",\"damage\":[")) return -1;
+          for (i = 0; i < msg->n_damage; i++) {
+@@ -742,11 +754,22 @@ dec_offered(const char *obj, struct lunet_hexp_buffer *b)
+    if (get_u64(obj, "ahb_format", &u)) b->ahb_format = (uint32_t)u;
+    if (get_u64(obj, "usage", &u)) b->usage = u;
+    if (get_str(obj, "drm_fourcc", tmp, sizeof(tmp))) b->fourcc = parse_fourcc_str(tmp);
+-   if (get_str(obj, "modifier", tmp, sizeof(tmp))) {
+-      b->modifier = (tmp[0]=='0' && (tmp[1]=='x'||tmp[1]=='X')) ? strtoull(tmp+2,NULL,16) : strtoull(tmp,NULL,0);
+-   } else if (get_u64(obj, "modifier", &u)) {
+-      b->modifier = u;
+-   }
++   /* Missing/malformed metadata must never turn into DRM_FORMAT_MOD_LINEAR (0). */
++   p = find_key(obj, "modifier");
++   bool quoted = p && *p == '"';
++   if (quoted)
++      p++;
++   if (!p || !isdigit((unsigned char)*p))
++      return LUNET_HEXP_PROTOCOL;
++   char *end;
++   errno = 0;
++   b->modifier = strtoull(p, &end, p[0] == '0' && (p[1] == 'x' || p[1] == 'X') ? 16 : 10);
++   if (errno == ERANGE || (quoted && *end++ != '"') ||
++       b->modifier == UINT64_C(0x00ffffffffffffff)) /* DRM_FORMAT_MOD_INVALID */
++      return LUNET_HEXP_PROTOCOL;
++   rest = skip_ws(end);
++   if (*rest != ',' && *rest != '}')
++      return LUNET_HEXP_PROTOCOL;
+    get_str(obj, "vk_format", b->vk_format, sizeof(b->vk_format));
+    p = find_key(obj, "offsets");
+    if (p && *skip_ws(p) == '[') {
+@@ -963,7 +986,10 @@ lunet_hexp_msg_decode(const char *json, struct lunet_hexp_msg *out)
+          if (!onebuf) return LUNET_HEXP_NOMEM;
+          memcpy(onebuf, rest, (size_t)end + 1);
+          onebuf[end + 1] = 0;
+-         dec_offered(onebuf, &out->buffers[out->n_buffers]);
++         if (dec_offered(onebuf, &out->buffers[out->n_buffers]) != LUNET_HEXP_OK) {
++            free(onebuf);
++            return LUNET_HEXP_PROTOCOL;
++         }
+          if (out->has_pool_generation) {
+             out->buffers[out->n_buffers].pool_generation = out->pool_generation;
+             out->buffers[out->n_buffers].has_pool_generation = true;
+@@ -1001,7 +1027,10 @@ lunet_hexp_msg_decode(const char *json, struct lunet_hexp_msg *out)
+       return LUNET_HEXP_OK;
+    }
+    if (!strcmp(typ, "present")) {
++      char copy[16];
+       out->type = LUNET_HEXP_MSG_PRESENT;
++      out->producer_direct = get_str(json, "producer_copy", copy, sizeof(copy)) &&
++                             !strcmp(copy, "direct");
+       if (get_u64(json, "pool_generation", &u)) {
+          out->has_pool_generation = true;
+          out->pool_generation = (uint32_t)u;
+@@ -1393,7 +1422,8 @@ connect_sock(struct lunet_hexp_session *s)
+    const char *path = s->sock_override ? s->sock_path : lunet_hexp_socket_path();
+    struct sockaddr_un addr;
+    int fd, flags;
+-   if (!path || !path[0] || strlen(path) >= sizeof(addr.sun_path)) {
++   size_t len = path ? strlen(path) : 0;
++   if (len == 0 || len >= sizeof(addr.sun_path)) {
+       s->connect_errno = EINVAL;
+       hexp_log(s, LUNET_HEXP_LOG_ERROR, "invalid socket path");
+       return LUNET_HEXP_UNAVAILABLE;
+@@ -1405,7 +1435,7 @@ connect_sock(struct lunet_hexp_session *s)
+    }
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+-   snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
++   memcpy(addr.sun_path, path, len + 1);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+       s->connect_errno = errno;
+       hexp_log(s, LUNET_HEXP_LOG_INFO,
+@@ -1769,7 +1799,7 @@ enum lunet_hexp_status
+ lunet_hexp_present(struct lunet_hexp_session *s,
+                    uint32_t buffer_id, int release_fd,
+                    const struct lunet_hexp_damage *damage,
+-                   uint32_t damage_count)
++                   uint32_t damage_count, bool producer_direct)
+ {
+    struct lunet_hexp_msg m;
+    int dupfd;
+@@ -1795,6 +1825,7 @@ lunet_hexp_present(struct lunet_hexp_session *s,
+    m.buffer_id = buffer_id;
+    m.has_buffer_id = true;
+    m.has_release = true;
++   m.producer_direct = producer_direct;
+    m.has_fd_count = true;
+    m.fd_count = 1;
+    if (damage && damage_count) {
+diff --git a/src/vulkan/wsi/lunet_hexp_proto.h b/src/vulkan/wsi/lunet_hexp_proto.h
+index 5ca51c6..7e494f0 100644
+--- a/src/vulkan/wsi/lunet_hexp_proto.h
++++ b/src/vulkan/wsi/lunet_hexp_proto.h
+@@ -148,6 +148,7 @@ struct lunet_hexp_msg {
+    bool has_buffer_id;
+    bool has_acquire;
+    bool has_release;
++   bool producer_direct;
+    struct lunet_hexp_damage damage[LUNET_HEXP_MAX_DAMAGE];
+    uint32_t n_damage;
+    bool has_damage;
+@@ -183,13 +184,15 @@ int lunet_hexp_msg_encode(const struct lunet_hexp_msg *msg, char *out, size_t ou
+ enum lunet_hexp_status lunet_hexp_msg_decode(const char *json, struct lunet_hexp_msg *out);
+ void lunet_hexp_msg_init(struct lunet_hexp_msg *msg);
+ 
+-/* Validate one offered buffer. Missing/zero header_align or body_offset is
+- * PROTOCOL, never a silent default of 128. buffer_id 0 is invalid. */
++/* AFBC needs explicit header/body layout. Other modifiers need row stride
++ * and zero AFBC fields. All buffers require their own nonzero ID. */
+ enum lunet_hexp_status
+ lunet_hexp_validate_buffer(const struct lunet_hexp_buffer *b,
+                            uint32_t expect_w, uint32_t expect_h,
+                            char *err, size_t err_sz);
+ 
++bool lunet_hexp_is_arm_afbc(uint64_t modifier);
++
+ /* Same formula the host uses (non-TILED ARM AFBC): ALIGN_POT(blocks*16, align). */
+ bool lunet_hexp_infer_afbc_body_offset(uint32_t width, uint32_t height,
+                                        uint64_t modifier, uint32_t header_align,
+@@ -281,7 +284,7 @@ enum lunet_hexp_status
+ lunet_hexp_present(struct lunet_hexp_session *s,
+                    uint32_t buffer_id, int release_fd,
+                    const struct lunet_hexp_damage *damage,
+-                   uint32_t damage_count);
++                   uint32_t damage_count, bool producer_direct);
+ 
+ /* Non-blocking: true if a resize was received (stores pending w/h). */
+ bool lunet_hexp_poll_resize(struct lunet_hexp_session *s,
+diff --git a/src/vulkan/wsi/wsi_common_lunet_host_export.c b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+index 7b5ecf8..96d8787 100644
+--- a/src/vulkan/wsi/wsi_common_lunet_host_export.c
++++ b/src/vulkan/wsi/wsi_common_lunet_host_export.c
+@@ -736,11 +736,17 @@ reconfigure_image_info(struct wsi_swapchain *chain, struct wsi_lunet_hexp *h)
+    struct wsi_image_info *info = &chain->image_info;
+ 
+    b0 = lunet_hexp_pool_buffer(h->session, 0);
+-   if (!b0 || !b0->has_header_align || !b0->has_body_offset ||
+-       b0->header_align == 0 || b0->body_offset == 0) {
+-      mesa_loge("lunet-hexp: pool metadata missing header_align/body_offset "
+-                "(refusing silent 128)");
++   if (!b0)
+       return false;
++   /* Every image uses this same create info. Mixed layouts require the
++    * regular WSI path even when each descriptor is valid on its own. */
++   for (uint32_t i = 1; i < lunet_hexp_pool_count(h->session); i++) {
++      const struct lunet_hexp_buffer *b = lunet_hexp_pool_buffer(h->session, i);
++      if (b->modifier != b0->modifier || b->fourcc != b0->fourcc ||
++          b->strides[0] != b0->strides[0] || b->sizes[0] != b0->sizes[0] ||
++          b->alloc_size != b0->alloc_size || b->header_align != b0->header_align ||
++          b->body_offset != b0->body_offset)
++         return false;
+    }
+ 
+    h->saved_create_mem = info->create_mem;
+@@ -784,7 +790,8 @@ reconfigure_image_info(struct wsi_swapchain *chain, struct wsi_lunet_hexp *h)
+    info->create.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
+    __vk_append_struct(&info->create, &h->ext_mem);
+    __vk_append_struct(&info->create, &h->explicit_mod);
+-   __vk_append_struct(&info->create, &h->lunet_info);
++   if (lunet_hexp_is_arm_afbc(b0->modifier))
++      __vk_append_struct(&info->create, &h->lunet_info);
+    info->create_mem = wsi_lunet_hexp_create_mem;
+    info->finish_create = NULL;
+    h->next_import = 0;
+@@ -1201,7 +1208,8 @@ wsi_lunet_hexp_queue_present(struct wsi_swapchain *chain, uint32_t image_index,
+    }
+ 
+    st = lunet_hexp_present(h->session, b->buffer_id, release_fd,
+-                           nrec ? recs : NULL, nrec);
++                           nrec ? recs : NULL, nrec,
++                           chain->blit.type == WSI_SWAPCHAIN_NO_BLIT);
+    close(release_fd);
+    if (st != LUNET_HEXP_OK) {
+       mesa_loge("lunet-hexp: present failed: %s", lunet_hexp_status_str(st));

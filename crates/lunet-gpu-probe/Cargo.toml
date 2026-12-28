@@ -1,0 +1,18 @@
+[package]
+name = "lunet-gpu-probe"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+description = "Lunet guest GPU probe: which GL renderer (Zink on the guest Vulkan driver, or a software rasterizer) EGL/GLX actually give a guest process"
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "lunet-gpu-probe"
+path = "src/main.rs"

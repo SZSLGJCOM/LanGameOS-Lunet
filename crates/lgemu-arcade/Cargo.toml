@@ -1,0 +1,33 @@
+[package]
+name = "lgemu-arcade"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+autobins = false
+autobenches = false
+autoexamples = false
+
+[features]
+default = []
+debug-hud = ["lgemu-cps/debug-hud"]
+
+[dependencies]
+arcade-set-media = { path = "../arcade-set-media" }
+lgemu-arcade-contract = { path = "../lgemu-arcade-contract" }
+lgemu-cps = { path = "../lgemu-cps", default-features = false }
+lgemu-cps2 = { path = "../lgemu-cps2" }
+lgemu-cps3 = { path = "../lgemu-cps3" }
+lgemu-neogeo = { path = "../lgemu-neogeo" }
+lgemu-system16 = { path = "../lgemu-system16" }
+lgemu-m68k = { path = "../lgemu-m68k" }
+langameos-codec.workspace = true
+serde.workspace = true
+hex.workspace = true
+sha2.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+lgemu-sh2 = { path = "../lgemu-sh2" }
+lgemu-ym2151 = { path = "../lgemu-ym2151" }

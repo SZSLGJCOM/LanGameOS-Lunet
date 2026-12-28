@@ -1,0 +1,133 @@
+#!/bin/bash
+# Independent no-account X11 echo session. Does not start Steam or touch accounts.
+# Starts sidecar Xwayland on the session compositor, then the homemade echo client.
+export HOME=/home/lunet
+mkdir -p "$HOME"
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$(id -u)}
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+  if [ -S "${XDG_RUNTIME_DIR}/wayland-lunet" ]; then
+    export WAYLAND_DISPLAY=wayland-lunet
+  elif [ -S "${XDG_RUNTIME_DIR}/wayland-0" ]; then
+    export WAYLAND_DISPLAY=wayland-0
+  fi
+fi
+mkdir -p /tmp/.X11-unix /run/lunet
+if ! command -v Xwayland >/dev/null 2>&1; then
+  echo "lunet-x11-echo-session: Xwayland missing" >&2
+  exit 1
+fi
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+XW_GEOM=1280x800
+case "${LUNET_X11_SHM_ANIM:-0}" in
+  1|true|TRUE|yes|YES|on|ON)
+    XW_GEOM="${LUNET_X11_ANIM_WIDTH:-1280}x${LUNET_X11_ANIM_HEIGHT:-800}"
+    ;;
+esac
+Xwayland :1 -ac -geometry "$XW_GEOM" -retro >/run/lunet/xwayland.log 2>&1 &
+XW_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50; do
+  [ -S /tmp/.X11-unix/X1 ] && break
+  kill -0 "$XW_PID" 2>/dev/null || break
+  sleep 0.1
+done
+if [ ! -S /tmp/.X11-unix/X1 ]; then
+  echo "lunet-x11-echo-session: xbridge fail; see /run/lunet/xwayland.log" >&2
+  exit 1
+fi
+export DISPLAY=:1
+export LUNET_X11_GRAB_KEYBOARD="${LUNET_X11_GRAB_KEYBOARD:-1}"
+export LUNET_X11_ECHO_PATH="${LUNET_X11_ECHO_PATH:-/run/lunet/x11-echo.utf8}"
+export LUNET_X11_EVIDENCE_PATH="${LUNET_X11_EVIDENCE_PATH:-/run/lunet/x11-evidence.jsonl}"
+export LUNET_X11_READY_PATH="${LUNET_X11_READY_PATH:-/run/lunet/x11-echo-ready}"
+export LUNET_X11_QUIT_PATH="${LUNET_X11_QUIT_PATH:-/run/lunet/x11-quit}"
+# Production keymap timing must not depend on MappingNotify ACK files.
+unset LUNET_XKB_ACK_PATH
+unset LUNET_XKB_EXPECT_PATH
+lunet_flag_on() {
+  case "${1:-0}" in
+    1|true|TRUE|yes|YES|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# GL gate (Zink vs llvmpipe for this script's X11 clients): see /usr/lib/lunet/lunet-gl-gate.
+. /usr/lib/lunet/lunet-gl-gate
+lunet_gl_gate x11echo
+# A menu request must work with OFFICIAL_OPENTTD disabled. Older launchers
+# ignore the new flag and stay in the echo client instead of starting a map.
+if lunet_flag_on "${LUNET_OPENTTD_MENU:-0}" || lunet_flag_on "${LUNET_OFFICIAL_OPENTTD:-0}"; then
+  GAME_HOME="${LUNET_OFFICIAL_OPENTTD_DIR:-/home/lunet/openttd-official}"
+  BIN="$GAME_HOME/openttd-15.3-linux-generic-amd64/openttd"
+  if lunet_flag_on "${LUNET_OPENTTD_MENU:-0}"; then
+    MENU_HOME=$(mktemp -d /tmp/lunet-openttd-menu.XXXXXXXX) || exit 1
+    trap 'rm -rf -- "$MENU_HOME"' EXIT
+    export HOME="$MENU_HOME"
+    unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+    cd "$MENU_HOME" || exit 1
+    CFG_DIR="$HOME"
+    SCENE=()
+  else
+    CFG_DIR="$GAME_HOME/config"
+    export HOME="$GAME_HOME/home"
+    mkdir -p "$CFG_DIR" "$HOME" || exit 1
+    SCENE=(-g)
+  fi
+  FEX="${LUNET_X86_EMULATOR:-}"
+  # FEX_ROOTFS (and the RootFS of FEX_APP_CONFIG_LOCATION/Config.json) come from the pinned
+  # FEX rootfs component: the root its manifest entry names inside the bound tree.
+  # Translated programs start through lunet_x86 only (lunet-gl-gate: LD_PRELOAD, GL thunk).
+  lunet_gl_x86 x11echo "$FEX"
+  lunet_x86() {
+    lunet_x86_run "$FEX" "$@"
+  }
+  {
+    echo "lunet-openttd: DISPLAY=$DISPLAY wayland=$WAYLAND_DISPLAY FEX=$FEX bin=$BIN"
+    echo "lunet-openttd: FEX_APP_CONFIG_LOCATION=${FEX_APP_CONFIG_LOCATION:-} FEX_ROOTFS=${FEX_ROOTFS:-}"
+    ls -l "$FEX" "$BIN" 2>&1 || true
+  } | tee -a /run/lunet/openttd.log
+  if [ ! -x "$FEX" ]; then
+    echo "lunet-openttd: missing LUNET_X86_EMULATOR" | tee -a /run/lunet/openttd.log >&2
+    exit 1
+  fi
+  if [ ! -x "$BIN" ]; then
+    echo "lunet-openttd: missing official binary $BIN" | tee -a /run/lunet/openttd.log >&2
+    exit 1
+  fi
+  export LD_LIBRARY_PATH="$GAME_HOME/openttd-15.3-linux-generic-amd64/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  case "${LUNET_OPENTTD_VIDEO:-sdl}" in
+    sdl-opengl) OTTD_VIDEO=sdl-opengl ;;
+    *) OTTD_VIDEO=sdl ;;
+  esac
+  # OpenTTD's sdl-opengl refuses a software renderer ("Software renderer detected") and exits, so
+  # without a GPU GL for x86 the session keeps the software sdl driver instead of failing.
+  case "$LUNET_X86_GL" in
+    llvmpipe|llvmpipe-no-thunk)
+      if [ "$OTTD_VIDEO" = sdl-opengl ]; then
+        echo "lunet-openttd: sdl-opengl needs GPU GL (x86_gl=$LUNET_X86_GL); using sdl" | tee -a /run/lunet/openttd.log
+        OTTD_VIDEO=sdl
+      fi
+      ;;
+  esac
+  echo "lunet-openttd: gl=$LUNET_GL x86_gl=$LUNET_X86_GL video=$OTTD_VIDEO" | tee -a /run/lunet/openttd.log
+  lunet_x86 "$BIN" -h > /run/lunet/openttd-help.txt 2>&1 || true
+  ARGS=(-v "$OTTD_VIDEO" -s null -m null -M NoMusic -I OpenGFX -S OpenSFX -r 1280x800 "${SCENE[@]}" -x -X -c "$CFG_DIR/openttd.cfg")
+  echo "lunet-openttd: start ${ARGS[*]}" | tee -a /run/lunet/openttd.log
+  lunet_x86 "$BIN" "${ARGS[@]}" >> /run/lunet/openttd.log 2>&1
+  rc=$?
+  echo "openttd-exit=$rc" >> /run/lunet/openttd.log
+  exit "$rc"
+fi
+echo "lunet-x11-echo-session: DISPLAY=:1 wayland=$WAYLAND_DISPLAY geom=$XW_GEOM anim=${LUNET_X11_SHM_ANIM:-0} echo=$(command -v /usr/local/bin/lunet-x11-text-echo)" | tee -a /run/lunet/x11-echo-client.log
+if [ ! -x /usr/local/bin/lunet-x11-text-echo ]; then
+  echo "lunet-x11-echo-session: echo binary missing" | tee -a /run/lunet/x11-echo-client.log >&2
+  ls -l /usr/local/bin/lunet-x11-text-echo >> /run/lunet/x11-echo-client.log 2>&1
+  exit 1
+fi
+echo_size=$(wc -c < /usr/local/bin/lunet-x11-text-echo)
+if [ "$echo_size" -lt 1000000 ]; then
+  echo "lunet-x11-echo-session: echo binary too small ($echo_size)" | tee -a /run/lunet/x11-echo-client.log >&2
+  exit 1
+fi
+ls -l /usr/local/bin/lunet-x11-text-echo >> /run/lunet/x11-echo-client.log 2>&1
+/usr/local/bin/lunet-x11-text-echo >> /run/lunet/x11-echo-client.log 2>&1
+echo "echo-exit=$?" >> /run/lunet/x11-echo-client.log

@@ -1,0 +1,101 @@
+Lunet 源码可用许可 1.0
+Lunet Source-Available License 1.0
+
+© 2026 Lunet 作者及各自贡献者。各权利人保留其权利。
+
+一、适用范围
+
+本许可适用于 LanGameOS Lunet 中由项目作者提供、没有另行标明许可的原创代码、
+文档、界面素材及其构建产物。每位权利人只授予自己有权授予的权利。
+
+第三方代码、移植部分、依赖、设备驱动、运行组件和素材保留各自的许可。
+本许可不限制这些许可已赋予你的权利，也不授予游戏、ROM、BIOS、账号或平台
+服务的任何使用权。用户的文件、配置及存档仍归其原权利人所有。
+
+二、免费使用与修改
+
+你可以在全球范围内免费为个人非商业目的下载、安装、运行、复制、研究、构建
+和修改本软件。你可以保留自己的修改，无须公开或提交给本项目。
+
+三、分享与分支
+
+你可以免费分享未经改动的官方安装包，也可以为非商业目的公开、维护和免费分发
+源码分支、补丁及其构建产物。分发时须满足以下条件。
+
+• 保留本许可、适用的版权声明和第三方通知。分享原包时请随附或链接相应版本
+  的许可和通知，并保留原有签名。
+• 对修改版注明修改情况和维护者，清楚标识为非官方版本。不得冒充官方发布、
+  暗示获得背书，或以官方名义提供更新。
+• 对本许可覆盖的部分继续适用本许可，不得对接收者添加与本许可冲突的限制。
+  独立的第三方内容遵循各自条款。
+
+四、商业授权
+
+以获得商业利益或报酬为目的的使用、复制、修改、集成或分发须事先另行取得
+相关权利人的书面授权，包括售卖、收费预装、付费服务、商业场所运营及将本软件
+用于广告变现。仅使用提供免费托管的第三方平台分享非商业分支，本身不构成商用。
+
+五、品牌、期限与责任
+
+你可以如实说明项目来源并保留原包中的品牌标识。本许可不授予其他商标权。
+违反本许可时，违反者在本许可下获得的授权终止。第三方许可仍按其自身条款生效。
+
+本软件按现状提供。在适用法律允许的范围内，权利人不作任何明示或默示保证，
+也不对因使用或无法使用本软件造成的损失负责。法律不允许排除的权利及责任
+不受影响。
+
+English translation for reference. The Chinese text governs.
+
+Copyright © 2026 the Lunet authors and contributors. Each retains their rights.
+
+1. Scope
+
+This license applies to original code, documentation, interface assets and
+builds supplied by the LanGameOS Lunet project without separate terms. Each
+rights holder grants only the rights they are entitled to grant.
+
+Third-party code, ports, dependencies, drivers, runtime components and assets
+retain their own licenses. This license does not limit the rights they grant.
+It grants no rights to games, ROMs, BIOS images, accounts or platform services.
+Users' files, settings and saves remain with their respective rights holders.
+
+2. Free use and modification
+
+You may download, install, run, copy, study, build and modify the software
+worldwide, free of charge, for personal noncommercial purposes. You may keep
+your changes private. You need not publish or submit them.
+
+3. Sharing and forks
+
+You may freely share unmodified official packages. You may publish, maintain
+and distribute noncommercial source forks, patches and builds at no charge,
+subject to the following conditions.
+
+• Keep this license and all applicable copyright and third-party notices.
+  When sharing an original package, include or link to its license and
+  notices for that version and preserve its signatures.
+• Identify modified releases as unofficial, state who maintains them and
+  describe what changed. Do not impersonate the project, imply endorsement
+  or issue updates in its name.
+• Keep the covered portions under these terms without conflicting restrictions
+  on recipients. Separately licensed third-party material keeps its own terms.
+
+4. Commercial use
+
+Use, reproduction, modification, integration or distribution for commercial
+advantage or compensation requires separate prior written authorization from
+the relevant rights holders. Examples include sales, paid preinstallation,
+paid services, operation in commercial venues and advertising monetization.
+Using a third party's free hosting alone to share a noncommercial fork does
+not make the fork commercial.
+
+5. Branding, term and liability
+
+You may accurately credit the project and retain branding in original packages.
+No other trademark rights are granted. Your rights under this license terminate
+on breach. Third-party licenses operate independently under their own terms.
+
+The software is provided as is. To the extent permitted by applicable law,
+the rights holders disclaim all warranties, express or implied, and liability
+for loss arising from use or inability to use the software. This does not
+exclude rights or obligations that cannot be excluded under applicable law.

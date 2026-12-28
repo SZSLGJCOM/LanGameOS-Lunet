@@ -1,0 +1,40 @@
+[package]
+name = "lgemu-cps"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+autobins = false
+autobenches = false
+autoexamples = false
+
+[lib]
+path = "src/lib.rs"
+
+[[test]]
+name = "cps_test"
+path = "tests/cps_test.rs"
+
+[[test]]
+name = "sf2_boot_test"
+path = "tests/sf2_boot_test.rs"
+
+[features]
+default = []
+debug-hud = []
+
+[dependencies]
+arcade-set-media = { path = "../arcade-set-media" }
+emulator-qualification = { path = "../emulator-qualification" }
+lgemu-arcade-contract = { path = "../lgemu-arcade-contract" }
+lgemu-z80 = { path = "../lgemu-z80" }
+lgemu-ym2151 = { path = "../lgemu-ym2151" }
+lgemu-cps2 = { path = "../lgemu-cps2" }
+zip.workspace = true
+serde.workspace = true
+langameos-codec = { path = "../langameos-codec" }
+sha2.workspace = true
+sha1.workspace = true
+zeroize.workspace = true
+r68k = "0.2.2"
