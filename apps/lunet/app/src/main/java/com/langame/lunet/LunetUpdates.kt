@@ -22,8 +22,6 @@ internal object LunetUpdates {
     private val main = Handler(Looper.getMainLooper())
     private var pending: UpdateRelease? = null
 
-    private data class Report(val release: UpdateRelease, val newSetup: Boolean)
-
     private fun usable(activity: Activity) = !activity.isFinishing && !activity.isDestroyed
 
     private fun ready(activity: Activity): Boolean {
@@ -45,7 +43,7 @@ internal object LunetUpdates {
         prefs.edit().putLong("lastAttempt", now).apply()
         worker.execute {
             val config = runCatching { UpdateSources.config(app) }.getOrNull() ?: return@execute
-            val report = runCatching { check(app, config) { false } }.getOrNull() ?: return@execute
+            val report = runCatching { UpdateRepository(app, config) { false }.checkUpdates() }.getOrNull() ?: return@execute
             val release = report.release
             // First launch prepares its own catalog. Notify only about an existing install or a newer APK.
             val updatingComponents = report.newSetup && File(ComponentManager.root(app), "setup.json").isFile
@@ -59,12 +57,6 @@ internal object LunetUpdates {
                 present(activity, config, report)
             }
         }
-    }
-
-    private fun check(app: Context, config: UpdateConfig, cancelled: () -> Boolean): Report {
-        val repository = UpdateRepository(app, config, cancelled)
-        val release = repository.checkRelease()
-        return Report(release, repository.hasNewSetup(release))
     }
 
     fun show(activity: Activity) {
@@ -96,7 +88,7 @@ internal object LunetUpdates {
             .onClosing { cancelled.set(true) }.action(uiText(R.string.action_cancel)) {}.show()
         val app = activity.applicationContext
         worker.execute {
-            val result = runCatching { check(app, config, cancelled::get) }
+            val result = runCatching { UpdateRepository(app, config, cancelled::get).checkUpdates() }
             main.post {
                 if (cancelled.get() || !usable(activity)) return@post
                 dialog.dismiss()
@@ -105,12 +97,13 @@ internal object LunetUpdates {
         }
     }
 
-    private fun present(activity: Activity, config: UpdateConfig, report: Report) {
+    private fun present(activity: Activity, config: UpdateConfig, report: UpdateRepository.Report) {
         val release = report.release
         val app = release.newerThan(version(activity).longVersionCode)
         val title = when {
             app != null -> uiText(R.string.update_version_available, app.version)
             report.newSetup -> uiText(R.string.update_components_available)
+            report.partial -> uiText(R.string.update_partial)
             else -> uiText(R.string.update_current)
         }
         val sheet = LunetSheet(activity, title, compact = true)
@@ -129,7 +122,10 @@ internal object LunetUpdates {
             }
             sheet.action(uiText(R.string.update_later)) {}
         } else {
-            sheet.text(uiText(R.string.update_current_desc))
+            if (report.partial) {
+                sheet.text(uiText(R.string.update_partial_desc))
+                    .action(uiText(R.string.action_retry)) { manual(activity, config) }
+            } else sheet.text(uiText(R.string.update_current_desc))
             sheet.action(HomeUiText.components) { ComponentsSheet.showDetails(activity) }
         }
         sheet.action(uiText(R.string.update_back)) { show(activity) }.show()

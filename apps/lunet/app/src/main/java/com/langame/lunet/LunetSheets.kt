@@ -13,6 +13,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -114,6 +115,7 @@ internal class LunetSheet(
         }
     }
     private val content = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val scroll = ScrollView(activity)
     // A header action may restore keyboard focus after a configuration change.
     private var initialSetting: View? = headerActions.firstOrNull { it.isFocusedByDefault }
     private var heightLimit = 0
@@ -156,7 +158,7 @@ internal class LunetSheet(
                 topMargin = activity.dp(if (compact) 6 else 10)
                 bottomMargin = activity.dp(6)
             })
-        shell.addView(ScrollView(activity).apply {
+        shell.addView(scroll.apply {
             isVerticalScrollBarEnabled = true
             scrollBarSize = dp(2)
             addView(content)
@@ -262,6 +264,20 @@ internal class LunetSheet(
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.dp(12) })
         content.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(2) })
+    }
+
+    /** A rebuilt list can have different row heights. Restore the action before the first frame. */
+    fun openAtLastAction() {
+        val row = content.getChildAt(content.childCount - 1)
+        row.isFocusedByDefault = true
+        row.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                row.viewTreeObserver.removeOnPreDrawListener(this)
+                if (!row.isInTouchMode) row.requestFocus()
+                scroll.scrollTo(0, row.top - (scroll.height - row.height).coerceAtLeast(0) / 2)
+                return true
+            }
+        })
     }
 
     /** Keep the parent at its scroll position if the user backs out without choosing. */

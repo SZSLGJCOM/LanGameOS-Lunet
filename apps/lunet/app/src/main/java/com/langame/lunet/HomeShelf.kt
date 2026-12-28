@@ -4,7 +4,6 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -12,7 +11,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 
 /** A wrapping gallery with a stable column width. The final row keeps the other rows' alignment. */
 internal class HomeGrid(activity: Activity, width: Int, layout: LibraryLayout, availableHeight: Int) : LinearLayout(activity) {
@@ -187,78 +185,22 @@ internal fun homeShortcut(
     setOnClickListener { onClick() }
 }
 
-/** One numbered step of an empty state; [state] is a real status line when there is one. */
-internal data class HomeStep(val text: String, val state: String? = null, val stateColor: Int = LunetStyle.secondary)
-
-/** Vertical list of numbered steps for the right half of an empty state. Not focusable. */
-internal fun homeSteps(activity: Activity, title: String, steps: List<HomeStep>): View =
+internal fun homeInfoBand(activity: Activity, title: String, eyebrow: String?, body: String, action: View? = null): View =
     LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        background = LunetStyle.shape(activity, LunetStyle.panel, 16)
-        setPadding(dp(20), dp(16), dp(20), dp(16))
-        addView(LunetStyle.text(activity, title, 16f).apply {
+        setPaddingRelative(dp(8), dp(8), dp(24), dp(8))
+        val compact = resources.configuration.screenHeightDp < 400
+        addView(homeHeading(activity, title, if (compact) 22f else 28f), LinearLayout.LayoutParams(-2, -2))
+        if (!eyebrow.isNullOrEmpty()) addView(LunetStyle.text(activity, eyebrow, 16f, LunetStyle.secondary).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            isAccessibilityHeading = true
-        })
-        steps.forEachIndexed { index, step ->
-            val row = LinearLayout(activity).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                isBaselineAligned = false
-            }
-            row.addView(TextView(activity).apply {
-                text = (index + 1).toString()
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(LunetStyle.foreground)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setStroke(dp(1), LunetStyle.secondary)
-                }
-            }, LinearLayout.LayoutParams(dp(26), dp(26)))
-            val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            col.addView(LunetStyle.text(activity, step.text, 14f))
-            if (step.state != null) col.addView(LunetStyle.text(activity, step.state, 12f, step.stateColor),
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
-            row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-            addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+        addView(LunetStyle.text(activity, body, if (compact) 13f else 15f, LunetStyle.secondary).apply {
+            setLineSpacing(dp(if (compact) 2 else 4).toFloat(), 1f)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (compact) 7 else 12) })
+        if (action != null) {
+            addView(action, LinearLayout.LayoutParams(-2, dp(48)).apply { topMargin = dp(if (compact) 11 else 20) })
         }
     }
-
-/** Empty / info state: copy and primary action on the left, real next steps on the right. */
-internal fun homeInfoBand(activity: Activity, title: String, eyebrow: String?, body: String, action: View?, side: View?,
-    eyebrowColor: Int = LunetStyle.secondary): View {
-    val config = activity.resources.configuration
-    val stacked = side != null && (config.screenWidthDp < 560 || config.fontScale > 1.35f)
-    val band = LinearLayout(activity).apply {
-        orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        isBaselineAligned = false
-    }
-    val left = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(activity.dp(8), activity.dp(8), activity.dp(24), activity.dp(8))
-    }
-    val compact = activity.resources.configuration.screenHeightDp < 400
-    left.addView(homeHeading(activity, title, if (compact) 22f else 28f), LinearLayout.LayoutParams(-2, -2))
-    if (!eyebrow.isNullOrEmpty()) left.addView(LunetStyle.text(activity, eyebrow, 16f, eyebrowColor).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = activity.dp(8) })
-    left.addView(LunetStyle.text(activity, body, if (compact) 13f else 15f, LunetStyle.secondary).apply {
-        setLineSpacing(activity.dp(if (compact) 2 else 4).toFloat(), 1f)
-    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(if (compact) 7 else 12) })
-    if (action != null) {
-        (action.parent as? android.view.ViewGroup)?.removeView(action)
-        left.addView(action, LinearLayout.LayoutParams(-2, activity.dp(48)).apply { topMargin = activity.dp(if (compact) 11 else 20) })
-    }
-    if (stacked) {
-        band.addView(left, LinearLayout.LayoutParams(-1, -2))
-        band.addView(side, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.dp(10) })
-    } else {
-        band.addView(left, LinearLayout.LayoutParams(0, -2, 1.1f))
-        if (side != null) band.addView(side, LinearLayout.LayoutParams(0, -2, 1f))
-    }
-    return band
-}
 
 internal fun FrameLayout.addScrollPage(): LinearLayout {
     val page = LinearLayout(context).apply {

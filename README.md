@@ -4,11 +4,11 @@
 
 [GitHub 下载](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [GitCode 下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [反馈问题](https://github.com/SZSLGJCOM/LanGameOS-Lunet/issues)
 
-**0.0.2 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
+**0.0.3 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
 
 ### 在手机上玩 Steam 游戏
 
-1. 在发行页下载 `Lunet-0.0.2-arm64-v8a.apk` 并安装。连接 Wi-Fi，在游戏库点 **打开 Steam**。
+1. 在发行页下载 `Lunet-0.0.3-arm64-v8a.apk` 并安装。连接 Wi-Fi，在游戏库点 **打开 Steam**。
 2. Lunet 会选取下载源，准备 Linux 环境和适配的驱动。首次约需下载 330 MB。随后 Steam 从 Valve 下载客户端并更新，另需数百 MB。
 3. 在官方客户端登录，安装自己库里的游戏。下载完成后退出 Steam 会话，回到 Lunet 游戏库，选中游戏并启动。
 4. 对需要移动版 Proton 的 Windows 游戏，Lunet 会按需下载约 165 MB 的兼容工具。首次运行可能还会看到 Steam 的安装确认，按官方客户端的提示完成即可。
@@ -27,7 +27,9 @@
 
 应用和运行组件从 GitHub 或 GitCode 获取。自动选源时，下载中断可切换来源并续传。应用与组件分别验签，下载后还会核对 SHA-256。驱动只用于 Lunet 内的 Linux 环境。
 
-已安装正式版的用户可以在更新中心升级，或用新版 APK 覆盖安装。离线更新时，把更新清单、安装包、组件目录文件和需要的组件包放到同一文件夹。Steam 客户端、官方依赖及游戏仍由 Steam 提供。
+已安装正式版的用户可以在更新中心升级，保留游戏库和已固定的驱动。0.0.3 沿用 0.0.2 的运行组件，联网时由应用自动获取。
+
+离线更新时，把新版更新清单和安装包、0.0.2 的 `setup.json` 和所需组件包放到同一文件夹。组件可从 [GitHub](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/tag/v0.0.2) 或 [GitCode](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases/v0.0.2) 下载。Steam 客户端、官方依赖及游戏仍由 Steam 提供。
 
 ### 反馈
 

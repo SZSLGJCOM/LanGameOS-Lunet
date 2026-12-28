@@ -22,6 +22,7 @@ internal class UpdateRepository(
     private val transfer = UpdateTransfer({ UpdateSources.allowed(app, config, it) }, cancelled)
     private val cache = File(app.cacheDir, "updates")
     private val endpoints = config.feeds.getValue(channel)
+    private val addresses = UpdateSources.order(app, endpoints)
 
     private fun decode(text: String) = UpdateProtocol.release(text, config, channel, abi) { publicKey, manifest, signature ->
         val request = JSONObject().put("op", "verifyUpdate").put("root", ComponentManager.root(app).absolutePath)
@@ -40,7 +41,6 @@ internal class UpdateRepository(
             }
             return listOf(Response(decode(text), -1, 0L))
         }
-        val addresses = UpdateSources.order(app, endpoints)
         val requests = addresses.map { url ->
             Callable {
                 val start = System.nanoTime()
@@ -64,8 +64,17 @@ internal class UpdateRepository(
         }
     }
 
-    fun checkRelease(): UpdateRelease {
+    data class Report(val release: UpdateRelease, val newSetup: Boolean, val partial: Boolean)
+
+    fun checkUpdates(): Report {
         val results = query()
+        val release = select(results)
+        return Report(release, hasNewSetup(release), offline == null && results.size < addresses.size)
+    }
+
+    fun checkRelease(): UpdateRelease = select(query())
+
+    private fun select(results: List<Response>): UpdateRelease {
         synchronized(history) {
             if (cancelled()) throw DownloadCancelled()
             val best = UpdateProtocol.select(results.map { it.release },
@@ -92,8 +101,9 @@ internal class UpdateRepository(
         if (offline != null || status.optBoolean("offline")) return false
         val installed = File(ComponentManager.root(app), "setup.json")
         if (existing && (status.optString("signature") != "verified" || !installed.isFile)) return false
-        val release = checkRelease()
-        if (!hasNewSetup(release)) return false
+        val report = checkUpdates()
+        if (!report.newSetup) return false
+        val release = report.release
         val (bundle, _) = review(release)
         if (existing) {
             val old = installed.inputStream().use(SetupConfigInput::read)
@@ -105,7 +115,7 @@ internal class UpdateRepository(
         return true
     }
 
-    fun hasNewSetup(release: UpdateRelease): Boolean {
+    private fun hasNewSetup(release: UpdateRelease): Boolean {
         val spec = release.components ?: return false
         val active = File(ComponentManager.root(app), "setup.json")
         return !active.isFile || active.length() != spec.size || UpdateProtocol.sha(active.readBytes()) != spec.sha256

@@ -1083,16 +1083,19 @@ internal class LunetHomeView(
                 val entry = steamEntry(empty = sourceEmpty)
                 val transfer = if (store) downloads.button(readOnly = localUnsupported) else null
                 val rescan = controls.rescan("steam", scanningSteam) { reloadSteam(manual = true) }
-                val actions = controls.row(entry, transfer, rescan)
+                val help = if (sourceEmpty && !localUnsupported) {
+                    LunetStyle.icon(activity, R.drawable.ic_info, HomeUiText.gettingStartedTitle, ::showSteamGuide)
+                        .apply { tag = "steam-help" }
+                } else null
+                val actions = controls.row(entry, transfer, rescan, help)
                 if (sourceEmpty) {
-                    val blocked = localUnsupported
                     entryDefault = entry
-                    val eyebrow = if (steamLoaded) HomeUiText.steamEmptyTitle else HomeUiText.titleScanning
-                    val body = if (blocked) unsupportedExplain().body else HomeUiText.steamEmptyBody
-                    val guide = if (blocked) null else homeSteps(activity, HomeUiText.gettingStartedTitle, listOf(
-                        componentStep(), HomeStep(HomeUiText.steamStep2), HomeStep(HomeUiText.steamStep3),
-                    ))
-                    page.addView(emptyBand(HomeUiText.steamLibrary, eyebrow, body, actions, guide), shelfParams())
+                    val body = when {
+                        localUnsupported -> unsupportedExplain().body
+                        !steamLoaded -> HomeUiText.titleScanning
+                        else -> HomeUiText.steamEmptyBody
+                    }
+                    page.addStoreIntro(HomeUiText.steamLibrary, body, actions)
                 } else addActions(actions)
             }
             LibraryFilter.Local -> renderTitles(TitleSource.Local, page, ::addActions)
@@ -1102,7 +1105,7 @@ internal class LunetHomeView(
                 val add = LunetStyle.pageAction(activity, R.drawable.ic_folder, uiText(R.string.library_open_arcade)) { selectTab(SystemTab.Arcade) }
                 firstLibraryTile = add
                 page.addView(homeInfoBand(activity, uiText(R.string.library_arcade_empty), null,
-                    activity.getString(R.string.arcade_library_empty), controls.row(add), null), shelfParams())
+                    activity.getString(R.string.arcade_library_empty), controls.row(add)), shelfParams())
             }
         }
         if (items.isEmpty()) return
@@ -1249,10 +1252,8 @@ internal class LunetHomeView(
                     state?.installed == true -> uiText(R.string.library_epic_installed)
                     else -> uiText(R.string.library_epic_setup)
                 }
-                page.gravity = Gravity.CENTER_VERTICAL
-                val copy = homeIntroCopy(activity, uiText(R.string.library_epic_games), intro, actions)
-                page.addView(homeIntro(copy, libraryArt))
-            } else page.addView(emptyBand(title, eyebrow, importInstructions(kind), actions, null), shelfParams())
+                page.addStoreIntro(uiText(R.string.library_epic_games), intro, actions)
+            } else page.addView(homeInfoBand(activity, title, eyebrow, importInstructions(kind), actions), shelfParams())
         } else addActions(actions)
         page.addView(imports.status, noteParams())
         if (epicTab) {
@@ -1283,8 +1284,8 @@ internal class LunetHomeView(
         // An external copy hidden by the same game in the internal library ([TitleShadowing]).
         HomeTitles.shadowNote(scan)?.let { page.addView(noteLine(it, LunetStyle.warning), noteParams()) }
         if (kind == TitleSource.Local && previousFileCount > 0) {
-            page.addView(emptyBand(HomeUiText.legacyFoldersTitle, HomeUiFormat.localFound(previousFileCount),
-                HomeUiText.legacyFoldersBody, null, null), shelfParams())
+            page.addView(homeInfoBand(activity, HomeUiText.legacyFoldersTitle, HomeUiFormat.localFound(previousFileCount),
+                HomeUiText.legacyFoldersBody), shelfParams())
         }
     }
 
@@ -1535,18 +1536,20 @@ internal class LunetHomeView(
 
     private fun shelfParams() = RowParams(-1, -2).apply { topMargin = dp(14) }
 
-    private fun componentStep(): HomeStep {
-        val color = when (desktopKind) {
-            HomeUiFormat.DesktopKind.Ready -> LunetStyle.success
-            HomeUiFormat.DesktopKind.Checking -> LunetStyle.secondary
-            HomeUiFormat.DesktopKind.NeedComponents -> LunetStyle.warning
-            HomeUiFormat.DesktopKind.Unsupported -> LunetStyle.danger
-        }
-        return HomeStep(HomeUiText.steamStep1, HomeUiFormat.status(desktopKind, unsupportedExplain().status), color)
+    private fun LinearLayout.addStoreIntro(title: String, body: String, actions: View) {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(homeIntro(homeIntroCopy(activity, title, body, actions), libraryArt))
     }
 
-    private fun emptyBand(title: String, eyebrow: String?, body: String, action: View?, side: View?): View =
-        homeInfoBand(activity, title, eyebrow, body, action, side)
+    private fun showSteamGuide() {
+        LunetSheet(activity, HomeUiText.gettingStartedTitle, compact = true)
+            .section(HomeUiText.steamStep1)
+            .text(HomeUiFormat.status(desktopKind))
+            .section(HomeUiText.steamLibrary)
+            .text(HomeUiText.steamStep2)
+            .text(HomeUiText.steamStep3)
+            .show()
+    }
 
     private fun addReturnBand(page: LinearLayout) {
         if (sessionLive()) {

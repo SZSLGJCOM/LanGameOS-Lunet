@@ -125,7 +125,7 @@ class InMemorySites:
             self.events.append(("pointer-read", i))
         else:
             base, name = url.rsplit("/", 1)
-            i = BASES.index(base)
+            i = self.plan["bases"].index(base)
             data = self.assets[i][name]
             self.events.append(("asset-read", i, name))
         if expected != {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}:
@@ -322,7 +322,7 @@ class Publisher(Offline):
             self.assertFalse(any(event[0] in ("point", "promote") for event in remote.events))
 
     @unittest.skipUnless(shutil.which("zstd"), "requires zstd for the split archive fixture")
-    def test_android_split_payloads_and_consistent_setup_on_both_sites(self):
+    def split_driver(self):
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w") as archive:
             entry = tarfile.TarInfo("icd.json")
@@ -337,6 +337,50 @@ class Publisher(Offline):
         path = self.root / "component.json"
         path.write_text(json.dumps(spec))
         publish.release_catalog.build(site, publish.release_catalog.load_spec(path), self.key, self.payload, False)
+        return site, data
+
+    def test_pinned_components_are_checked_before_promotion_without_uploading_again(self):
+        site, _ = self.split_driver()
+        old, old_files = publish.prepare(self.build("previous", components=site))
+        previous = InMemorySites(self, old)
+        previous.run(old_files)
+        previous.events.clear()
+        args = self.build(components=site, revision=6)
+        args.tag = "v1.2.1"
+        for invalid in ("v1.2.1", "v1.1.0", "../v1.2.0"):
+            args.component_tag = invalid
+            with self.subTest(tag=invalid), self.assertRaises(ValueError):
+                publish.prepare(args)
+        args.component_tag = "v1.2.0"
+        plan, files = publish.prepare(args)
+        feed = plan["updates"]["android-arm64-v8a"]["feed"]
+        self.assertEqual(list(files), [feed])
+        pinned = plan["componentRelease"]
+        self.assertEqual(pinned["bases"], BASES)
+        self.assertEqual(set(pinned["assets"]), set(old_files) - {feed})
+        current = InMemorySites(self, plan)
+        current.feeds[feed] = previous.feeds[feed].copy()
+
+        def read(url, expected, hosts):
+            source = previous if url.rsplit("/", 1)[0] in BASES else current
+            source.read(url, expected, hosts)
+
+        part = next(n for n in pinned["assets"] if ".part" in n)
+        saved = previous.assets[1][part]
+        previous.assets[1][part] = b"corrupt"
+        with self.assertRaisesRegex(ValueError, "different bytes"):
+            current.run(files, verify=read)
+        self.assertFalse(any(e[0] in {"promote", "point"} for e in current.events))
+        self.assertEqual(current.feeds, previous.feeds)
+        previous.assets[1][part] = saved
+        previous.events.clear()
+        current.run(files, verify=read)
+        self.assertCountEqual(previous.events, [("asset-read", i, n) for i in range(2) for n in pinned["assets"]])
+        self.assertEqual(current.feeds[feed], [files[feed].read_bytes()] * 2)
+        self.assertEqual(current.assets, [{feed: files[feed].read_bytes()}] * 2)
+
+    def test_android_split_payloads_and_consistent_setup_on_both_sites(self):
+        site, data = self.split_driver()
         args = self.build(components=site)
         plan, files = publish.prepare(args)
         remote = InMemorySites(self, plan)
@@ -369,7 +413,9 @@ class Publisher(Offline):
         notice.write_text("Changed")
         with self.assertRaisesRegex(ValueError, "asset changed"):
             paired.run(artifacts)
-        item["version"] = "2"
+        path = args.component_spec
+        spec = json.loads(path.read_text())
+        spec["components"][0]["version"] = "2"
         path.write_text(json.dumps(spec))
         args.components = self.root / "another"
         publish.release_catalog.build(args.components, publish.release_catalog.load_spec(path), self.key,

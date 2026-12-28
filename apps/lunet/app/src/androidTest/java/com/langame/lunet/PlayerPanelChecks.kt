@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.app.Instrumentation
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -114,6 +115,21 @@ internal fun checkPlayerSheets(test: Instrumentation, activity: Activity) {
         check(labels(failed) == listOf(ComponentSetupText.openStream, ComponentSetupText.details))
         check(rows(failed).first().performClick() && choices == listOf("pick", "stream"))
     }
+    val unpin = uiText(R.string.setup_unpin, "DXVK")
+    val components = test.onMainChecked("Reopen a component after pinning its version") {
+        val sheet = LunetSheet(activity, HomeUiText.components)
+        repeat(18) { sheet.action("Wine $it") {} }
+        sheet.text(uiText(R.string.setup_in_use, "DXVK")).action(unpin) {}
+        sheet.openAtLastAction()
+        sheet.action(uiText(R.string.setup_change_config)) {}
+        sheet.show()
+    }
+    test.awaitUi("The changed component stays visible and reachable by controller") {
+        val row = components.currentFocus ?: return@awaitUi false
+        val visible = Rect()
+        row.contentDescription == unpin && row.getGlobalVisibleRect(visible) && visible.height() == row.height
+    }
+    back(components)
     var deleted = false
     val reset = test.onMainChecked("Open shared Wine prefix warning") {
         SelfRepairScreen.sharedPrefixReset(activity, "vkcube", {}, { deleted = true }).show()

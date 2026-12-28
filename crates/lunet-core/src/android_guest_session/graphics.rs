@@ -2,7 +2,7 @@ use super::{Frontend, GuestKind, SessionConfig};
 use crate::android_icd_probe::{AndroidIcdHash, classify_panvk_assemble, hash_android_icd};
 use crate::android_jni::{native_entry, throw_state};
 use crate::android_panvk_probe::collect_panvk_for_package;
-use crate::android_turnip_probe::{selected_turnip_tree, try_assemble_turnip_probe};
+use crate::android_turnip_probe::{SelectedDriver, try_assemble_turnip_probe};
 use jni::EnvUnowned;
 use jni::objects::{JClass, JString};
 use jni::sys::{jboolean, jint, jintArray, jstring};
@@ -465,22 +465,6 @@ pub(super) fn local_graphics(
     }
 }
 
-fn decide_local_route(gl: Option<String>) -> LocalGraphics {
-    let root = component_store_dir();
-    let tree = root.as_deref().and_then(selected_turnip_tree);
-    let guest = root
-        .as_deref()
-        .and_then(Path::parent)
-        .map(|files| files.join("guest"));
-    local_graphics(
-        gl,
-        native_lib_dir().as_deref(),
-        root.as_deref(),
-        guest.as_deref(),
-        tree.as_deref(),
-    )
-}
-
 /// GPU probe input shared with the component manager's tier detection.
 pub(crate) fn gpu_probe_input(gl_renderer: Option<String>) -> GpuProbeInput {
     gpu_input(gl_renderer, host_vulkan())
@@ -510,7 +494,16 @@ fn probe_route(
     preference: jint,
     dev_tier: Option<lunet_components::tier::GpuTier>,
 ) -> [jint; 3] {
-    let graphics = decide_local_route(gl_renderer);
+    let root = component_store_dir();
+    let driver = SelectedDriver::load(root.as_deref());
+    let guest = root.as_deref().and_then(Path::parent).map(|files| files.join("guest"));
+    let graphics = local_graphics(
+        gl_renderer,
+        native_lib_dir().as_deref(),
+        root.as_deref(),
+        guest.as_deref(),
+        driver.tree(),
+    );
     let decision = graphics.decision;
     let input = RouteInput {
         local_support: crate::components_api::route_local_support(decision.support, dev_tier),
@@ -523,12 +516,8 @@ fn probe_route(
             _ => UserPreference::Auto,
         },
     };
-    // Installation stores archives. The worker unpacks the selected driver before its
-    // first readback. A missing report is not evidence of either success or failure.
-    let route = if local_ready && !stream_available && dev_tier.is_none()
-        && (graphics.pending_report.is_some() || matches!(
-            decision.no_local, Some(NoBackendReason::TurnipMissing | NoBackendReason::PanVkMissing)
-        ))
+    let route = if !stream_available && dev_tier.is_none()
+        && driver.needs_setup(decision.no_local.as_ref(), local_ready, graphics.pending_report.is_some())
     {
         RouteDecision::Unavailable(lunet_pc_runtime::route::UnavailableReason::NeedsComponents)
     } else {

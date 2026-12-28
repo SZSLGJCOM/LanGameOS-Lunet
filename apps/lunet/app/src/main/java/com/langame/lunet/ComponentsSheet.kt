@@ -37,7 +37,7 @@ internal object ComponentsSheet {
     private data class Details(val recovery: String, val status: JSONObject, val usage: JSONObject, val source: Source)
 
     /** Per-slot list: active component, install/resume, switch, holds and storage. */
-    fun showDetails(activity: Activity) {
+    fun showDetails(activity: Activity, returnTo: String? = null) {
         ComponentManager.submit({
             val recovery = ComponentManager.recover(activity)
             val status = ComponentManager.status(activity)
@@ -52,7 +52,7 @@ internal object ComponentsSheet {
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) return@post
                 result.fold(
-                    onSuccess = { render(activity, it) },
+                    onSuccess = { render(activity, it, returnTo) },
                     onFailure = { LunetSheet(activity, HomeUiText.components).failure(ComponentSetupText.checkFailed(it), it)
                         .action(uiText(R.string.setup_change_config)) { ComponentSetupImportFragment.pick(activity) }.show() },
                 )
@@ -67,7 +67,7 @@ internal object ComponentsSheet {
         else -> R.string.setup_unknown_state
     })
 
-    private fun render(activity: Activity, details: Details) {
+    private fun render(activity: Activity, details: Details, returnTo: String?) {
         val (recovery, status, usage, source) = details
         val tier = tierLabel(status.getString("tier"))
         val devTier = if (status.optBoolean("devTier")) uiText(R.string.setup_debug_override) else ""
@@ -149,16 +149,16 @@ internal object ComponentsSheet {
                         sheet.text(uiText(R.string.setup_in_use, label))
                         if (held) {
                             sheet.action(uiText(R.string.setup_unpin, id), description = uiText(R.string.setup_unpin_desc)) {
-                                run(activity, uiText(R.string.setup_unpin_title)) { ComponentManager.unhold(activity, id) }
+                                run(activity, uiText(R.string.setup_unpin_title), returnTo = id) { ComponentManager.unhold(activity, id) }
                             }
                         } else {
                             sheet.action(uiText(R.string.setup_pin, id), description = uiText(R.string.setup_pin_desc)) {
-                                run(activity, uiText(R.string.setup_pin_title)) { ComponentManager.hold(activity, id) }
+                                run(activity, uiText(R.string.setup_pin_title), returnTo = id) { ComponentManager.hold(activity, id) }
                             }
                         }
                     }
                     installed -> sheet.action(label, description = uiText(R.string.setup_installed)) {
-                        run(activity, uiText(R.string.setup_switch)) { ComponentManager.select(activity, slotName, id) }
+                        run(activity, uiText(R.string.setup_switch), returnTo = id) { ComponentManager.select(activity, slotName, id) }
                     }
                     held -> sheet.action(label, enabled = false, description = uiText(R.string.setup_unpin_first)) {}
                     !c.getBoolean("sourceConfigured") -> sheet.action(label, enabled = false, description = uiText(R.string.setup_source_missing)) {}
@@ -180,9 +180,10 @@ internal object ComponentsSheet {
                 }
                 if (held && !(installed && id == active)) {
                     sheet.action(uiText(R.string.setup_unpin, id), description = uiText(R.string.setup_unpin_requirement)) {
-                        run(activity, uiText(R.string.setup_unpin_title)) { ComponentManager.unhold(activity, id) }
+                        run(activity, uiText(R.string.setup_unpin_title), returnTo = id) { ComponentManager.unhold(activity, id) }
                     }
                 }
+                if (id == returnTo) sheet.openAtLastAction()
             }
         }
         renderStorage(activity, sheet, usage)
@@ -223,7 +224,7 @@ internal object ComponentsSheet {
             .action(if (offline) uiText(R.string.setup_cancel_copy) else ComponentSetupText.cancel,
                 description = uiText(R.string.setup_cancel_desc)) { ComponentManager.cancel() }
         var lastUi = 0L
-        run(activity, title, sheet = sheet) {
+        run(activity, title, sheet = sheet, returnTo = id) {
             ComponentManager.downloadAndInstall(activity, id, progress = { bytes, total ->
                 val now = SystemClock.uptimeMillis()
                 if (now - lastUi >= 200 || bytes == total) {
@@ -237,7 +238,14 @@ internal object ComponentsSheet {
         }
     }
 
-    private fun <T> run(activity: Activity, title: String, sheet: LunetSheet? = null, done: ((T) -> String)? = null, block: () -> T) {
+    private fun <T> run(
+        activity: Activity,
+        title: String,
+        sheet: LunetSheet? = null,
+        done: ((T) -> String)? = null,
+        returnTo: String? = null,
+        block: () -> T,
+    ) {
         val progress = (sheet ?: LunetSheet(activity, title).text(uiText(R.string.setup_working))).show()
         ComponentManager.submit(block) { result ->
             main.post {
@@ -246,11 +254,11 @@ internal object ComponentsSheet {
                 result.fold(
                     onSuccess = { value ->
                         if (done != null) Toast.makeText(activity, uiText(R.string.setup_label_value, title, done(value)), Toast.LENGTH_LONG).show()
-                        showDetails(activity)
+                        showDetails(activity, returnTo)
                     },
                     onFailure = {
                         LunetSheet(activity, title).failure(ComponentSetupText.reason(it), it)
-                            .action(uiText(R.string.setup_back)) { showDetails(activity) }.show()
+                            .action(uiText(R.string.setup_back)) { showDetails(activity, returnTo) }.show()
                     },
                 )
             }

@@ -15,12 +15,16 @@
     <string name="update_version_available">New version %1$s available</string>
     <string name="update_components_available">New component catalog available</string>
     <string name="update_current">No updates available</string>
+    <string name="update_partial">Some sources could not be checked</string>
+    <string name="update_partial_desc">No updates were found on the available sources. Try again later to check the others.</string>
+    <string name="update_github">GitHub (global)</string>
+    <string name="update_gitcode">GitCode (China)</string>
     <string name="update_install">Download and install</string>
     <string name="update_install_desc">%1$s · Confirm installation in Android</string>
     <string name="update_review">Review driver and component updates</string>
     <string name="update_review_desc">Check the source, then choose versions to install</string>
     <string name="update_later">Later</string>
-    <string name="update_current_desc">This channel is up to date. You can install downloaded components in Components.</string>
+    <string name="update_current_desc">You can install drivers and runtimes in Components.</string>
     <string name="update_back">Back to updates</string>
     <string name="update_components_check">Check component updates</string>
     <string name="update_verifying">Checking the signature, hardware compatibility and download sources…</string>

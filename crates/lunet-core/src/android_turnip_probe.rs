@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::android_icd_probe::load_icd_report;
 use lunet_components::manifest::Slot;
-use lunet_components::store::decode_state;
+use lunet_components::store::{Store, decode_state};
+use lunet_pc_runtime::backend::NoBackendReason;
 use lunet_pc_runtime::gpu::GpuProbeInput;
 use lunet_pc_runtime::manifest::Sha256Digest;
 use lunet_pc_runtime::turnip_assemble::{
@@ -45,8 +46,45 @@ fn find_named(root: &Path, name: &str, depth: u32) -> Option<PathBuf> {
     None
 }
 
-/// Selected Vulkan driver tree from `state.json`, if it exists. Read-only.
-pub(crate) fn selected_turnip_tree(store_root: &Path) -> Option<PathBuf> {
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum SelectedDriver {
+    #[default]
+    Missing,
+    Archive,
+    Unpacked(PathBuf),
+}
+
+impl SelectedDriver {
+    pub(crate) fn load(root: Option<&Path>) -> Self {
+        root.and_then(selected_driver).unwrap_or_default()
+    }
+
+    pub(crate) fn tree(&self) -> Option<&Path> {
+        match self {
+            Self::Unpacked(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// Only the session worker can unpack and measure the driver. Setup never grants playback.
+    pub(crate) fn needs_setup(
+        &self,
+        reason: Option<&NoBackendReason>,
+        local_ready: bool,
+        can_measure: bool,
+    ) -> bool {
+        match reason {
+            Some(NoBackendReason::TurnipMissing | NoBackendReason::PanVkMissing) => {
+                local_ready || matches!(self, Self::Archive)
+            }
+            Some(NoBackendReason::SmokeNotRun) => can_measure,
+            _ => false,
+        }
+    }
+}
+
+/// Read the selection without creating a store. The archive can outlive an APK or catalog upgrade.
+fn selected_driver(store_root: &Path) -> Option<SelectedDriver> {
     let bytes = std::fs::read(store_root.join("state.json")).ok()?;
     let state = decode_state(&bytes).ok()?;
     let id = state.selected.get(&Slot::VulkanDriver)?;
@@ -55,7 +93,16 @@ pub(crate) fn selected_turnip_tree(store_root: &Path) -> Option<PathBuf> {
         return None;
     }
     let tree = store_root.join("trees").join(id).join(&installed.sha256);
-    tree.is_dir().then_some(tree)
+    match tree.symlink_metadata() {
+        Ok(meta) => meta.is_dir().then_some(SelectedDriver::Unpacked(tree)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let file = store_root.join(Store::payload_rel(id, &installed.sha256));
+            let meta = file.symlink_metadata().ok()?;
+            (meta.is_file() && meta.len() == installed.size && installed.size > 0)
+                .then_some(SelectedDriver::Archive)
+        }
+        Err(_) => None,
+    }
 }
 
 /// Inspect a component tree for a guest Turnip ICD. Returns `None` when
@@ -305,6 +352,13 @@ mod tests {
         dir
     }
 
+    fn write_selection(root: &Path, id: &str, sha: &str, size: usize) {
+        let state = format!(
+            r#"{{"schema":1,"installed":{{"{id}":{{"sha256":"{sha}","size":{size},"slot":"vulkanDriver","version":"1"}}}},"selected":{{"vulkanDriver":"{id}"}}}}"#
+        );
+        std::fs::write(root.join("state.json"), state).unwrap();
+    }
+
     fn write_store(root: &Path, id: &str, sha: &str, icd: &[u8], mesa: Option<&str>) -> PathBuf {
         let tree = root.join("trees").join(id).join(sha);
         std::fs::create_dir_all(tree.join("lib")).unwrap();
@@ -312,11 +366,7 @@ mod tests {
         if let Some(commit) = mesa {
             std::fs::write(tree.join(MESA_COMMIT_FILE), commit).unwrap();
         }
-        let state = format!(
-            r#"{{"schema":1,"installed":{{"{id}":{{"sha256":"{sha}","size":{size},"slot":"vulkanDriver","version":"1"}}}},"selected":{{"vulkanDriver":"{id}"}}}}"#,
-            size = icd.len()
-        );
-        std::fs::write(root.join("state.json"), state).unwrap();
+        write_selection(root, id, sha, icd.len());
         tree
     }
 
@@ -328,9 +378,40 @@ mod tests {
     }
 
     #[test]
+    fn driver_installed_before_runtime_can_start_setup_without_granting_playback() {
+        let root = scratch("archive");
+        let sha = "f".repeat(64);
+        let payload = root.join(Store::payload_rel("turnip", &sha));
+        write_selection(&root, "turnip", &sha, 4);
+        let read = || SelectedDriver::load(Some(&root));
+        assert_eq!(read(), SelectedDriver::Missing);
+        std::fs::create_dir_all(payload.parent().unwrap()).unwrap();
+        std::fs::write(&payload, b"bad").unwrap();
+        assert_eq!(read(), SelectedDriver::Missing);
+        std::fs::write(&payload, b"pack").unwrap();
+        let driver = read();
+        assert_eq!(driver, SelectedDriver::Archive);
+        assert!(driver.tree().is_none());
+        for reason in [NoBackendReason::TurnipMissing, NoBackendReason::PanVkMissing] {
+            assert!(driver.needs_setup(Some(&reason), false, false));
+            assert!(!SelectedDriver::Missing.needs_setup(Some(&reason), false, false));
+        }
+        let tree = write_store(&root, "turnip", &sha, b"data", None);
+        let unpacked = read();
+        assert_eq!(unpacked.tree(), Some(tree.as_path()));
+        assert!(!unpacked.needs_setup(Some(&NoBackendReason::TurnipMissing), false, false));
+        assert!(unpacked.needs_setup(Some(&NoBackendReason::SmokeNotRun), false, true));
+        assert!(!unpacked.needs_setup(Some(&NoBackendReason::SmokeNotRun), true, false));
+        for reason in [NoBackendReason::SmokeFailed, NoBackendReason::IcdSha256Mismatch] {
+            assert!(!unpacked.needs_setup(Some(&reason), true, true));
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn missing_store_is_absent_and_classified() {
         let root = scratch("missing");
-        assert!(selected_turnip_tree(&root).is_none());
+        assert_eq!(SelectedDriver::load(Some(&root)), SelectedDriver::Missing);
         assert_eq!(
             classify_turnip_assemble(false, None, false),
             "turnip_tree_missing"
@@ -343,7 +424,7 @@ mod tests {
         let root = scratch("native");
         std::fs::write(root.join(FREEDRENO_ICD), bionic_elf()).unwrap();
         // No state.json / trees — this is an APK nativeLibraryDir layout.
-        assert!(selected_turnip_tree(&root).is_none());
+        assert_eq!(SelectedDriver::load(Some(&root)), SelectedDriver::Missing);
         assert!(package_facts_from_tree(&root).is_some()); // walking the dir would see the .so
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -361,9 +442,10 @@ mod tests {
             &glibc_elf(),
             Some(TURNIP_MESA_PIN),
         );
-        let found = selected_turnip_tree(&root).expect("tree");
+        let selected = SelectedDriver::load(Some(&root));
+        let found = selected.tree().expect("tree");
         assert_eq!(found, tree);
-        let package = package_facts_from_tree(&found).expect("package");
+        let package = package_facts_from_tree(found).expect("package");
         assert_eq!(package.abi, TurnipAbi::GlibcIcd);
         assert!(package.elf_ok);
         assert_eq!(package.mesa_commit, TURNIP_MESA_PIN);
@@ -402,7 +484,8 @@ mod tests {
             &bionic_elf(),
             Some(TURNIP_MESA_PIN),
         );
-        let package = package_facts_from_tree(&selected_turnip_tree(&root).unwrap()).unwrap();
+        let selected = SelectedDriver::load(Some(&root));
+        let package = package_facts_from_tree(selected.tree().unwrap()).unwrap();
         assert_eq!(package.abi, TurnipAbi::Forbidden);
         let probe = assemble_turnip_probe(&TurnipAssembleInput {
             package: Some(package),
@@ -429,8 +512,9 @@ mod tests {
             r#"{{"schema":1,"installed":{{"panvk":{{"sha256":"{sha}","size":1,"slot":"vulkanDriver","version":"1"}}}},"selected":{{"vulkanDriver":"panvk"}}}}"#
         );
         std::fs::write(root.join("state.json"), state).unwrap();
-        let found = selected_turnip_tree(&root).expect("selected tree exists");
-        assert!(package_facts_from_tree(&found).is_none());
+        let selected = SelectedDriver::load(Some(&root));
+        let found = selected.tree().expect("selected tree exists");
+        assert!(package_facts_from_tree(found).is_none());
         assert_eq!(
             classify_turnip_assemble(true, None, false),
             "freedreno_icd_missing"
@@ -518,8 +602,8 @@ mod tests {
         };
         let root = scratch("collect-live");
         let check = || {
-            let tree = selected_turnip_tree(&root);
-            let (probe, trace) = try_assemble_turnip_probe(&input, Some(&root), tree.as_deref());
+            let selected = SelectedDriver::load(Some(&root));
+            let (probe, trace) = try_assemble_turnip_probe(&input, Some(&root), selected.tree());
             let backend = select_backend_with_turnip(&classify(&input), None, probe.as_ref());
             let route = LocalRouteDecision::from_backend(&input, backend);
             assert_eq!(route.support, LocalSupport::Untested);

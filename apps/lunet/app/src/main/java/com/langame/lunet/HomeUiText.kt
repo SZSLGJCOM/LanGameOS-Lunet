@@ -87,7 +87,6 @@ internal object HomeUiText {
     const val tabEpic = "Epic"
     val tabStream get() = uiText(R.string.home_tab_stream)
     val startGame get() = uiText(R.string.home_start_game)
-    val steamEmptyTitle get() = uiText(R.string.home_steam_empty_title)
     val steamEmptyBody get() = uiText(R.string.home_steam_empty_body)
     val openSteamInstall get() = uiText(R.string.home_open_steam_install)
     const val epicTitle = "Epic"

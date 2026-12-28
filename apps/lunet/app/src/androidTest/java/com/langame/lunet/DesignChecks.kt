@@ -9,9 +9,11 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.ScrollView
 import android.widget.TextView
 
 /** Production native views with explicit fixture data; this is UI evidence, not a host acknowledgement. */
@@ -127,9 +129,14 @@ internal fun verifyLunetDesign(instrumentation: Instrumentation) {
             val blocked = all.filterIsInstance<TextView>().any {
                 it.text.toString() in listOf(HomeUiText.unsupportedBodyNone, HomeUiText.unsupportedBodyPaired, HomeUiText.unsupportedBodyCheckFailed)
             }
-            val action = if (blocked) entry else all.singleOrNull { it.tag == "steam-rescan" }
+            val rescan = all.singleOrNull { it.tag == "steam-rescan" } ?: return@awaitUi false
+            val guide = all.singleOrNull { it.tag == "steam-help" }
             entry.text.toString() == (if (blocked) HomeUiText.streamTitle else HomeUiText.openSteamInstall) &&
-                action != null && action.isShown && action.isEnabled && action.isFocused
+                entry.isEnabled && entry.isFocused && fullyVisible(entry) && fullyVisible(rescan) &&
+                if (blocked) guide == null else rescan.isEnabled && guide != null && guide.isEnabled && fullyVisible(guide)
+        }
+        instrumentation.onMainChecked("Empty Steam content is centered in the library viewport") {
+            checkStoreIntroAlignment(views().single { it.tag == "steam-entry" })
         }
         fun captureUiPage(name: String, prepare: () -> Unit = {}) {
             instrumentation.waitForIdleSync()
@@ -460,5 +467,16 @@ internal fun verifyLunetDesign(instrumentation: Instrumentation) {
             fixture.close()
             instrumentation.onMainChecked("Finish UI fixture") { activity.finish() }
         }
+    }
+}
+
+internal fun checkStoreIntroAlignment(action: View) {
+    val scroll = generateSequence(action.parent) { it.parent }.filterIsInstance<ScrollView>().first()
+    val page = scroll.getChildAt(0) as ViewGroup
+    val intro = page.getChildAt(0)
+    val above = intro.top - page.paddingTop
+    val below = page.height - page.paddingBottom - intro.bottom
+    check(page.height >= scroll.height && kotlin.math.abs(above - below) <= 1) {
+        "Uneven space around the store introduction: $above above, $below below"
     }
 }

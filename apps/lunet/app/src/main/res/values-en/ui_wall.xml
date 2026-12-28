@@ -57,7 +57,7 @@
     <string name="library_epic_accounts">Accounts and downloads</string>
     <string name="library_epic_unsupported">Epic Games Launcher is unavailable on this device. You can browse your library or import games.</string>
     <string name="library_epic_installed">Sign in to Epic to download games, or import games from your PC.</string>
-    <string name="library_epic_setup">Download games with the official launcher or import them from a folder.</string>
+    <string name="library_epic_setup">Download games in Epic or import them from a folder.</string>
     <string name="library_epic_games">Epic games</string>
     <string name="library_invalid_epic">Unrecognized Epic installations: %1$s. Check them in the launcher.</string>
     <string name="library_scan_incomplete">Scan incomplete</string>

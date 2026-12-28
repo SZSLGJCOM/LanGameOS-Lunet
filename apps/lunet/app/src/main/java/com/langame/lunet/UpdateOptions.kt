@@ -6,6 +6,12 @@ import android.text.InputType
 import java.net.URI
 
 internal object UpdateOptions {
+    private fun sourceName(url: String): String = when (val host = URI(url).host) {
+        "raw.githubusercontent.com" -> uiText(R.string.update_github)
+        "api.gitcode.com" -> uiText(R.string.update_gitcode)
+        else -> host
+    }
+
     fun rows(activity: Activity, sheet: LunetSheet, config: UpdateConfig) {
         val prefs = UpdateSources.prefs(activity)
         val automatic = prefs.getBoolean("automatic", true)
@@ -15,7 +21,7 @@ internal object UpdateOptions {
         val source = when (mode) {
             UpdateSources.CUSTOM -> uiText(R.string.update_custom)
             UpdateSources.FOLDER -> uiText(R.string.update_folder)
-            else -> urls.getOrNull(mode.toIntOrNull() ?: -1)?.let { URI(it).host } ?: uiText(R.string.update_auto)
+            else -> urls.getOrNull(mode.toIntOrNull() ?: -1)?.let(::sourceName) ?: uiText(R.string.update_auto)
         }
         sheet.action(uiText(R.string.update_automatic), description = when {
             mode == UpdateSources.FOLDER -> uiText(R.string.update_automatic_paused)
@@ -53,7 +59,7 @@ internal object UpdateOptions {
                 select(UpdateSources.AUTO)
             }
         urls.forEachIndexed { index, url ->
-            sheet.action(URI(url).host, selected = mode == index.toString(), description = uiText(R.string.update_prefer)) {
+            sheet.action(sourceName(url), selected = mode == index.toString(), description = uiText(R.string.update_prefer)) {
                 select(index.toString())
             }
         }
