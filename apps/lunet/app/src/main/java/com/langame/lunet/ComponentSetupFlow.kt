@@ -277,7 +277,7 @@ internal object ComponentSetupFlow {
                 // Until the first byte arrives the bar shows what is already on disk.
                 val before = ComponentSetupText.percent(finished + item.downloaded, job.totalBytes)
                 val step = {
-                    if (target.game != null) ComponentSetupText.gameStep(index + 1, items.size)
+                    if (target.game != null) ComponentSetupText.gameStep(index + 1, items.size, item)
                     else ComponentSetupText.step(index + 1, items.size, item)
                 }
                 update(job, step, { ComponentSetupText.connecting }, before)

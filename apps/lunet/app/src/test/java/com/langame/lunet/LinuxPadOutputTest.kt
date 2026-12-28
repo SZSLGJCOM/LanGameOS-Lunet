@@ -171,6 +171,18 @@ class LinuxPadOutputTest {
         assertEquals("key $a true", events.last())
     }
 
+    @Test fun deviceDeadZoneStopsDriftAndPreservesSmallDeliberateMoves() {
+        fun move(x: Float, y: Float) = pad.motion(3, emptyMap(), stickAxis(x, .1f), stickAxis(y, .05f))
+        move(-.1f, .05f)
+        move(.08f, -.01f)
+        assertTrue(events.isEmpty())
+        move(.08f, -.06f)
+        move(-.03f, .05f)
+        move(0f, 0f)
+        assertEquals(listOf("stick 0 0.0 -0.06", "stick 0 0.0 0.0"), events)
+        assertEquals(.03f, stickAxis(.03f, 0f), 0f)
+    }
+
     @Test fun physicalNeutralAndGyroDoNotCancelTheHeldStick() {
         pad.stick(MotionEvent.AXIS_Z, .8f, MotionEvent.AXIS_RZ, 0f)
         pad.motion(0, emptyMap())

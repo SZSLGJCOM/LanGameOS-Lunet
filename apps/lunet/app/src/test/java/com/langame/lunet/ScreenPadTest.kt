@@ -103,9 +103,11 @@ class ScreenPadTest {
 
     @Test
     fun onlyRealStickDeflectionCounts() {
-        assertFalse(PadAutoHide.significant(floatArrayOf(0.05f, -0.1f, 0.2f, 0f, 0f, 0f)))
-        assertTrue(PadAutoHide.significant(floatArrayOf(0f, -0.6f, 0f, 0f, 0f, 0f)))
-        assertTrue(PadAutoHide.significant(floatArrayOf(0f, 0f, 0f, 0f, 1f, 0f)))
+        assertFalse(PadAutoHide.significant(0.05f, -0.1f))
+        assertFalse(PadAutoHide.significant(0.2f, 0f))
+        assertTrue(PadAutoHide.significant(0f, -0.6f))
+        assertTrue(PadAutoHide.significant(1f, 0f))
+        assertTrue(PadAutoHide.significant(-0.35f, 0f))
     }
 
     @Test

@@ -19,10 +19,10 @@ class GameRuntimeSetupTest {
     @Test fun firstUseDownloadsOnlyTheRequestedRuntimeAndResumesItsDriver() {
         val setup = GameRuntimeSetup(true, steam, local, emptyMap())
         val expected = mapOf(
-            GameRuntime.SteamClient to listOf(steamRoot, driver),
-            GameRuntime.SteamDirect to listOf(steamRoot, driver) + installOrder,
-            GameRuntime.EpicClient to listOf(steamRoot, driver) + installOrder,
-            GameRuntime.Local to listOf(localRoot, driver) + installOrder,
+            GameRuntime.SteamClient to listOf(driver, steamRoot),
+            GameRuntime.SteamDirect to listOf(driver, steamRoot) + installOrder,
+            GameRuntime.EpicClient to listOf(driver, steamRoot) + installOrder,
+            GameRuntime.Local to listOf(driver, localRoot) + installOrder,
         )
         for ((game, files) in expected) {
             val plan = setup.plan(game) as SetupPlan.Install
@@ -45,7 +45,7 @@ class GameRuntimeSetupTest {
     @Test fun epicClientRequiresTheFullSystemAndWineEvenWithTheLocalSystemInstalled() {
         val setup = GameRuntimeSetup(true, steam, ready, active)
         assertEquals(SetupPlan.Ready, setup.plan(GameRuntime.Local))
-        assertEquals(listOf(steamRoot, driver), (setup.plan(GameRuntime.EpicClient) as SetupPlan.Install).items)
+        assertEquals(listOf(driver, steamRoot), (setup.plan(GameRuntime.EpicClient) as SetupPlan.Install).items)
         val noWine = GameRuntimeSetup(true, ready, local, mapOf("rootfsSteam" to steamRoot.id))
         assertEquals(installOrder, (noWine.plan(GameRuntime.EpicClient) as SetupPlan.Install).items)
         assertEquals(GuestSessionType.D3D11, GameRuntime.EpicClient.type)
@@ -54,8 +54,8 @@ class GameRuntimeSetupTest {
     @Test fun lowSpaceDefaultsToOnlyWhatTheCurrentEntryNeeds() {
         val setup = GameRuntimeSetup(true, steam, local, emptyMap())
         val plan = setup.plan(GameRuntime.Local) as SetupPlan.Install
-        val enoughForLocal = SetupSpace.of(local.install, 0).requiredBytes
-        assertEquals(listOf(localRoot, driver) + installOrder, SetupStorageReturn(plan, emptySet()).items)
+        val enoughForLocal = SetupSpace.of(plan.items, 0).requiredBytes
+        assertEquals(listOf(driver, localRoot) + installOrder, SetupStorageReturn(plan, emptySet()).items)
         assertEquals(listOf(steamRoot), plan.optional)
         assertEquals(plan.items + steamRoot, SetupStorageReturn(plan, setOf(steamRoot.id)).items)
         assertTrue(plan.canStart(enoughForLocal, verified = true, metered = false))
@@ -68,7 +68,7 @@ class GameRuntimeSetupTest {
         val blocked = steam.copy(blocked = listOf(SetupBlock("rootfsSteam", "noSource")))
         val setup = GameRuntimeSetup(true, blocked, local, emptyMap())
         val plan = setup.plan(GameRuntime.Local) as SetupPlan.Install
-        assertEquals(listOf(localRoot, driver) + installOrder, plan.items)
+        assertEquals(listOf(driver, localRoot) + installOrder, plan.items)
         assertTrue(plan.optional.isEmpty())
         assertEquals(SetupPlan.Blocked(blocked.blocked), setup.plan(GameRuntime.SteamClient))
         assertEquals(SetupPlan.Blocked(blocked.blocked), setup.plan(GameRuntime.SteamDirect))
@@ -86,7 +86,7 @@ class GameRuntimeSetupTest {
         val blocked = listOf(SetupBlock("wine", "noSource"))
         val incomplete = local.copy(install = local.install.filterNot { it.slot == "wine" }, blocked = blocked)
         val setup = GameRuntimeSetup(true, steam, incomplete, emptyMap())
-        assertEquals(SetupPlan.Install(steam.install), setup.plan(GameRuntime.SteamClient))
+        assertEquals(SetupPlan.Install(listOf(driver, steamRoot)), setup.plan(GameRuntime.SteamClient))
         assertEquals(SetupPlan.Blocked(blocked), setup.plan(GameRuntime.SteamDirect))
         assertEquals(SetupPlan.Blocked(blocked), setup.plan(GameRuntime.Local))
     }
@@ -133,8 +133,8 @@ class GameRuntimeSetupTest {
         val profile = local.copy(install = listOf(localRoot, driver, mobile, dxvk), emulatorRequired = false,
             optional = listOf(item("fexDll"), item("fexRootfsDir")))
         val setup = GameRuntimeSetup(true, steam, profile, emptyMap())
-        assertEquals(listOf(localRoot, driver, dxvk, mobile), (setup.plan(GameRuntime.Local) as SetupPlan.Install).items)
-        assertEquals(listOf(steamRoot, driver, dxvk, mobile), (setup.plan(GameRuntime.SteamDirect) as SetupPlan.Install).items)
+        assertEquals(listOf(driver, localRoot, dxvk, mobile), (setup.plan(GameRuntime.Local) as SetupPlan.Install).items)
+        assertEquals(listOf(driver, steamRoot, dxvk, mobile), (setup.plan(GameRuntime.SteamDirect) as SetupPlan.Install).items)
         val interrupted = GameRuntimeSetup(true, ready, profile.copy(install = listOf(localRoot, dxvk)),
             mapOf("wine" to mobile.id, "vulkanDriver" to driver.id))
         assertEquals(listOf(dxvk), (interrupted.plan(GameRuntime.SteamDirect) as SetupPlan.Install).items)
@@ -173,13 +173,23 @@ class GameRuntimeSetupTest {
         for (game in GameRuntime.entries) assertEquals(SetupPlan.Unsupported, unsupported.plan(game))
     }
 
+    @Test fun steamPrimaryActionReflectsWhatTheDeviceCanDo() {
+        val missing = HomeUiFormat.DesktopKind.NeedComponents
+        val blocked = HomeUiFormat.DesktopKind.Unsupported
+        assertEquals(HomeUiFormat.SteamAction.InstallDriver, HomeUiFormat.steamAction(missing, true, false))
+        assertEquals(HomeUiFormat.SteamAction.Open, HomeUiFormat.steamAction(missing, false, false))
+        assertEquals(HomeUiFormat.SteamAction.Retry, HomeUiFormat.steamAction(blocked, true, true))
+        assertEquals(HomeUiFormat.SteamAction.Stream, HomeUiFormat.steamAction(blocked, false, false))
+        assertEquals(HomeUiFormat.SteamAction.Open, HomeUiFormat.steamAction(HomeUiFormat.DesktopKind.Ready, false, false))
+    }
+
     @Test fun supportedChipWithoutADownloadSourceGetsARepairMessageAndNoInstall() {
         val missingSource = listOf(SetupBlock("vulkanDriver", "noSource"))
         val setup = GameRuntimeSetup(true, steam.copy(install = listOf(steamRoot), blocked = missingSource),
             local.copy(install = listOf(localRoot) + windows, blocked = missingSource), emptyMap())
         assertTrue(setup.needsDriver)
         for (game in GameRuntime.entries) assertEquals(SetupPlan.Blocked(missingSource), setup.plan(game))
-        assertTrue(ComponentSetupText.gameBlocked(missingSource).contains("下载地址"))
+        assertTrue(ComponentSetupText.gameBlocked(missingSource).contains("检查更新"))
         assertTrue(ComponentSetupText.gameBlocked(listOf(SetupBlock("vulkanDriver", "noCandidate"))).contains("图形驱动"))
         assertFalse(ComponentSetupText.gameBlocked(listOf(SetupBlock("dxvk", "noCandidate"))).contains("DXVK"))
     }
@@ -187,8 +197,9 @@ class GameRuntimeSetupTest {
     @Test fun normalDownloadCopyDoesNotAskPlayersToChooseTranslationLayers() {
         val plan = GameRuntimeSetup(true, steam, local, emptyMap()).plan(GameRuntime.SteamClient) as SetupPlan.Install
         val text = ComponentSetupText.gameOverview(SetupSpace.of(plan.items + plan.optional, 10_000)) +
-            ComponentSetupText.extraSupport(plan.optional) + ComponentSetupText.gameStep(1, 6)
+            ComponentSetupText.extraSupport(plan.optional) + ComponentSetupText.gameStep(1, 6, driver)
         assertTrue(text.contains("共用"))
+        assertTrue(text.contains("图形驱动"))
         assertTrue(text.contains("本地"))
         for (term in listOf("Wine", "FEX", "DXVK", "组件", "rootfs")) assertFalse(text.contains(term))
     }

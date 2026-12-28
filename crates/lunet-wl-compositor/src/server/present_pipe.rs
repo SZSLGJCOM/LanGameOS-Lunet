@@ -3,6 +3,8 @@
 //! Stage times that this thread does not own stay `None`. The log line never
 //! includes framebuffer bytes, guest text, or filesystem paths.
 
+use std::collections::VecDeque;
+
 use lunet_pc_runtime::present_pipeline::{
     FrameSample, PipelineKind, aggregate, classify_kind, format_bounded_line,
 };
@@ -15,14 +17,14 @@ const WINDOW: usize = 32;
 const EMIT_EVERY: u64 = 30;
 
 pub(super) struct PresentPipe {
-    samples: Vec<FrameSample>,
+    samples: VecDeque<FrameSample>,
     sequence: u64,
 }
 
 impl PresentPipe {
     pub(super) fn new() -> Self {
         Self {
-            samples: Vec::new(),
+            samples: VecDeque::with_capacity(WINDOW),
             sequence: 0,
         }
     }
@@ -49,9 +51,9 @@ impl PresentPipe {
             PresentOutcome::Failed(_) => ("failed", None, PipelineKind::Throughput, queued + 1),
         };
         if self.samples.len() == WINDOW {
-            self.samples.remove(0);
+            self.samples.pop_front();
         }
-        self.samples.push(FrameSample {
+        self.samples.push_back(FrameSample {
             frame_id: id,
             sequence: self.sequence,
             guest_commit_us: None,
@@ -70,11 +72,11 @@ impl PresentPipe {
         });
     }
 
-    pub(super) fn maybe_line(&self) -> Option<String> {
+    pub(super) fn maybe_line(&mut self) -> Option<String> {
         if self.sequence != 1 && self.sequence % EMIT_EVERY != 0 {
             return None;
         }
-        aggregate(&self.samples).map(|agg| format_bounded_line(&agg))
+        aggregate(self.samples.make_contiguous()).map(|agg| format_bounded_line(&agg))
     }
 }
 
@@ -85,7 +87,7 @@ fn emit_line(line: &str) {
     eprintln!("{line}");
 }
 
-pub(super) fn emit_if_ready(pipe: &PresentPipe) {
+pub(super) fn emit_if_ready(pipe: &mut PresentPipe) {
     if let Some(line) = pipe.maybe_line() {
         emit_line(&line);
     }

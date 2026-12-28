@@ -4,15 +4,14 @@ use jni::EnvUnowned;
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
 use lunet_components::tier::GpuTier;
-use lunet_pc_runtime::gpu::classify;
 
-use crate::android_guest_session::gpu_probe_input;
+use crate::android_guest_session::component_gpu;
 use crate::android_jni::{native_entry, throw_state};
 use crate::components_api::handle;
 
 /// Device tier from the same probe the route decision uses.
 pub(crate) fn device_tier() -> GpuTier {
-    crate::components_api::component_tier(&classify(&gpu_probe_input(None)))
+    crate::components_api::component_tier(&component_gpu())
 }
 
 /// Returns the JSON response, or throws `IllegalStateException` with a user-facing message.

@@ -23,7 +23,8 @@ class HomeUnsupportedExplainTest {
     fun fingerprintStatusDoesNotChangeThePlayersOptions() {
         for (hasHost in listOf(false, true)) {
             val expected = HomeUiFormat.unsupportedExplain(blocked, hasHost)
-            assertTrue(expected.body.contains("图形驱动"))
+            assertFalse(expected.body.contains("未检测到"))
+            assertTrue(expected.body.contains("串流"))
             for (support in listOf(1, 2)) {
                 assertEquals(expected, HomeUiFormat.unsupportedExplain(blocked.copy(supportCode = support), hasHost))
             }
@@ -70,7 +71,7 @@ class HomeUnsupportedExplainTest {
     }
 
     @Test
-    fun unexpectedNonSofaRouteUsesNoneCopy() {
+    fun unknownRouteDoesNotOfferInstallation() {
         val unknown = blocked.copy(route = 99)
         assertEquals(HomeUiFormat.DesktopKind.Unsupported, HomeUiFormat.classify(unknown, steamReady = true))
         val explain = HomeUiFormat.unsupportedExplain(unknown, hasHost = false)

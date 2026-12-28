@@ -6,10 +6,10 @@ import android.text.InputType
 import java.net.URI
 
 internal object UpdateOptions {
-    private fun sourceName(url: String): String = when (val host = URI(url).host) {
-        "raw.githubusercontent.com" -> uiText(R.string.update_github)
-        "api.gitcode.com" -> uiText(R.string.update_gitcode)
-        else -> host
+    internal fun routeLabel(index: Int, url: String): String = when (URI(url).host.lowercase()) {
+        "raw.githubusercontent.com", "github.com" -> uiText(R.string.update_global)
+        "api.gitcode.com", "gitcode.com" -> uiText(R.string.update_china)
+        else -> uiText(R.string.update_route, index + 1)
     }
 
     fun rows(activity: Activity, sheet: LunetSheet, config: UpdateConfig) {
@@ -18,11 +18,6 @@ internal object UpdateOptions {
         val mode = UpdateSources.mode(activity)
         val channel = UpdateSources.channel(activity, config)
         val urls = config.feeds.getValue(channel)
-        val source = when (mode) {
-            UpdateSources.CUSTOM -> uiText(R.string.update_custom)
-            UpdateSources.FOLDER -> uiText(R.string.update_folder)
-            else -> urls.getOrNull(mode.toIntOrNull() ?: -1)?.let(::sourceName) ?: uiText(R.string.update_auto)
-        }
         sheet.action(uiText(R.string.update_automatic), description = when {
             mode == UpdateSources.FOLDER -> uiText(R.string.update_automatic_paused)
             automatic -> uiText(R.string.update_automatic_enabled)
@@ -45,7 +40,8 @@ internal object UpdateOptions {
                 options.show()
             }
         }
-        sheet.action(uiText(R.string.update_sources), description = source) { choose(activity, mode, urls) }
+        val method = if (mode == UpdateSources.FOLDER) R.string.update_folder else R.string.update_online
+        sheet.action(uiText(R.string.update_method), description = uiText(method)) { choose(activity, mode, urls) }
     }
 
     @Suppress("DEPRECATION")
@@ -54,16 +50,10 @@ internal object UpdateOptions {
             UpdateSources.select(activity, value)
             LunetUpdates.show(activity)
         }
-        val sheet = LunetSheet(activity, uiText(R.string.update_sources), compact = true)
+        val sheet = LunetSheet(activity, uiText(R.string.update_method), compact = true)
             .action(uiText(R.string.update_auto), selected = mode == UpdateSources.AUTO, description = uiText(R.string.update_auto_desc)) {
                 select(UpdateSources.AUTO)
             }
-        urls.forEachIndexed { index, url ->
-            sheet.action(sourceName(url), selected = mode == index.toString(), description = uiText(R.string.update_prefer)) {
-                select(index.toString())
-            }
-        }
-        sheet.action(uiText(R.string.update_custom), selected = mode == UpdateSources.CUSTOM) { custom(activity) }
             .action(uiText(R.string.update_folder), selected = mode == UpdateSources.FOLDER,
                 description = uiText(R.string.update_folder_desc)) {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
@@ -73,7 +63,12 @@ internal object UpdateOptions {
                 } catch (_: android.content.ActivityNotFoundException) {
                     LunetSheet(activity, uiText(R.string.update_folder_picker_error), compact = true).text(uiText(R.string.update_enable_picker)).show()
                 }
-            }.show()
+            }
+            .section(uiText(R.string.update_advanced))
+        urls.forEachIndexed { index, url ->
+            sheet.action(routeLabel(index, url), selected = mode == index.toString()) { select(index.toString()) }
+        }
+        sheet.action(uiText(R.string.update_custom), selected = mode == UpdateSources.CUSTOM) { custom(activity) }.show()
     }
 
     private fun custom(activity: Activity) {

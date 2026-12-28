@@ -677,6 +677,10 @@ class MainActivity : LunetActivity(), SurfaceHolder.Callback {
         layout.postDelayed(pollUpdates, 3000L)
     }
 
+    internal fun refreshGameRuntime() {
+        if (::home.isInitialized && home.isAttachedToWindow) home.refreshDesktopStatus()
+    }
+
     internal fun idleForUpdate(): Boolean = visible && !fullscreen && player == null && probe == null &&
         LinuxSessionService.currentHandle() == 0L && !ComponentSetupFlow.installing()
 

@@ -17,7 +17,7 @@ mod sidecars;
 mod vulkan;
 
 pub(crate) use gamepad::{gamepad_axis, gamepad_axis_pair, gamepad_button};
-pub(crate) use graphics::gpu_probe_input;
+pub(crate) use graphics::component_gpu;
 pub(crate) use input::{
     begin_text_batch, commit_text, delete_surrounding, editor_enter, end_text_batch,
     finish_composing, key, move_text_cursor, pointer_axis, pointer_button, pointer_move,

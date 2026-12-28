@@ -61,7 +61,9 @@ class DefaultSetupSourceTest {
                 ) { error("Unexpected preview") }
             }
             assertEquals(message, failure.message)
-            assertTrue(message.contains("请选择已核验的安装配置文件"))
+            val action = if (message == ComponentSetupText.defaultSetupRejected) "请更新 Lunet 或导入可信的安装配置"
+                else "请选择已核验的安装配置文件"
+            assertTrue(message.contains(action))
             assertFalse(message.contains("://"))
         }
     }

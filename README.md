@@ -4,12 +4,12 @@
 
 [GitHub 下载](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [GitCode 下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [反馈问题](https://github.com/SZSLGJCOM/LanGameOS-Lunet/issues)
 
-**0.0.3 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
+**0.0.4 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
 
 ### 在手机上玩 Steam 游戏
 
-1. 在发行页下载 `Lunet-0.0.3-arm64-v8a.apk` 并安装。连接 Wi-Fi，在游戏库点 **打开 Steam**。
-2. Lunet 会选取下载源，准备 Linux 环境和适配的驱动。首次约需下载 330 MB。随后 Steam 从 Valve 下载客户端并更新，另需数百 MB。
+1. 安装 [Lunet 0.0.4 安卓版](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.4/Lunet-0.0.4-arm64-v8a.apk)，也可用[国内下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.4/Lunet-0.0.4-arm64-v8a.apk)。
+2. 连接 Wi-Fi，进入 Steam 游戏库。首次使用点 **安装驱动并打开 Steam**，已有驱动时点 **打开 Steam**。Lunet 会自动匹配驱动并准备运行环境，约需下载 320 MiB。随后 Steam 从 Valve 下载客户端并更新，另需数百 MB。
 3. 在官方客户端登录，安装自己库里的游戏。下载完成后退出 Steam 会话，回到 Lunet 游戏库，选中游戏并启动。
 4. 对需要移动版 Proton 的 Windows 游戏，Lunet 会按需下载约 165 MB 的兼容工具。首次运行可能还会看到 Steam 的安装确认，按官方客户端的提示完成即可。
 
@@ -25,9 +25,9 @@
 
 ### 更新
 
-应用和运行组件从 GitHub 或 GitCode 获取。自动选源时，下载中断可切换来源并续传。应用与组件分别验签，下载后还会核对 SHA-256。驱动只用于 Lunet 内的 Linux 环境。
+打开 **设置 → 更新中心** 即可检查更新、升级应用或提前准备 Steam 运行环境。升级正式版时请保留原应用，按系统提示确认安装。驱动只用于 Lunet，不会更换手机的系统驱动。
 
-已安装正式版的用户可以在更新中心升级，保留游戏库和已固定的驱动。0.0.3 沿用 0.0.2 的运行组件，联网时由应用自动获取。
+0.0.4 沿用 0.0.2 的运行组件。首次安装可读取随应用签名的清单。联网更新会核对签名和文件摘要，下载中断时可切换线路续传。
 
 离线更新时，把新版更新清单和安装包、0.0.2 的 `setup.json` 和所需组件包放到同一文件夹。组件可从 [GitHub](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/tag/v0.0.2) 或 [GitCode](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases/v0.0.2) 下载。Steam 客户端、官方依赖及游戏仍由 Steam 提供。
 
@@ -52,7 +52,7 @@ Lunet 自有代码允许个人免费使用、学习、修改、非商用分支�
 
 Lunet is an early Android game launcher for local PC games, Windows streaming and arcade games. No Lunet account is required.
 
-Install the ARM64 APK and select **Open Steam** on Wi-Fi. Lunet downloads the Linux environment and a compatible driver from GitHub or GitCode. Steam updates directly from Valve. Sign in to Steam, install a game you own, then exit the Steam session and launch the game from your Lunet library. Lunet downloads its mobile Proton tool when needed. Steam may ask to install additional dependencies. Back up your saves before testing.
+Install the ARM64 APK and select **Install driver and open Steam** on Wi-Fi. If the driver is already installed, select **Open Steam**. Lunet downloads the files required for your device. Steam updates directly from Valve. Sign in to Steam, install a game you own, then exit the Steam session and launch the game from your Lunet library. Lunet downloads its mobile Proton tool when needed. Steam may ask to install additional dependencies. Back up your saves before testing.
 
 [Build guide](BUILDING.md) · [Host setup](crates/lunet-host/README.md) · [Report a problem](https://github.com/SZSLGJCOM/LanGameOS-Lunet/issues)
 

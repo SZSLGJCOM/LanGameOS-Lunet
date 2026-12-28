@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** System document picker, using the same platform-fragment pattern as the game importer. */
@@ -184,7 +183,7 @@ class ComponentSetupImportFragment : android.app.Fragment() {
                 } else {
                     val bundle = app.contentResolver.openInputStream(uri)?.use(SetupConfigInput::read)
                         ?: error(uiText(R.string.setup_cannot_read))
-                    bundle to ComponentManager.previewSetup(app, bundle)
+                    SetupPreview(bundle, ComponentManager.previewSetup(app, bundle))
                 }
             }) { result -> main.post {
                 if (cancelled.get() || !checking.isShowing) { returning?.cancel(); return@post }
@@ -194,7 +193,7 @@ class ComponentSetupImportFragment : android.app.Fragment() {
                 } else checking.dismiss()
                 if (activity.isFinishing || activity.isDestroyed) { returning?.cancel(); return@post }
                 result.fold(
-                    onSuccess = { (bundle, summary) -> review(activity, bundle, summary, type, onImported, returning, fromDefault) },
+                    onSuccess = { review(activity, it, type, onImported, returning, fromDefault) },
                     onFailure = { showFailed(activity, it, type, onImported, fromDefault, returning) },
                 )
             } }
@@ -202,49 +201,54 @@ class ComponentSetupImportFragment : android.app.Fragment() {
 
         private fun review(
             activity: Activity,
-            bundle: String,
-            summary: JSONObject,
+            preview: SetupPreview,
             type: GuestSessionType,
             onImported: () -> Unit,
             returning: ReturnPick?,
             fromDefault: Boolean,
         ) {
-            val hosts = summary.getJSONArray("hosts")
-            val sourceText = (0 until hosts.length()).joinToString("\n") { hosts.getString(it) } +
-                summary.optString("proxyHost").takeIf { it.isNotBlank() }?.let { uiText(R.string.setup_proxy, it) }.orEmpty()
+            val summary = preview.summary
             val signed = summary.getString("signature") == "verified"
-            val offline = summary.optBoolean("offline")
-            val count = summary.getInt("componentCount")
-            val note = if (offline) uiText(R.string.setup_offline_selection)
-                else uiText(R.string.setup_online_selection)
-            val sheet = LunetSheet(activity, uiText(R.string.setup_confirm_source))
-                .text(uiQuantity(R.plurals.setup_file_summary, count, count, ComponentSetupText.size(summary.getLong("downloadBytes")), note))
-                .section(uiText(if (offline) R.string.setup_offline_source else R.string.update_catalog_sources))
-                .text(if (offline) uiText(R.string.setup_bundled) else sourceText)
-                .text(if (offline) uiText(R.string.setup_offline_verified)
-                    else if (signed) uiText(R.string.setup_online_verified)
-                    else uiText(R.string.setup_unverified))
-                .action(uiText(if (signed) R.string.setup_accept else R.string.setup_trust),
-                    description = uiText(R.string.setup_accept_desc), dismissBeforeAction = returning == null) {
-                    if (returning != null && !returning.alive()) return@action
-                    val saving = LunetSheet(activity, uiText(R.string.setup_save_config)).text(uiText(R.string.setup_saving))
-                    val working = if (returning != null) returning.show(saving) ?: return@action else saving.show()
-                    ComponentManager.submit({
-                        check(returning?.pending != false) { uiText(R.string.setup_picker_cancelled) }
-                        ComponentManager.importSetup(activity.applicationContext, bundle, requireVerified = fromDefault)
-                    }) { result -> main.post {
-                        if (returning != null) {
-                            if (!returning.alive()) return@post
-                            if (!working.isShowing) { returning.cancel(); return@post }
-                            returning.advance()
-                        } else working.dismiss()
-                        if (activity.isFinishing || activity.isDestroyed) { returning?.cancel(); return@post }
-                        result.fold(
-                            onSuccess = { if (returning != null) returning.imported() else onImported() },
-                            onFailure = { showFailed(activity, it, type, onImported, fromDefault, returning) },
-                        )
-                    } }
-                }
+            val sheet = if (preview.fromUpdate) {
+                val note = if (UpdateSources.folder(activity) == null) R.string.setup_online_selection else R.string.setup_offline_selection
+                LunetSheet(activity, ComponentSetupText.title).text(uiText(note))
+            } else {
+                // A stand-alone catalog signature does not cover the supplied hosts or proxy.
+                val hosts = summary.getJSONArray("hosts")
+                val sourceText = (0 until hosts.length()).joinToString("\n") { hosts.getString(it) } +
+                    summary.optString("proxyHost").takeIf { it.isNotBlank() }?.let { uiText(R.string.setup_proxy, it) }.orEmpty()
+                val offline = summary.optBoolean("offline")
+                val count = summary.getInt("componentCount")
+                val note = uiText(if (offline) R.string.setup_offline_selection else R.string.setup_online_selection)
+                LunetSheet(activity, uiText(R.string.setup_confirm_source))
+                    .text(uiQuantity(R.plurals.setup_file_summary, count, count, ComponentSetupText.size(summary.getLong("downloadBytes")), note))
+                    .section(uiText(if (offline) R.string.setup_offline_source else R.string.update_catalog_sources))
+                    .text(if (offline) uiText(R.string.setup_bundled) else sourceText)
+                    .text(if (offline) uiText(R.string.setup_offline_verified)
+                        else if (signed) uiText(R.string.setup_online_verified)
+                        else uiText(R.string.setup_unverified))
+            }
+            sheet.action(uiText(if (signed) R.string.setup_accept else R.string.setup_trust),
+                description = uiText(R.string.setup_accept_desc), dismissBeforeAction = returning == null) {
+                if (returning != null && !returning.alive()) return@action
+                val saving = LunetSheet(activity, uiText(R.string.setup_save_config)).text(uiText(R.string.setup_saving))
+                val working = if (returning != null) returning.show(saving) ?: return@action else saving.show()
+                ComponentManager.submit({
+                    check(returning?.pending != false) { uiText(R.string.setup_picker_cancelled) }
+                    ComponentManager.importSetup(activity.applicationContext, preview.bundle, requireVerified = fromDefault)
+                }) { result -> main.post {
+                    if (returning != null) {
+                        if (!returning.alive()) return@post
+                        if (!working.isShowing) { returning.cancel(); return@post }
+                        returning.advance()
+                    } else working.dismiss()
+                    if (activity.isFinishing || activity.isDestroyed) { returning?.cancel(); return@post }
+                    result.fold(
+                        onSuccess = { if (returning != null) returning.imported() else onImported() },
+                        onFailure = { showFailed(activity, it, type, onImported, fromDefault, returning) },
+                    )
+                } }
+            }
             if (fromDefault) {
                 sheet.action(ComponentSetupText.pickSetup, description = ComponentSetupText.pickSetupDesc,
                     dismissBeforeAction = returning == null) {

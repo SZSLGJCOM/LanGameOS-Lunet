@@ -28,15 +28,26 @@ pub(super) fn route_code(route: RouteDecision) -> jint {
     }
 }
 
+#[derive(Clone)]
 struct HostVulkan {
     identity: VulkanIdentity,
     api: (u32, u32),
     has_ahb: bool,
 }
 
-/// Read identity, API and external-memory support from the same physical device.
-#[cfg(target_os = "android")]
+/// The system GPU stays fixed for this process. Guest drivers and their probe
+/// results can change on install and must be read again on every launch.
 fn host_vulkan() -> Option<HostVulkan> {
+    static HOST: std::sync::OnceLock<HostVulkan> = std::sync::OnceLock::new();
+    if let Some(host) = HOST.get() {
+        return Some(host.clone());
+    }
+    let host = query_host_vulkan()?;
+    Some(HOST.get_or_init(|| host).clone())
+}
+
+#[cfg(target_os = "android")]
+fn query_host_vulkan() -> Option<HostVulkan> {
     use ash::vk;
     // SAFETY: loads the platform `libvulkan.so`; the entry is only used inside this function.
     let entry = unsafe { ash::Entry::load() }.ok()?;
@@ -91,7 +102,7 @@ fn host_vulkan() -> Option<HostVulkan> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn host_vulkan() -> Option<HostVulkan> {
+fn query_host_vulkan() -> Option<HostVulkan> {
     None
 }
 
@@ -465,17 +476,21 @@ pub(super) fn local_graphics(
     }
 }
 
-/// GPU probe input shared with the component manager's tier detection.
-pub(crate) fn gpu_probe_input(gl_renderer: Option<String>) -> GpuProbeInput {
-    gpu_input(gl_renderer, host_vulkan())
+/// Catalog selection needs only the GPU identity. KGSL ioctls belong to the launch probe.
+pub(crate) fn component_gpu() -> lunet_pc_runtime::gpu::GpuFamily {
+    lunet_pc_runtime::gpu::classify(&GpuProbeInput {
+        vulkan: host_vulkan().map(|host| host.identity),
+        ..GpuProbeInput::default()
+    })
 }
 
 fn gpu_input(gl_renderer: Option<String>, host: Option<HostVulkan>) -> GpuProbeInput {
+    let kgsl_present = kgsl_present();
     GpuProbeInput {
-        kgsl_present: kgsl_present(),
+        kgsl_present,
         vulkan: host.map(|h| h.identity),
         gl_renderer,
-        kgsl: Some(collect_kgsl_bits()),
+        kgsl: kgsl_present.then(collect_kgsl_bits),
     }
 }
 

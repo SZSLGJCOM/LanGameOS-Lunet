@@ -39,7 +39,6 @@ internal class LinuxPointerInput(
     private var moved = false
     private var maxPointers = 0
     private var hoverValid = false
-    private var buttons = 0
     private val mouseHolds = InputHolds<Int> { index, down ->
         val h = handle()
         h != 0L && sendInput {
@@ -224,8 +223,8 @@ internal class LinuxPointerInput(
                 val dy = -event.getAxisValue(MotionEvent.AXIS_VSCROLL).toInt()
                 if (dx != 0 || dy != 0) sendInput { NativeBridge.scrollPointer(h, dx, dy) }
             }
-            MotionEvent.ACTION_BUTTON_PRESS -> mouseButtons(event.buttonState)
-            MotionEvent.ACTION_BUTTON_RELEASE -> mouseButtons(event.buttonState)
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE ->
+                mouseButtons(event.deviceId, event.buttonState)
             else -> return false
         }
         return true
@@ -236,11 +235,23 @@ internal class LinuxPointerInput(
         if (h == 0L || event.keyCode == KeyEvent.KEYCODE_BACK) return false
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
         val key = remoteKey(event.keyCode) ?: return false
-        if (event.repeatCount == 0) {
-            hardwareModifiers = remoteModifiers(event)
-            keys.set(key, HARDWARE, event.action == KeyEvent.ACTION_DOWN)
+        if (event.repeatCount == 0 || event.action == KeyEvent.ACTION_UP) {
+            hardwareKey(event.deviceId, key, event.action == KeyEvent.ACTION_DOWN, remoteModifiers(event))
         }
         return true
+    }
+
+    fun hardwareKey(deviceId: Int, key: RemoteKey, down: Boolean, modifiers: Int) {
+        hardwareModifiers = modifiers
+        keys.set(key, deviceId, down)
+    }
+
+    fun releaseDevice(deviceId: Int) {
+        // Android can disconnect a keyboard without sending the corresponding key ups.
+        // Only modifiers still held by a live input source survive the last event's snapshot.
+        hardwareModifiers = 0
+        keys.releaseOwner(deviceId)
+        mouseHolds.releaseOwner(deviceId)
     }
 
     fun mapping(binding: PadBinding, down: Boolean): Boolean {
@@ -260,7 +271,6 @@ internal class LinuxPointerInput(
         keys.release()
         mouseHolds.release()
         pressed = false
-        buttons = 0
         hoverValid = false
         ignorePress = false
     }
@@ -303,7 +313,8 @@ internal class LinuxPointerInput(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> moveTo(h, event)
         }
-        mouseButtons(event.buttonState)
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL) mouseHolds.releaseOwner(event.deviceId)
+        else mouseButtons(event.deviceId, event.buttonState)
         return true
     }
 
@@ -324,13 +335,10 @@ internal class LinuxPointerInput(
         hoverValid = true
     }
 
-    private fun mouseButtons(state: Int) {
+    private fun mouseButtons(deviceId: Int, state: Int) {
         for ((mask, button) in MOUSE_BUTTONS) {
-            val now = state and mask != 0
-            val was = buttons and mask != 0
-            if (now != was) mouseHolds.set(button, HARDWARE, now)
+            mouseHolds.set(button, deviceId, state and mask != 0)
         }
-        buttons = state
     }
 
     private fun emitAbsolute(h: Long, point: GuestPoint): Boolean {
@@ -396,9 +404,9 @@ internal class LinuxPointerInput(
     }
 
     private companion object {
-        const val TOUCH = 1
-        const val HARDWARE = 2
-        const val PAD = 3
+        // Hardware uses its Android device ID, including -1 for the virtual keyboard.
+        const val TOUCH = Int.MIN_VALUE
+        const val PAD = Int.MIN_VALUE + 1
         const val BUTTON_LEFT = 0
         const val BUTTON_RIGHT = 1
         const val PRESS = 0

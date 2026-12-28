@@ -164,7 +164,7 @@ impl PresentThread {
                     };
                     let queued = worker.lock().frames.len() as u64;
                     pipe.record(id, &frame, &outcome, queued, copy_us);
-                    emit_if_ready(&pipe);
+                    emit_if_ready(&mut pipe);
                     let scanout = match &mut frame {
                         PresentFrame::Dmabuf { read, .. } => read.take_presentation(),
                         PresentFrame::Cpu(_) => None,

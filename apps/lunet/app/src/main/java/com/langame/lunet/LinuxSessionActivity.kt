@@ -123,6 +123,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         override fun onInputDeviceChanged(deviceId: Int) = onInputDeviceRemoved(deviceId)
         override fun onInputDeviceRemoved(deviceId: Int) {
             menuChord.releaseDevice(deviceId)
+            pointerInput.releaseDevice(deviceId)
             if (this@LinuxSessionActivity::padOutput.isInitialized) padOutput.releaseDevice(deviceId, remap)
         }
     }
@@ -1656,18 +1657,22 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         val h = handle()
         if (h != 0L && event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) {
             if (editingPad) return true
-            // A real stick / hat deflection (not drift) puts the on-screen pad aside.
-            if (!virtualPad.touching && PadAutoHide.significant(FloatArray(PAD_AXES.size) { event.getAxisValue(PAD_AXES[it]) }) &&
-                padAutoHide.onGamepadInput(SystemClock.uptimeMillis())
-            ) {
+            val device = event.device
+            fun axis(id: Int) = event.getAxisValue(id)
+            fun stick(id: Int) = stickAxis(axis(id), device?.getMotionRange(id, event.source)?.flat ?: 0f)
+            val lx = stick(MotionEvent.AXIS_X)
+            val ly = stick(MotionEvent.AXIS_Y)
+            val rx = stick(MotionEvent.AXIS_Z)
+            val ry = stick(MotionEvent.AXIS_RZ)
+            val hatX = axis(MotionEvent.AXIS_HAT_X)
+            val hatY = axis(MotionEvent.AXIS_HAT_Y)
+            val active = PadAutoHide.significant(lx, ly) || PadAutoHide.significant(rx, ry) ||
+                PadAutoHide.significant(hatX, hatY)
+            if (!virtualPad.touching && active && padAutoHide.onGamepadInput(SystemClock.uptimeMillis())) {
                 applyPadVisibility()
             }
-            fun axis(id: Int) = event.getAxisValue(id)
             padOutput.motion(
-                event.deviceId, remap,
-                axis(MotionEvent.AXIS_X), axis(MotionEvent.AXIS_Y),
-                axis(MotionEvent.AXIS_Z), axis(MotionEvent.AXIS_RZ),
-                axis(MotionEvent.AXIS_HAT_X), axis(MotionEvent.AXIS_HAT_Y),
+                event.deviceId, remap, lx, ly, rx, ry, hatX, hatY,
                 maxOf(axis(MotionEvent.AXIS_LTRIGGER), axis(MotionEvent.AXIS_BRAKE)),
                 maxOf(axis(MotionEvent.AXIS_RTRIGGER), axis(MotionEvent.AXIS_GAS)),
             )
@@ -2302,10 +2307,5 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             GuestSessionType.X11ECHO, GuestSessionType.XIMECHO -> null
             GuestSessionType.DESKTOP -> DesktopTakeover.policy()
         }
-
-        private val PAD_AXES = intArrayOf(
-            MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
-            MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
-        )
     }
 }

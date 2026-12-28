@@ -48,8 +48,8 @@
     <string name="setup_in_package">安装包内</string>
     <string name="setup_can_resume">支持断点续传</string>
     <string name="setup_unpin_requirement">解除固定后才能安装或切换到其他版本</string>
-    <string name="setup_source">安装来源</string>
-    <string name="setup_change_config_desc">查看新清单与下载来源后确认，不删除已安装内容</string>
+    <string name="setup_source">手动配置</string>
+    <string name="setup_change_config_desc">从文件导入其他配置，保留已安装内容</string>
     <string name="setup_storage">存储</string>
     <string name="setup_usage">共 %1$s：安装包 %2$s，解包目录 %3$s，未完成下载 %4$s，Wine 前缀 %5$s。</string>
     <string name="setup_reset_prefix">重置 %1$s 的共享 Wine 前缀</string>

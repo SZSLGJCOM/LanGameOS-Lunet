@@ -73,13 +73,28 @@ internal object LunetUpdates {
             sheet.action(uiText(R.string.update_check), description = uiText(R.string.update_scope), icon = R.drawable.ic_download) {
                 manual(activity, config)
             }
-            UpdateOptions.rows(activity, sheet, config)
+            steamSetup(activity, sheet)
         } else {
             sheet.text(uiText(R.string.update_offline_only))
         }
         sheet.action(uiText(R.string.update_installed), description = uiText(R.string.update_installed_desc)) {
             ComponentsSheet.showDetails(activity)
-        }.show()
+        }
+        if (config != null) UpdateOptions.rows(activity, sheet, config)
+        sheet.show()
+    }
+
+    private fun steamSetup(activity: Activity, sheet: LunetSheet) {
+        sheet.action(uiText(R.string.update_prepare_steam), description = uiText(R.string.update_prepare_steam_desc),
+            icon = R.drawable.ic_package) {
+            if (!ready(activity)) return@action
+            ComponentSetupFlow.prepareGame(activity, GameRuntime.SteamClient) {
+                if (usable(activity)) {
+                    (activity as? MainActivity)?.refreshGameRuntime()
+                    Toast.makeText(activity, ComponentSetupText.readyTitle, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun manual(activity: Activity, config: UpdateConfig) {
@@ -108,7 +123,7 @@ internal object LunetUpdates {
         }
         val sheet = LunetSheet(activity, title, compact = true)
         if (app != null || report.newSetup) {
-            if (release.notes.isNotBlank()) sheet.text(release.notes)
+            if ((app != null || release.app == null) && release.notes.isNotBlank()) sheet.text(release.notes)
             if (app != null) {
                 val action = if (UpdateSources.folder(activity) == null) R.string.update_install else R.string.setup_install_offline
                 sheet.action(uiText(action), description = uiText(R.string.update_install_desc, StoragePolicy.size(app.file.size))) {
@@ -125,7 +140,8 @@ internal object LunetUpdates {
             if (report.partial) {
                 sheet.text(uiText(R.string.update_partial_desc))
                     .action(uiText(R.string.action_retry)) { manual(activity, config) }
-            } else sheet.text(uiText(R.string.update_current_desc))
+            }
+            steamSetup(activity, sheet)
             sheet.action(HomeUiText.components) { ComponentsSheet.showDetails(activity) }
         }
         sheet.action(uiText(R.string.update_back)) { show(activity) }.show()
@@ -140,14 +156,9 @@ internal object LunetUpdates {
         ComponentManager.submit({ repo.review(release) }) { result -> main.post {
             if (cancelled.get() || !usable(activity)) return@post
             dialog.dismiss()
-            result.fold({ (bundle, summary) ->
-                val hosts = summary.getJSONArray("hosts")
-                val count = summary.getInt("componentCount")
-                val names = (0 until hosts.length()).joinToString(uiText(R.string.update_list_separator)) { hosts.getString(it) }
+            result.fold({ (bundle, _) ->
                 LunetSheet(activity, uiText(R.string.update_confirm_catalog), compact = true)
-                    .text(uiQuantity(R.plurals.update_verified, count, count))
                     .text(uiText(R.string.update_catalog_notice))
-                    .section(uiText(R.string.update_catalog_sources)).text(names)
                     .action(uiText(R.string.update_accept_catalog)) {
                         if (!ready(activity)) return@action
                         val saving = LunetSheet(activity, uiText(R.string.update_saving_catalog), compact = true)
@@ -158,7 +169,10 @@ internal object LunetUpdates {
                         }) { saved -> main.post done@{
                             if (!usable(activity)) return@done
                             saving.dismiss()
-                            saved.fold({ ComponentsSheet.showDetails(activity) }, { failed(activity, it) })
+                            saved.fold({
+                                Toast.makeText(activity, uiText(R.string.update_catalog_saved), Toast.LENGTH_LONG).show()
+                                show(activity)
+                            }, { failed(activity, it) })
                         } }
                     }.action(uiText(R.string.action_cancel)) {}.show()
             }, { failed(activity, it) })

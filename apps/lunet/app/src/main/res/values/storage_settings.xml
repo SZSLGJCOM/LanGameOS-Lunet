@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="storage_settings_updates">更新来源与版本记录</string>
+    <string name="storage_settings_updates">更新设置与版本记录</string>
     <string name="storage_settings_updates_reason">保留离线目录授权和已验证版本，防止误用旧清单</string>
     <string name="storage_settings_power">掌机原档位</string>
     <string name="storage_settings_power_reason">用于恢复应用修改前的系统性能和风扇档位</string>

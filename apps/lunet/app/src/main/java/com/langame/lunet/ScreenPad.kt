@@ -212,7 +212,7 @@ internal class PadAutoHide(private val debounceMs: Long = DEBOUNCE_MS) {
         /** Stick / hat deflection that counts as use (resting sticks drift below this). */
         const val AXIS_THRESHOLD = 0.35f
 
-        fun significant(values: FloatArray): Boolean = values.any { abs(it) >= AXIS_THRESHOLD }
+        fun significant(x: Float, y: Float): Boolean = abs(x) >= AXIS_THRESHOLD || abs(y) >= AXIS_THRESHOLD
     }
 }
 

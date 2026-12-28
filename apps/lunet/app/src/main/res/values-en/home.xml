@@ -5,6 +5,9 @@
     <string name="home_gamepad_connected">Controller connected</string>
     <string name="home_desktop_checking">Checking the runtime…</string>
     <string name="home_desktop_ready">Installed and ready</string>
+    <string name="home_install_driver">Install driver and open Steam</string>
+    <string name="home_driver_play">Install driver and play</string>
+    <string name="home_driver_intro">Lunet will choose the driver for this device. Use Wi-Fi for the first download.</string>
     <string name="home_desktop_need_components">The runtime will be set up on first launch</string>
     <string name="home_desktop_unsupported">This device cannot run Steam locally yet</string>
     <string name="home_last_launch_prefix">Last launch:\u0020</string>
@@ -22,9 +25,9 @@
     <string name="home_desktop_unsupported_paired">This device cannot run Steam locally. You can stream from the selected PC.</string>
     <string name="home_desktop_unsupported_none">This device cannot run Steam locally.</string>
     <string name="home_desktop_unsupported_check_incomplete">The local runtime check is incomplete.</string>
-    <string name="home_unsupported_body_paired">No compatible graphics driver found. You can stream games from your paired PC.</string>
-    <string name="home_unsupported_body_none">No compatible graphics driver found. Pair a PC to stream games.</string>
-    <string name="home_unsupported_body_check_failed">Could not check the local runtime. Try again later or stream from a PC.</string>
+    <string name="home_unsupported_body_paired">Stream Steam games from your paired PC.</string>
+    <string name="home_unsupported_body_none">Local play is unavailable on this device. Pair a PC to stream games.</string>
+    <string name="home_unsupported_body_check_failed">The check did not finish. Please try again.</string>
     <string name="home_launch_failed_title">Could not start</string>
     <string name="home_stream_title">PC streaming</string>
     <string name="home_stream_no_host">No PC selected</string>

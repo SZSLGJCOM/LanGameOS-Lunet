@@ -70,6 +70,37 @@ class LinuxPointerInputTest {
     }
 
     @Test
+    fun keyboardDisconnectReleasesOnlyItsOwnHoldsAndForgetsItsModifiers() {
+        val events = mutableListOf<Triple<Int, Boolean, Int>>()
+        val pointer = LinuxPointerInput(1f, { _, key, down, mask ->
+            events.add(Triple(key.scanCode, down, mask))
+        }) { 1L }
+        val ctrl = requireNotNull(remoteKey(KeyEvent.KEYCODE_CTRL_LEFT))
+        val w = requireNotNull(remoteKey(KeyEvent.KEYCODE_W))
+        val space = PadBinding.keyboard(KeyEvent.KEYCODE_SPACE)
+        pointer.hardwareKey(1, ctrl, true, 1)
+        pointer.hardwareKey(1, w, true, 1)
+        pointer.hardwareKey(2, w, true, 1)
+        pointer.hardwareKey(1, requireNotNull(space.key), true, 1)
+        pointer.mapping(space, true)
+        pointer.releaseDevice(1)
+        pointer.releaseDevice(1)
+        assertEquals(listOf(
+            Triple(0x1d, true, 1), Triple(0x11, true, 1), Triple(0x39, true, 1), Triple(0x1d, false, 0),
+        ), events)
+
+        events.clear()
+        pointer.mapping(space, false)
+        pointer.hardwareKey(2, w, false, 0)
+        pointer.hardwareKey(1, w, true, 0)
+        pointer.releaseDevice(1)
+        pointer.release()
+        assertEquals(listOf(
+            Triple(0x39, false, 0), Triple(0x11, false, 0), Triple(0x11, true, 0), Triple(0x11, false, 0),
+        ), events)
+    }
+
+    @Test
     fun rejectedShortcutAndSessionReleaseLeaveNoModifiersOrExtraKeyUps() {
         val events = mutableListOf<Triple<Int, Boolean, Int>>()
         var live = false

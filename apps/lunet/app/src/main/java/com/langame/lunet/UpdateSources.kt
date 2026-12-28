@@ -58,8 +58,17 @@ internal object UpdateSources {
             val name = runCatching { UpdateProtocol.fileName(urls.first()) }.getOrNull() ?: return urls
             return (listOf("$custom/$name") + urls).distinct()
         }
-        val preferred = mode.toIntOrNull() ?: preferences.getInt("fastest", 0)
-        return urls.getOrNull(preferred)?.let { listOf(it) + (urls - it) } ?: urls
+        val preference = mode.toIntOrNull() ?: preferences.getInt("fastest", -1)
+        return prioritize(urls, preference, Locale.getDefault().country)
+    }
+
+    /** Region only breaks the tie before the first successful timed check. */
+    internal fun prioritize(urls: List<String>, preference: Int, country: String): List<String> {
+        val first = urls.getOrNull(preference) ?: if (country == "CN") {
+            urls.firstOrNull { URI(it).host?.lowercase() in setOf("gitcode.com", "api.gitcode.com") }
+        } else null
+        if (first == null || first == urls.firstOrNull()) return urls
+        return listOf(first) + (urls - first)
     }
 
     fun allowed(context: Context, config: UpdateConfig, address: String): Boolean {

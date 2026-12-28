@@ -106,8 +106,8 @@ fn percentile(sorted: &[u64], pct: f64) -> Option<u64> {
     sorted.get(idx).copied()
 }
 
-fn stats(values: &[u64]) -> StageStats {
-    if values.is_empty() {
+fn stats(sorted: &mut [u64]) -> StageStats {
+    if sorted.is_empty() {
         return StageStats {
             n: 0,
             mean_us: None,
@@ -115,14 +115,13 @@ fn stats(values: &[u64]) -> StageStats {
             p95_us: None,
         };
     }
-    let mut sorted = values.to_vec();
     sorted.sort_unstable();
     let sum: u128 = sorted.iter().copied().map(u128::from).sum();
     StageStats {
         n: sorted.len(),
         mean_us: Some(sum as f64 / sorted.len() as f64),
-        p50_us: percentile(&sorted, 50.0),
-        p95_us: percentile(&sorted, 95.0),
+        p50_us: percentile(sorted, 50.0),
+        p95_us: percentile(sorted, 95.0),
     }
 }
 
@@ -130,8 +129,11 @@ pub fn aggregate(samples: &[FrameSample]) -> Option<PipelineAggregate> {
     if samples.is_empty() {
         return None;
     }
-    let pick = |f: fn(&FrameSample) -> Option<u64>| -> Vec<u64> {
-        samples.iter().filter_map(f).collect()
+    let mut values = Vec::with_capacity(samples.len());
+    let mut stage = |f: fn(&FrameSample) -> Option<u64>| {
+        values.clear();
+        values.extend(samples.iter().filter_map(f));
+        stats(&mut values)
     };
     Some(PipelineAggregate {
         frames: samples.len(),
@@ -148,12 +150,12 @@ pub fn aggregate(samples: &[FrameSample]) -> Option<PipelineAggregate> {
             .filter(|s| s.kind == PipelineKind::DuplicateRepeat)
             .count(),
         drops: samples.iter().map(|s| s.drops).sum(),
-        guest_commit: stats(&pick(|s| s.guest_commit_us)),
-        x11_damage: stats(&pick(|s| s.x11_damage_us)),
-        compositor: stats(&pick(|s| s.compositor_us)),
-        copy_convert: stats(&pick(|s| s.copy_convert_us)),
-        lock_blit_post: stats(&pick(|s| s.lock_blit_post_us)),
-        wall: stats(&pick(|s| s.wall_us)),
+        guest_commit: stage(|s| s.guest_commit_us),
+        x11_damage: stage(|s| s.x11_damage_us),
+        compositor: stage(|s| s.compositor_us),
+        copy_convert: stage(|s| s.copy_convert_us),
+        lock_blit_post: stage(|s| s.lock_blit_post_us),
+        wall: stage(|s| s.wall_us),
         transfer: samples[samples.len() - 1].transfer,
         why: samples[samples.len() - 1].why,
     })

@@ -24,6 +24,16 @@ class AppLanguageTest {
     }
 
     @Test
+    fun updateChoicesDescribeRoutesWithoutShowingHosts() {
+        val urls = listOf("api.gitcode.com", "raw.githubusercontent.com", "mirror.example.org")
+        fun labels() = urls.mapIndexed { index, host -> UpdateOptions.routeLabel(index, "https://$host/updates.json") }
+        assertEquals(listOf("国内线路优先", "海外线路优先", "优先使用线路 3"), labels())
+        withUiStrings(XmlUiStrings(AppLanguage.English)) {
+            assertEquals(listOf("Prefer downloads in China", "Prefer global downloads", "Prefer route 3"), labels())
+        }
+    }
+
+    @Test
     fun translationsMatchKeysAndNumberedFormatArguments() {
         val base = XmlUiStrings().values
         val english = XmlUiStrings(AppLanguage.English).values

@@ -2,7 +2,11 @@ package com.langame.lunet
 
 import android.view.KeyEvent
 import android.view.MotionEvent
+import kotlin.math.abs
 import kotlin.math.hypot
+
+internal fun stickAxis(value: Float, flat: Float): Float =
+    if (abs(value) <= flat) 0f else value.coerceIn(-1f, 1f)
 
 /** Each source owns a hold until its own up. Only the first down and last up cross JNI. */
 internal class InputHolds<T>(private val emit: (T, Boolean) -> Boolean) {
@@ -22,6 +26,10 @@ internal class InputHolds<T>(private val emit: (T, Boolean) -> Boolean) {
             return emit(target, false)
         }
         return true
+    }
+
+    fun releaseOwner(owner: Int) {
+        for (target in held.keys.toList()) set(target, owner, false)
     }
 
     fun release() {

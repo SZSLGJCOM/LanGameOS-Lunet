@@ -69,7 +69,10 @@ internal object ComponentSetupText {
         else -> uiText(R.string.setup_include_extra)
     }
 
-    fun gameStep(index: Int, total: Int) = uiText(R.string.setup_game_step, index, total)
+    fun gameStep(index: Int, total: Int, item: SetupItem) = uiText(
+        if (item.slot == "vulkanDriver") R.string.setup_driver_step else R.string.setup_game_step,
+        index, total,
+    )
 
     fun gameBlocked(blocks: List<SetupBlock>): String = when {
         blocks.any { it.reason == "noSource" } -> uiText(R.string.setup_game_no_source)

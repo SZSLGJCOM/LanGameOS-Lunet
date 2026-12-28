@@ -586,8 +586,8 @@ impl Message {
                     buffer_id,
                     has_release,
                     producer_copy: FrameCopy::from_present_fields(
-                        obj.str("producer_copy").ok(),
-                        obj.str("producer_copy_reason").ok(),
+                        obj.opt_str("producer_copy"),
+                        obj.opt_str("producer_copy_reason"),
                     ),
                     damage,
                 });
@@ -633,7 +633,7 @@ fn push_offered_buffer(s: &mut String, b: &OfferedBuffer) {
     s.push('}');
 }
 
-fn decode_offered(b: &JsonObj) -> Result<OfferedBuffer, String> {
+fn decode_offered(b: &JsonObj<'_>) -> Result<OfferedBuffer, String> {
     Ok(OfferedBuffer {
         buffer_id: b.u64("buffer_id")? as u32,
         width: b.u64("width")? as u32,
@@ -691,53 +691,70 @@ fn escape(v: &str) -> String {
 }
 
 /// Enough of a JSON object reader for this protocol (no serde dependency).
-pub(crate) struct JsonObj {
-    raw: String,
+pub(crate) struct JsonObj<'a> {
+    raw: &'a str,
 }
 
-impl JsonObj {
-    pub(crate) fn parse(s: &str) -> Result<Self, String> {
+impl<'a> JsonObj<'a> {
+    pub(crate) fn parse(s: &'a str) -> Result<Self, String> {
         let t = s.trim();
         if !t.starts_with('{') || !t.ends_with('}') {
             return Err("expected json object".into());
         }
-        Ok(Self { raw: t.to_string() })
+        Ok(Self { raw: t })
+    }
+
+    // Match the complete quoted key without allocating a search string.
+    fn value(&self, key: &str) -> Option<&'a str> {
+        self.raw.match_indices(key).find_map(|(at, _)| {
+            if !self.raw[..at].ends_with('"') {
+                return None;
+            }
+            self.raw[at + key.len()..]
+                .strip_prefix('"')?
+                .trim_start_matches([' ', '\t', '\r', '\n'])
+                .strip_prefix(':')
+        })
+    }
+
+    fn required(&self, key: &str) -> Result<&'a str, String> {
+        self.value(key).ok_or_else(|| format!("missing key {key}"))
     }
 
     pub(crate) fn has(&self, key: &str) -> bool {
-        find_key(&self.raw, key).is_some()
+        self.value(key).is_some()
     }
 
-    pub(crate) fn str<'a>(&'a self, key: &str) -> Result<&'a str, String> {
-        let rest = after_key(&self.raw, key)?;
+    fn opt_str(&self, key: &str) -> Option<&'a str> {
+        self.value(key).and_then(parse_string).map(|(s, _)| s)
+    }
+
+    pub(crate) fn str(&self, key: &str) -> Result<&'a str, String> {
+        let rest = self.required(key)?;
         parse_string(rest).map(|(s, _)| s).ok_or_else(|| format!("missing string {key}"))
     }
 
     pub(crate) fn u64(&self, key: &str) -> Result<u64, String> {
-        let rest = after_key(&self.raw, key)?;
+        let rest = self.required(key)?;
         parse_number(rest).ok_or_else(|| format!("missing number {key}"))
     }
 
     pub(crate) fn u64_or(&self, key: &str, default: u64) -> u64 {
-        self.u64(key).unwrap_or(default)
+        self.value(key).and_then(parse_number).unwrap_or(default)
     }
 
     fn opt_u64(&self, key: &str) -> Result<Option<u64>, String> {
-        if !self.has(key) {
-            return Ok(None);
-        }
-        Ok(Some(self.u64(key)?))
+        self.value(key)
+            .map(|raw| parse_number(raw).ok_or_else(|| format!("missing number {key}")))
+            .transpose()
     }
 
     pub(crate) fn i64_or(&self, key: &str, default: i64) -> i64 {
-        match after_key(&self.raw, key) {
-            Ok(rest) => parse_i64(rest).unwrap_or(default),
-            Err(_) => default,
-        }
+        self.value(key).and_then(parse_i64).unwrap_or(default)
     }
 
     pub(crate) fn bool(&self, key: &str) -> Result<bool, String> {
-        let rest = after_key(&self.raw, key)?.trim_start();
+        let rest = self.required(key)?.trim_start();
         if rest.starts_with("true") {
             Ok(true)
         } else if rest.starts_with("false") {
@@ -748,12 +765,12 @@ impl JsonObj {
     }
 
     fn str_arr(&self, key: &str) -> Result<Vec<String>, String> {
-        let rest = after_key(&self.raw, key)?;
+        let rest = self.required(key)?;
         parse_str_arr(rest).ok_or_else(|| format!("missing array {key}"))
     }
 
     fn u64_arr(&self, key: &str) -> Result<Vec<u64>, String> {
-        let rest = after_key(&self.raw, key)?;
+        let rest = self.required(key)?;
         parse_u64_arr(rest).ok_or_else(|| format!("missing array {key}"))
     }
 
@@ -761,29 +778,10 @@ impl JsonObj {
         self.u64_arr(key).unwrap_or_default()
     }
 
-    pub(crate) fn arr_objs(&self, key: &str) -> Result<Vec<JsonObj>, String> {
-        let rest = after_key(&self.raw, key)?;
+    pub(crate) fn arr_objs(&self, key: &str) -> Result<Vec<JsonObj<'a>>, String> {
+        let rest = self.required(key)?;
         parse_obj_arr(rest).ok_or_else(|| format!("missing object array {key}"))
     }
-}
-
-fn find_key(s: &str, key: &str) -> Option<usize> {
-    let pat = format!("\"{key}\"");
-    let mut i = 0;
-    while let Some(pos) = s[i..].find(&pat) {
-        let at = i + pos;
-        let after = s[at + pat.len()..].trim_start();
-        if let Some(rest) = after.strip_prefix(':') {
-            return Some(at + pat.len() + (after.len() - rest.len()));
-        }
-        i = at + pat.len();
-    }
-    None
-}
-
-fn after_key<'a>(s: &'a str, key: &str) -> Result<&'a str, String> {
-    let idx = find_key(s, key).ok_or_else(|| format!("missing key {key}"))?;
-    Ok(&s[idx..])
 }
 
 fn parse_string(s: &str) -> Option<(&str, usize)> {
@@ -872,7 +870,7 @@ fn parse_u64_arr(s: &str) -> Option<Vec<u64>> {
     }
 }
 
-fn parse_obj_arr(s: &str) -> Option<Vec<JsonObj>> {
+fn parse_obj_arr(s: &str) -> Option<Vec<JsonObj<'_>>> {
     let s = s.trim_start().strip_prefix('[')?;
     let mut out = Vec::new();
     let mut rest = s;
@@ -920,7 +918,7 @@ fn match_obj(s: &str) -> Option<usize> {
     None
 }
 
-fn agree_fd_count(obj: &JsonObj, msg: &Message) -> Result<(), String> {
+fn agree_fd_count(obj: &JsonObj<'_>, msg: &Message) -> Result<(), String> {
     let required = matches!(
         msg,
         Message::PoolOffered(_) | Message::Acquire(_) | Message::Present(_)
@@ -1135,6 +1133,26 @@ mod tests {
             offered.strides[0] = 0;
             assert!(!offered.metadata_ok());
         }
+    }
+
+    #[test]
+    fn present_accepts_json_whitespace_without_matching_partial_keys() {
+        let json = r#"{
+            "protocol" : "lunet-hexp-swapchain-v1", "proto_version" : 1,
+            "type" : "present", "pool_generation" : 2, "previous_buffer_id" : 12,
+            "buffer_id" : 4, "has_release" : true, "fd_count" : 1,
+            "damage" : [{ "x" : -1, "y" : 2, "w" : 128, "h" : 64 }]
+        }"#;
+        let expected = Message::Present(Present {
+            pool_generation: 2,
+            buffer_id: 4,
+            has_release: true,
+            producer_copy: FrameCopy::Unknown("producer_unreported"),
+            damage: Some(vec![DamageRect { x: -1, y: 2, w: 128, h: 64 }]),
+        });
+        assert_eq!(Message::decode_json(json).unwrap(), expected);
+        assert!(Message::decode_json(&json.replace("\"buffer_id\" : 4,", "")).is_err());
+        assert!(Message::decode_json(&json.replace("\"fd_count\" : 1", "\"fd_count\" : 0")).is_err());
     }
 
     #[test]

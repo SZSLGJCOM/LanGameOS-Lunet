@@ -2,6 +2,8 @@
 
 应用与运行组件使用 GitHub Releases 和 GitCode 发行版。每个目标和通道都有一份签名清单。客户端从公开仓库读取清单，按摘要下载指定标签下的文件。只需要两个公开仓库和外部保管的签名材料。客户端不需要平台令牌。这里的命令默认在 `scripts/lunet-publish` 执行，需要 Python 3.10+、支持 Ed25519 和 `public_bytes_raw()` 的 cryptography。组件验收另需 zstd。
 
+GitHub 维护源码和发行标签。GitCode 的默认分支仅维护下载说明和签名更新清单，标签从该仓库自己的默认分支创建。不得将 GitHub 的源码提交、源码标签或 Git 历史同步到 GitCode。两站使用相同的发行附件，保留第三方组件所需的许可和对应源码下载链接。
+
 ## 首版前先定好更新身份
 
 - 分别准备 Android 和 Windows 的发布目录、签名配置和版本号。同一版本的 Android、Windows 和运行组件可共用一个标签，例如 `v0.0.1`。各目标分别签名，沿用各自递增的修订号。两边仓库的默认分支名一致。先审阅分支内容和待发布历史。生产密钥、凭证、配置工作目录和回执放在仓库外。
@@ -66,6 +68,12 @@ python3 -B publish.py --github GH_OWNER/GH_REPO --gitcode GC_OWNER/GC_REPO \
 ## 沿用已发布的运行组件
 
 只更新应用时，保留上版组件规格、签名的 `setup.json` 和完整组件站点。新清单的 `app.urls` 使用新标签，`components.urls` 仍指向原标签。给 `publish.py` 增加 `--component-tag v0.0.2`（换成实际组件标签）。计划中的 `componentRelease` 会单独列出沿用的文件。两站只上传新附件，更新通道前仍须从两站完整回读组件及分卷。不要删除仍有客户端引用的历史发行版和对应源码。
+
+### Android 首次安装
+
+Android 稳定版可以在专用的构建输入目录中放置 `lunet-setup/trusted_keys.json` 和 `lunet-setup/default-setup.json`，后者为已核对的组件发行版 `site/setup.json` 原始字节。通过 `-PlunetSetupAssets` 指定该目录。不要修改站点输出或同时放入 `remote-catalog.json`。打包后比对 APK 内的公钥和清单。仅 APK 携带这份副本时，原组件站点仍使用原来的打包参数。
+
+默认自动模式下，尚未配置运行环境的设备可以直接使用 APK 清单。已知的稳定通道清单指向不同组件时，仍须按更新通道核对。首次选择线路以系统地区为参考，后续以验签通过的最新版响应时间为准。手动配置、已固定的版本和离线目录需单独验收。
 
 ## 离线安装与验收
 

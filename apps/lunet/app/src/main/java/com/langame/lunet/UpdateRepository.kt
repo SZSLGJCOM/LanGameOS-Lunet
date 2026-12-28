@@ -81,6 +81,7 @@ internal class UpdateRepository(
                 preferences.getLong(key, 0L), preferences.getString("$key.digest", null),
                 preferences.getLong("$key.code", 0L), preferences.getString("$key.apk", null))
             val editor = preferences.edit().putLong(key, best.revision).putString("$key.digest", best.fingerprint)
+            editor.putString("$key.setup", best.components?.sha256)
             best.app?.let { editor.putLong("$key.code", it.code).putString("$key.apk", it.file.sha256) }
             results.filter { it.index >= 0 && it.release == best }.minByOrNull { it.elapsed }?.let {
                 editor.putInt("fastest", it.index)
@@ -101,6 +102,25 @@ internal class UpdateRepository(
         if (offline != null || status.optBoolean("offline")) return false
         val installed = File(ComponentManager.root(app), "setup.json")
         if (existing && (status.optString("signature") != "verified" || !installed.isFile)) return false
+        // The APK signs the initial catalog and both download locations. A known
+        // newer catalog, an existing installation or a custom source always wins.
+        if (!existing && !installed.exists() && channel == "stable" && UpdateSources.mode(app) == UpdateSources.AUTO) {
+            val seed = DefaultSetupSource.bundledSetup(app)
+            if (seed != null) {
+                val digest = UpdateProtocol.sha(seed.toByteArray())
+                val matches = { !preferences.contains(key) || preferences.getString("$key.setup", null) == digest }
+                if (matches()) {
+                    verifyCatalog(seed)
+                    if (cancelled()) throw DownloadCancelled()
+                    synchronized(history) {
+                        if (matches() && UpdateSources.mode(app) == UpdateSources.AUTO && channel == UpdateSources.channel(app, config)) {
+                            ComponentManager.importUpdate(app, seed)
+                            return true
+                        }
+                    }
+                }
+            }
+        }
         val report = checkUpdates()
         if (!report.newSetup) return false
         val release = report.release
@@ -142,6 +162,12 @@ internal class UpdateRepository(
         requireCurrent(release)
         val file = obtain(requireNotNull(release.components)) {}
         val bundle = file.inputStream().use(SetupConfigInput::read)
+        val summary = verifyCatalog(bundle)
+        requireCurrent(release)
+        return bundle to summary
+    }
+
+    private fun verifyCatalog(bundle: String): JSONObject {
         check(ComponentManager.hasProductKeys(app)) { uiText(R.string.update_no_key) }
         val summary = ComponentManager.previewSetup(app, bundle)
         check(summary.getString("signature") == "verified" && summary.optString("proxyHost").isBlank() &&
@@ -159,8 +185,7 @@ internal class UpdateRepository(
             mirrors?.optJSONArray(source)?.let { items -> for (i in 0 until items.length()) urls += items.getString(i) }
             require(urls.all(config::allows) && urls.map { URI(it).host.lowercase() }.distinct().size >= 2)
         }
-        requireCurrent(release)
-        return bundle to summary
+        return summary
     }
 
     companion object {

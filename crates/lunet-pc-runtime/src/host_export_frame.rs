@@ -84,9 +84,10 @@ impl FrameDecoder {
         self.buf.len()
     }
 
-    fn fail(&mut self, err: FrameError) {
-        self.failed = Some(err);
+    fn fail(&mut self, err: FrameError) -> FrameError {
+        self.failed = Some(err.clone());
         self.buf.clear();
+        err
     }
 
     /// Append `data` and return every complete JSON frame. An over-length
@@ -95,33 +96,40 @@ impl FrameDecoder {
         if let Some(err) = self.failed.clone() {
             return Err(err);
         }
-        self.buf.extend_from_slice(data);
+        // Decode directly from the socket read unless it continues a split frame.
+        let buffered = !self.buf.is_empty();
+        let bytes = if buffered {
+            self.buf.extend_from_slice(data);
+            self.buf.as_slice()
+        } else {
+            data
+        };
         let mut out = Vec::new();
-        loop {
-            if self.buf.len() < LEN_PREFIX {
-                return Ok(out);
-            }
-            let declared = u32::from_le_bytes(self.buf[..LEN_PREFIX].try_into().unwrap());
+        let mut consumed = 0;
+        while let Some((prefix, body)) = bytes[consumed..].split_first_chunk::<LEN_PREFIX>() {
+            let declared = u32::from_le_bytes(*prefix);
             if declared == 0 {
-                self.fail(FrameError::ZeroLength);
-                return Err(FrameError::ZeroLength);
+                return Err(self.fail(FrameError::ZeroLength));
             }
             if declared as usize > MAX_FRAME_BYTES {
-                self.fail(FrameError::Overlong { declared });
-                return Err(FrameError::Overlong { declared });
+                return Err(self.fail(FrameError::Overlong { declared }));
             }
-            let need = LEN_PREFIX + declared as usize;
-            if self.buf.len() < need {
-                return Ok(out);
-            }
-            let payload = self.buf[LEN_PREFIX..need].to_vec();
-            self.buf.drain(..need);
-            let json = String::from_utf8(payload).map_err(|_| {
-                self.fail(FrameError::InvalidUtf8);
-                FrameError::InvalidUtf8
-            })?;
-            out.push(json);
+            let Some(payload) = body.get(..declared as usize) else {
+                break;
+            };
+            let Ok(json) = std::str::from_utf8(payload) else {
+                return Err(self.fail(FrameError::InvalidUtf8));
+            };
+            out.push(json.to_owned());
+            consumed += LEN_PREFIX + payload.len();
         }
+        // Only the unfinished tail survives this batch.
+        if buffered {
+            self.buf.drain(..consumed);
+        } else {
+            self.buf.extend_from_slice(&data[consumed..]);
+        }
+        Ok(out)
     }
 }
 
@@ -176,6 +184,30 @@ mod tests {
         assert!(!d.is_empty());
         assert_eq!(d.push(&both[mid..]).unwrap(), vec![json]);
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn batch_between_split_frames_preserves_order_and_partial_utf8() {
+        let mut bytes = encode_frame("first").unwrap();
+        bytes.extend(encode_frame("second").unwrap());
+        let last = encode_frame("就绪").unwrap();
+        bytes.extend_from_slice(&last[..last.len() - 1]);
+        let mut d = FrameDecoder::new();
+        assert!(d.push(&bytes[..2]).unwrap().is_empty());
+        assert_eq!(d.push(&bytes[2..]).unwrap(), ["first", "second"]);
+        assert_eq!(d.pending_bytes(), last.len() - 1);
+        assert_eq!(d.push(&last[last.len() - 1..]).unwrap(), ["就绪"]);
+        assert!(d.is_empty());
+    }
+
+    #[test]
+    fn invalid_utf8_rejects_the_whole_batch_and_stops_decoding() {
+        let mut bytes = encode_frame("first").unwrap();
+        bytes.extend([1, 0, 0, 0, 0xff]);
+        let mut d = FrameDecoder::new();
+        assert_eq!(d.push(&bytes), Err(FrameError::InvalidUtf8));
+        assert!(d.is_empty());
+        assert_eq!(d.push(&encode_frame("next").unwrap()), Err(FrameError::InvalidUtf8));
     }
 
     #[test]

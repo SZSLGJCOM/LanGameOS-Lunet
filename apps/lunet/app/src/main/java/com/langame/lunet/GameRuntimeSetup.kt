@@ -96,8 +96,15 @@ internal class GameRuntimeSetup(
         }
         if (wine != null || "wine" in active) available["vkd3d"]?.let(extra::add)
 
-        // Commit Wine last. Cancelling between files must not leave Steam direct looking ready.
-        fun ordered(items: List<SetupItem>) = items.distinctBy { it.id }.sortedBy { it.slot == "wine" }
+        // Fetch the small driver before the system image. Commit Wine last so cancelling
+        // during setup cannot leave Steam direct looking ready.
+        fun ordered(items: List<SetupItem>) = items.distinctBy { it.id }.sortedBy {
+            when (it.slot) {
+                "vulkanDriver" -> -1
+                "wine" -> 1
+                else -> 0
+            }
+        }
         val requiredIds = required.mapTo(HashSet()) { it.id }
         return SetupPlan.Install(ordered(required), ordered(extra.filterNot { it.id in requiredIds }))
     }

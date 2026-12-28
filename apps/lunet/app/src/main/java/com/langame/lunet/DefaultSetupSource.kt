@@ -8,6 +8,8 @@ import java.io.InputStream
 import java.net.URI
 import java.net.URL
 
+internal class SetupPreview(val bundle: String, val summary: JSONObject, val fromUpdate: Boolean = false)
+
 /**
  * A product can deliver a signed setup bundle or a local descriptor pointing to it.
  * The APK and the private store are the only sources of trust keys. Fetching and
@@ -121,13 +123,14 @@ internal object DefaultSetupSource {
         return checkNotNull(loadRemoteCatalogConfig(file)) { ComponentSetupText.defaultSetupRejected }
     }
 
+    fun bundledSetup(context: Context): String? = asset(context, ASSET_PATH)?.use(SetupConfigInput::read)
+
     fun hasReleaseDescriptor(context: Context): Boolean =
-        asset(context, REMOTE_ASSET_PATH)?.use { true } == true
+        asset(context, ASSET_PATH)?.use { true } == true || asset(context, REMOTE_ASSET_PATH)?.use { true } == true
 
     /** Only APK/private provisioning can initiate a first-run request without a source picker. */
     fun autoPreviewAvailable(context: Context): Boolean =
-        asset(context, ASSET_PATH)?.use { true } == true ||
-            hasReleaseDescriptor(context) ||
+        hasReleaseDescriptor(context) ||
             trustedProductFile(context).isFile || remoteCatalogConfigFile(context).isFile
 
     /** Only a provisioned catalog can extend its reviewed mirrors to a separate CDN host. */
@@ -140,8 +143,8 @@ internal object DefaultSetupSource {
     }
 
     /** Preview on the component worker. The UI must still ask before calling importSetup. */
-    fun loadForReview(context: Context, cancelled: () -> Boolean): Pair<String, JSONObject> {
-        val bundled = asset(context, ASSET_PATH)?.use { SetupConfigInput.read(it) }
+    fun loadForReview(context: Context, cancelled: () -> Boolean): SetupPreview {
+        val bundled = bundledSetup(context)
         val includeExternal = bundled == null && !autoPreviewAvailable(context)
         val product = if (bundled == null) discoverTrustedProductJson(context, includeExternal) else null
         val remote = if (bundled == null && product == null) discoverRemoteCatalogConfig(context, includeExternal) else null
@@ -151,11 +154,14 @@ internal object DefaultSetupSource {
             UpdateSources.config(context)?.let { config ->
                 val repository = UpdateRepository(context, config, cancelled)
                 val release = repository.checkRelease()
-                if (release.components != null) return repository.review(release)
+                if (release.components != null) {
+                    val (bundle, summary) = repository.review(release)
+                    return SetupPreview(bundle, summary, fromUpdate = true)
+                }
                 check(UpdateSources.folder(context) == null) { uiText(R.string.setup_default_missing) }
             }
         }
-        return prepare(
+        val (bundle, summary) = prepare(
             bundledAvailable = bundled != null,
             trustedProductAvailable = product != null,
             configuredRemote = remote,
@@ -174,6 +180,7 @@ internal object DefaultSetupSource {
                 proxyHost = summary.optString("proxyHost").takeIf { it.isNotBlank() },
             )
         }
+        return SetupPreview(bundle, summary)
     }
 
     /**

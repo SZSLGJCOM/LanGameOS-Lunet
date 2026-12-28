@@ -7,6 +7,17 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 class UpdateManifestTest {
+    @Test fun regionalChoiceOnlyAppliesUntilThereIsAPreference() {
+        val global = "https://github.com/org/project/releases/download/tag/driver"
+        val local = "https://gitcode.com/org/project/releases/download/tag/driver"
+        val urls = listOf(global, local)
+        assertEquals(urls.reversed(), UpdateSources.prioritize(urls, -1, "CN"))
+        assertEquals(urls, UpdateSources.prioritize(urls, -1, "US"))
+        assertEquals(urls, UpdateSources.prioritize(urls, 0, "CN"))
+        assertEquals(urls.reversed(), UpdateSources.prioritize(urls, 1, "US"))
+        assertEquals(listOf(global), UpdateSources.prioritize(listOf(global), -1, "CN"))
+    }
+
     @Test fun changingOnlyAReleaseTagPreservesBothOrigins() {
         fun setup(tag: String, extra: String = ""): String {
             val config = """{"sources":{"lunet":"https://a.example.org/repo/$tag"},"mirrors":{"lunet":["https://b.example.org/repo/$tag"]}$extra}"""

@@ -786,6 +786,8 @@ internal class LunetHomeView(
             !card.launchable && card.row?.let(LocalExePick::offersChoice) == true -> bind(uiText(R.string.library_choose_program), R.drawable.ic_folder)
             card.steam != null && !card.launchable && !localUnsupported -> bind(uiText(R.string.library_finish_install), R.drawable.ic_package)
             !card.launchable || localUnsupported -> bind(HomeUiText.whyUnavailable, R.drawable.ic_info)
+            card.steam != null && steamAction == HomeUiFormat.SteamAction.InstallDriver ->
+                bind(uiText(R.string.home_driver_play), R.drawable.ic_download)
             else -> bind(HomeUiText.startGame, R.drawable.ic_play)
         }
     }
@@ -977,16 +979,24 @@ internal class LunetHomeView(
             game.appId, game.title, steamDir = game.steamDir) { startSteam(game, direct = false) }.show()
     }
 
+    private val steamAction get() = HomeUiFormat.steamAction(
+        desktopKind, gameSetup?.needsDriver == true, lastDesktopProbe?.routeFailed != false,
+    )
+
     private fun steamEntry(empty: Boolean): View {
-        val stream = localUnsupported
-        val label = when {
-            stream -> HomeUiText.streamTitle
-            empty -> HomeUiText.openSteamInstall
-            else -> HomeUiText.steamEntryEnter
+        val button = when (steamAction) {
+            HomeUiFormat.SteamAction.InstallDriver ->
+                LunetStyle.pageAction(activity, R.drawable.ic_download, uiText(R.string.home_install_driver), action = ::enterSteamBigPicture)
+            HomeUiFormat.SteamAction.Retry ->
+                LunetStyle.pageAction(activity, R.drawable.ic_rescan, uiText(R.string.library_recheck), action = ::refreshDesktopStatus)
+            HomeUiFormat.SteamAction.Stream ->
+                LunetStyle.pageAction(activity, R.drawable.ic_display, HomeUiText.streamTitle, showLabel = empty) { selectTab(SystemTab.Stream) }
+            HomeUiFormat.SteamAction.Open ->
+                LunetStyle.pageAction(activity, R.drawable.ic_play,
+                    if (empty) HomeUiText.openSteamInstall else HomeUiText.steamEntryEnter,
+                    showLabel = empty, action = ::enterSteamBigPicture)
         }
-        val icon = if (stream) R.drawable.ic_display else R.drawable.ic_play
-        val open: () -> Unit = { if (stream) selectTab(SystemTab.Stream) else enterSteamBigPicture() }
-        return LunetStyle.pageAction(activity, icon, label, showLabel = empty, action = open).apply { tag = "steam-entry" }
+        return button.apply { tag = "steam-entry" }
     }
 
     private fun renderAddGames(page: LinearLayout) {
@@ -1091,6 +1101,7 @@ internal class LunetHomeView(
                 if (sourceEmpty) {
                     entryDefault = entry
                     val body = when {
+                        steamAction == HomeUiFormat.SteamAction.InstallDriver -> uiText(R.string.home_driver_intro)
                         localUnsupported -> unsupportedExplain().body
                         !steamLoaded -> HomeUiText.titleScanning
                         else -> HomeUiText.steamEmptyBody
@@ -1670,7 +1681,7 @@ internal class LunetHomeView(
             .show()
     }
 
-    private fun refreshDesktopStatus() {
+    internal fun refreshDesktopStatus() {
         val generation = ++statusGeneration
         desktopKind = HomeUiFormat.DesktopKind.Checking
         bindDesktop()
@@ -1692,8 +1703,9 @@ internal class LunetHomeView(
             post {
                 if (generation != statusGeneration || !isAttachedToWindow || activity.isFinishing || activity.isDestroyed) return@post
                 gameSetup = status?.second
-                this.lastDesktopProbe = probe
-                desktopKind = HomeUiFormat.classify(probe, steamReady = GuestSessionType.STEAM in readyTypes,
+                val checked = if (status == null) probe.copy(routeFailed = true) else probe
+                lastDesktopProbe = checked
+                desktopKind = HomeUiFormat.classify(checked, steamReady = GuestSessionType.STEAM in readyTypes,
                     needsDriver = gameSetup?.needsDriver == true)
                 bindDesktop()
                 reloadSteam()

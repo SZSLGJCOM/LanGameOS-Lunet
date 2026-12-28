@@ -8,6 +8,14 @@ import java.time.format.DateTimeFormatter
 internal object HomeUiFormat {
     enum class DesktopKind { Checking, Ready, NeedComponents, Unsupported }
 
+    enum class SteamAction { Open, InstallDriver, Retry, Stream }
+
+    fun steamAction(kind: DesktopKind, needsDriver: Boolean, checkFailed: Boolean): SteamAction = when {
+        kind == DesktopKind.Unsupported -> if (checkFailed) SteamAction.Retry else SteamAction.Stream
+        kind == DesktopKind.NeedComponents && needsDriver -> SteamAction.InstallDriver
+        else -> SteamAction.Open
+    }
+
     fun lastLaunch(epochMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (epochMs <= 0L) return null
         val launch = Instant.ofEpochMilli(epochMs).atZone(zone)

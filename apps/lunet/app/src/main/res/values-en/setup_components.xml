@@ -48,8 +48,8 @@
     <string name="setup_in_package">Bundled</string>
     <string name="setup_can_resume">Resumable</string>
     <string name="setup_unpin_requirement">Unpin before installing or switching to another version</string>
-    <string name="setup_source">Installation source</string>
-    <string name="setup_change_config_desc">Review the new catalog and sources before confirming. Installed files will be kept</string>
+    <string name="setup_source">Manual setup</string>
+    <string name="setup_change_config_desc">Import another configuration from a file and keep installed components</string>
     <string name="setup_storage">Storage</string>
     <string name="setup_usage">Total %1$s. Packages %2$s, unpacked files %3$s, partial downloads %4$s, Wine prefixes %5$s.</string>
     <string name="setup_reset_prefix">Reset shared Wine prefix for %1$s</string>

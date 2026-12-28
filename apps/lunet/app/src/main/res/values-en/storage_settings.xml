@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="storage_settings_updates">Update sources and version history</string>
+    <string name="storage_settings_updates">Update settings and version history</string>
     <string name="storage_settings_updates_reason">Keeps offline folder access and verified versions to prevent use of outdated catalogs</string>
     <string name="storage_settings_power">Original handheld performance mode</string>
     <string name="storage_settings_power_reason">Needed to restore the original system performance and fan settings</string>

@@ -5,6 +5,9 @@
     <string name="home_gamepad_connected">手柄已连接</string>
     <string name="home_desktop_checking">正在检查运行环境…</string>
     <string name="home_desktop_ready">已安装，可以启动</string>
+    <string name="home_install_driver">安装驱动并打开 Steam</string>
+    <string name="home_driver_play">安装驱动并开始游戏</string>
+    <string name="home_driver_intro">将自动匹配这台设备的驱动，首次安装建议使用 Wi-Fi。</string>
     <string name="home_desktop_need_components">首次启动时自动准备运行环境</string>
     <string name="home_desktop_unsupported">这台设备暂时不能在本地运行 Steam</string>
     <string name="home_last_launch_prefix">上次启动：</string>
@@ -22,9 +25,9 @@
     <string name="home_desktop_unsupported_paired">这台设备现在不能在本地运行 Steam，可改用已选的电脑串流</string>
     <string name="home_desktop_unsupported_none">这台设备现在不能在本地运行 Steam</string>
     <string name="home_desktop_unsupported_check_incomplete">还没有完成本地运行检查</string>
-    <string name="home_unsupported_body_paired">本机未检测到可用的图形驱动。可以用已配对的电脑串流游戏。</string>
-    <string name="home_unsupported_body_none">本机未检测到可用的图形驱动。可以先配对电脑，再串流游戏。</string>
-    <string name="home_unsupported_body_check_failed">未能完成本机运行检查。请稍后重试，或使用电脑串流。</string>
+    <string name="home_unsupported_body_paired">可用已配对的电脑串流 Steam 游戏。</string>
+    <string name="home_unsupported_body_none">这台设备暂不支持本地运行。配对电脑后即可串流游戏。</string>
+    <string name="home_unsupported_body_check_failed">检查未完成，请重试。</string>
     <string name="home_launch_failed_title">无法启动</string>
     <string name="home_stream_title">电脑串流</string>
     <string name="home_stream_no_host">尚未选择电脑</string>
