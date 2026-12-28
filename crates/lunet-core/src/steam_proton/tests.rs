@@ -25,6 +25,28 @@ fn fixture() -> (Temp, Store, CompatPaths) {
 }
 
 #[test]
+fn mobile_recommendation_requires_an_installed_windows_title() {
+    let (dir, store, _) = fixture();
+    let steam = dir.path().join("steam");
+    let apps = steam.join("steamapps");
+    let game = apps.join("common/TinyGame");
+    let route = || handle(&store, steam.to_str().unwrap(), Some("42"), "recommend", || Ok(None), || GpuTier::Other).unwrap();
+    fs::create_dir_all(&game).unwrap();
+    fs::write(apps.join("appmanifest_42.acf"),
+        r#""AppState" { "appid" "42" "StateFlags" "4" "installdir" "TinyGame" }"#).unwrap();
+    fs::write(game.join("TinyGame.exe"), b"not a PE").unwrap();
+    assert!(route()["tool"].is_null());
+    let mut header = [0u8; 128];
+    header[..2].copy_from_slice(b"MZ");
+    header[0x3c] = 64;
+    header[64..70].copy_from_slice(b"PE\0\0\x64\x86");
+    fs::write(game.join("TinyGame.exe"), header).unwrap();
+    assert_eq!(route()["tool"], mobile::TOOL);
+    fs::write(game.join("TinyGame"), b"\x7fELF").unwrap();
+    assert!(route()["tool"].is_null());
+}
+
+#[test]
 fn recommendations_and_manual_rollback_are_per_game() {
     let (_dir, _, paths) = fixture();
     let original = fs::read(&paths.config).unwrap();
@@ -193,7 +215,7 @@ fn bridge_checks_steam_root_session_and_tool_before_writing() {
 }
 
 #[test]
-fn mobile_is_independent_of_valve_depots_and_never_overwrites_a_steam_choice() {
+fn mobile_needs_only_the_steam_bridge_and_preserves_the_players_choice() {
     let (dir, store, paths) = fixture();
     let steam = dir.path().join("steam");
     let call = |mode: &str| {
@@ -202,7 +224,7 @@ fn mobile_is_independent_of_valve_depots_and_never_overwrites_a_steam_choice() {
     let original = fs::read(&paths.config).unwrap();
     let route = call("mobile-route").unwrap();
     assert_eq!(route["mapping"], "missing");
-    assert_eq!(route["missing"], json!([]));
+    assert_eq!(route["missing"], json!([4628740]));
     assert_eq!(route["installed"], false);
     assert_eq!(route["setup"], false);
     assert!(call("mobile-auto").is_err());
@@ -284,6 +306,7 @@ fn install_mobile_component_and_reject_a_modified_dll() {
     assert_eq!(call("mobile-route").unwrap()["installed"], true);
     assert_eq!(call("mobile-auto").unwrap()["selected"], true);
     assert_eq!(launch_tool(dir.path(), &steam, 42), Some(mobile::TOOL));
+    assert_eq!(call("dependencies").unwrap()["missing"], json!([4628740]));
     assert_eq!(call("restore").unwrap()["restored"], true);
     assert_eq!(fs::read(&paths.config).unwrap(), original);
     let root = steam.join("compatibilitytools.d").join(mobile::TOOL);

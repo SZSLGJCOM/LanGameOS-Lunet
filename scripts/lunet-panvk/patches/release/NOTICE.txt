@@ -1,0 +1,109 @@
+PanVK release patch and viewport implementation
+
+0001-rebase-csf-and-jm.patch
+
+This MIT patch adapts ten hunks from seven kbase patches to the selected
+Mesa configuration, and removes the JM dependency on pan_trace_gate.h.
+The excluded header and the upstream vp_runs.cl are not in this patch.
+The kbase patch author is abhay-byte. The upstream notice identifies
+its Mesa patches as changes under the respective Mesa licenses. The
+following paths are relative to this pinned repository:
+
+https://github.com/zenithblue-oss/panvk-kbase-android/tree/cf70e02b918e1864cbcd746a7fefa57b96c673ce
+https://github.com/zenithblue-oss/panvk-kbase-android/blob/cf70e02b918e1864cbcd746a7fefa57b96c673ce/NOTICE.md
+
+patches/csf-v11/075-export-kbase-sync-file-fences-through-a-kcpu-queue.patch
+patches/csf-v11/102-renew-the-kbase-tiler-heap-without-a-graphics-drain.patch
+patches/csf-v11/105-reset-the-cs-trace-buffers-before-each-kbase-submit.patch
+patches/csf-v11/107-keep-up-to-three-retired-kbase-tiler-heaps-in-flight.patch
+patches/csf-v11/150-decode-bc-through-a-fragment-pass-into-a-compact-tiled-shadow.patch
+patches/csf-v11/200-speed-up-the-bc-lowmem-transcoder-and-add-bc-timing.patch
+patches/jm-v9/002-panvk-v9-valhall-jm-backend.patch
+
+The jm-v9/002 header also credits the earlier JM port:
+https://github.com/FristOneRR-Admin/FristOneRR-Panvk-Source/tree/efd07ba
+
+Mesa commit 5a07217f034b3e50d8c7c7794f97a2df1742613b
+https://gitlab.freedesktop.org/mesa/mesa/-/tree/5a07217f034b3e50d8c7c7794f97a2df1742613b
+https://gitlab.freedesktop.org/mesa/mesa/-/blob/5a07217f034b3e50d8c7c7794f97a2df1742613b/licenses/MIT
+
+The affected Mesa files carry SPDX-License-Identifier: MIT.
+
+src/panfrost/vulkan/csf/panvk_queue.h
+Copyright © 2021 Collabora Ltd.
+
+src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+Copyright © 2024 Collabora Ltd.
+Copyright © 2026 NXP
+
+src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+Copyright © 2021 Collabora Ltd.
+Derived from tu_cmd_buffer.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+Copyright © 2024 Collabora Ltd.
+Copyright © 2026 NXP
+Derived from tu_cmd_buffer.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+Copyright © 2021 Collabora Ltd.
+Derived from tu_device.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/panvk_instance.c
+Copyright © 2021 Collabora Ltd.
+Copyright © 2026 NXP
+Derived from tu_device.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/panvk_instance.h
+Copyright © 2021 Collabora Ltd.
+
+src/panfrost/vulkan/panvk_physical_device.c
+Copyright © 2021 Collabora Ltd.
+Copyright © 2026 Google LLC
+Copyright © 2026 Arm Ltd.
+Derived from tu_device.c which is:
+Copyright © 2016 Red Hat.
+Copyright © 2016 Bas Nieuwenhuizen
+Copyright © 2015 Intel Corporation
+
+src/panfrost/vulkan/panvk_physical_device.h
+Copyright © 2021 Collabora Ltd.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+vp_runs.cl
+
+Copyright © 2026 Lunet authors and contributors.
+SPDX-License-Identifier: LicenseRef-Lunet-Source-Available-1.0
+The Lunet implementation in this directory is covered by LICENSE in the
+Lunet repository. It does not change the license of any Mesa file.

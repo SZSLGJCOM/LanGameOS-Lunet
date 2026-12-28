@@ -1,0 +1,193 @@
+Subject: [PATCH] PanVK: rebase CSF and JM without optional queue waits and tracing
+
+SPDX-License-Identifier: MIT
+Source and author notices for these existing Mesa changes are in NOTICE.txt.
+
+diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+--- a/src/panfrost/vulkan/csf/panvk_queue.h
++++ b/src/panfrost/vulkan/csf/panvk_queue.h
+@@ -142,17 +142,22 @@
+    } kbase_seqnos;
+    uint32_t kbase_tiler_submit_count;
+    uint64_t kbase_tiler_work_count;
+-   /* Tiler heap context retired by the last heap renewal.  The firmware CS
+-    * HEAP_SET registers keep pointing at the old context until each graphics
+-    * subqueue executes its next ring entry, so the context is only
+-    * destroyed once both graphics subqueues have provably re-armed HEAP_SET
+-    * (their emitted-job counts passed the values recorded at retirement and
+-    * the pre-renewal drain completed).  ctx == 0 means the slot is empty. */
++   /* Which of the PANVK_KBASE_HEAP_SLOTS TILER_HEAP descriptor slots the
++    * current heap uses. */
++   uint32_t kbase_heap_slot;
++   /* Tiler heap contexts retired by heap renewals, oldest first.  Ring
++    * entries emitted before a renewal keep using the retired heap (their
++    * HEAP_SET and TILER_HEAP descriptor slot), so it is only destroyed once
++    * both graphics subqueues have completed a ring entry emitted after the
++    * retirement.  Several can be in flight so renewal never has to wait for
++    * the GPU to catch up; each holds one descriptor slot. */
++#define PANVK_KBASE_HEAP_SLOTS 4
+    struct {
+       uint64_t ctx;
+       uint64_t vt_jobs;
+       uint64_t frag_jobs;
+-   } kbase_retired_heap;
++   } kbase_retired_heaps[PANVK_KBASE_HEAP_SLOTS - 1];
++   uint32_t kbase_retired_heap_count;
+    /* Heap context pre-created on a worker thread for the next renewal:
+     * KBASE_IOCTL_CS_TILER_HEAP_INIT commits and zeroes the initial chunks,
+     * which took ~7 ms per renewal on the submitting thread. */
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -3009,6 +3009,35 @@
+    }
+ }
+ 
++/* If we're tracing, reset the desc ringbufs and the CS tracebufs before each
++ * submission (tracing forces synchronous submits, so nothing is in flight).
++ * Without the reset on kbase, every submit re-decoded all earlier traces:
++ * one PanProbe test wrote a 700 MB log with PANVK_DEBUG=trace. */
++static void
++reset_trace_bufs(struct panvk_gpu_queue *queue)
++{
++   if (!PANVK_DEBUG(TRACE))
++      return;
++
++   for (uint32_t i = 0; i < ARRAY_SIZE(queue->subqueues); i++) {
++      panvk_priv_mem_rmw(queue->subqueues[i].context, 0,
++                         struct panvk_cs_subqueue_context, ctx) {
++         if (ctx->render.desc_ringbuf.ptr) {
++            ctx->render.desc_ringbuf.ptr = queue->render_desc_ringbuf.addr.dev;
++            ctx->render.desc_ringbuf.pos = 0;
++         }
++
++         if (ctx->debug.tracebuf.cs)
++            ctx->debug.tracebuf.cs = queue->subqueues[i].tracebuf.addr.dev;
++      }
++#ifdef HAVE_PAN_KMOD_KBASE
++      if (gpu_queue_uses_kbase(to_panvk_device(queue->vk.base.device)))
++         kbase_clean_priv_mem(queue->subqueues[i].context, 0,
++                              sizeof(struct panvk_cs_subqueue_context));
++#endif
++   }
++}
++
+ #ifdef HAVE_PAN_KMOD_KBASE
+ static VkResult
+ kbase_wait_sync_targets(
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+@@ -9,7 +9,6 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
+-#include "../../lib/pan_trace_gate.h"
+ #include "genxml/gen_macros.h"
+ 
+ #include "panvk_buffer.h"
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -12,7 +12,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
+-#include "../../lib/pan_trace_gate.h"
++#define PANVK_TRACE_PRINTF(...) ((void)0)
+ #include "genxml/gen_macros.h"
+ 
+ #include "panvk_buffer.h"
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -9,7 +9,6 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
+-#include "../../lib/pan_trace_gate.h"
+ #include "genxml/gen_macros.h"
+ 
+ #include "decode.h"
+diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
+--- a/src/panfrost/vulkan/panvk_instance.c
++++ b/src/panfrost/vulkan/panvk_instance.c
+@@ -64,6 +64,9 @@
+    {"gpu_prerast", PANVK_DEBUG_GPU_PRERAST},
+    {"no_bc_emul", PANVK_DEBUG_NO_BC_EMUL},
+    {"no_gs", PANVK_DEBUG_NO_GS},
++   {"bc_compute", PANVK_DEBUG_BC_COMPUTE},
++   {"bc_wide", PANVK_DEBUG_BC_WIDE},
++   {"bc_timing", PANVK_DEBUG_BC_TIMING},
+    {NULL, 0},
+ };
+ 
+diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
+--- a/src/panfrost/vulkan/panvk_instance.h
++++ b/src/panfrost/vulkan/panvk_instance.h
+@@ -39,6 +39,9 @@
+    PANVK_DEBUG_GPU_PRERAST = 1 << 21,
+    PANVK_DEBUG_NO_BC_EMUL = 1 << 22,
+    PANVK_DEBUG_NO_GS = 1 << 23,
++   PANVK_DEBUG_BC_COMPUTE = 1 << 26,
++   PANVK_DEBUG_BC_WIDE = 1 << 27,
++   PANVK_DEBUG_BC_TIMING = 1 << 29,
+ };
+ 
+ extern uint64_t panvk_debug;
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -751,6 +751,36 @@
+    ks->state = KBASE_CPU_SYNC_PENDING;
+    u_cnd_monotonic_broadcast(&ks->cond);
+    mtx_unlock(&ks->mutex);
++}
++
++int
++panvk_kbase_sync_gpu_wait_targets(
++   struct vk_sync *sync, uint64_t out[PANVK_KBASE_SYNC_TARGET_COUNT])
++{
++   if (sync->type->wait_many != kbase_cpu_sync_wait_many)
++      return 0;
++
++   struct kbase_cpu_sync *ks = container_of(sync, struct kbase_cpu_sync, sync);
++   int ret = 0;
++
++   mtx_lock(&ks->mutex);
++   if (ks->state == KBASE_CPU_SYNC_SIGNALED) {
++      ret = 1;
++   } else if (ks->state == KBASE_CPU_SYNC_PENDING ||
++              ks->state == KBASE_CPU_SYNC_WAITING) {
++      bool any = false;
++      bool has_addrs = false;
++      for (unsigned i = 0; i < PANVK_KBASE_SYNC_TARGET_COUNT; i++) {
++         any |= ks->targets[i] != 0;
++         has_addrs |= ks->target_addrs[i] != 0;
++      }
++      if (any && !has_addrs) {
++         memcpy(out, ks->targets, sizeof(ks->targets));
++         ret = 2;
++      }
++   }
++   mtx_unlock(&ks->mutex);
++   return ret;
+ }
+ 
+ static VkResult
+diff --git a/src/panfrost/vulkan/panvk_physical_device.h b/src/panfrost/vulkan/panvk_physical_device.h
+--- a/src/panfrost/vulkan/panvk_physical_device.h
++++ b/src/panfrost/vulkan/panvk_physical_device.h
+@@ -114,7 +114,11 @@
+ 
+ void panvk_kbase_sync_set_pending(
+    struct vk_sync *sync, void *data, panvk_kbase_sync_wait_func wait,
+-   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT]);
++   const uint64_t targets[PANVK_KBASE_SYNC_TARGET_COUNT],
++   const uint64_t target_addrs[PANVK_KBASE_SYNC_TARGET_COUNT]);
++
++int panvk_kbase_sync_gpu_wait_targets(
++   struct vk_sync *sync, uint64_t out[PANVK_KBASE_SYNC_TARGET_COUNT]);
+ #endif
+ 
+ void panvk_physical_device_finish(struct panvk_physical_device *device);

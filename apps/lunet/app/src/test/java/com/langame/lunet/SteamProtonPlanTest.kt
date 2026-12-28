@@ -21,8 +21,8 @@ class SteamProtonPlanTest {
         assertThrows(IllegalStateException::class.java) { direct.approvedTools(direct.missing, setup = true) }
     }
 
-    @Test fun onlyReviewedGamesAndOptInsUseProton() {
-        val tool = SteamProtonPlan.TOOL
+    @Test fun automaticModeRecognizesOnlyKnownToolIds() {
+        val tool = SteamProtonTool.Mobile.id
         assertTrue(SteamProtonPlan.recommended(SteamProtonMode.Auto, tool))
         assertFalse(SteamProtonPlan.recommended(SteamProtonMode.Auto, null))
         assertFalse(SteamProtonPlan.recommended(SteamProtonMode.Auto, "wine"))

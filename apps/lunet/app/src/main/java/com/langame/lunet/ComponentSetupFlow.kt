@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
@@ -13,6 +14,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import org.json.JSONObject
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One active install. Each entry rechecks its own Rust plan before continuing to a game. */
 internal object ComponentSetupFlow {
@@ -22,9 +24,16 @@ internal object ComponentSetupFlow {
     private var active: Install? = null
     fun installing(): Boolean = active != null
 
-    private data class Target(val type: GuestSessionType, val game: GameRuntime? = null) {
-        fun plan(status: JSONObject): SetupPlan = if (game != null) GameRuntimeSetup.read(status).plan(game)
-            else RuntimeProfile.read(status, HomeReadiness.profileName(type)).plan(status.optBoolean("catalogConfigured"))
+    private data class Target(
+        val type: GuestSessionType,
+        val game: GameRuntime? = null,
+        val tool: SteamProtonTool? = null,
+    ) {
+        fun plan(status: JSONObject): SetupPlan = when {
+            tool != null -> steamToolPlan(status, tool)
+            game != null -> GameRuntimeSetup.read(status).plan(game)
+            else -> RuntimeProfile.read(status, HomeReadiness.profileName(type)).plan(status.optBoolean("catalogConfigured"))
+        }
 
         fun blocked(blocks: List<SetupBlock>): String = if (game != null) ComponentSetupText.gameBlocked(blocks)
             else ComponentSetupText.blocked(blocks)
@@ -62,14 +71,31 @@ internal object ComponentSetupFlow {
     fun prepareGame(activity: Activity, game: GameRuntime, onReady: () -> Unit) =
         show(activity, Target(game.type, game), onReady)
 
+    fun prepareTool(activity: Activity, tool: SteamProtonTool, onReady: () -> Unit) =
+        show(activity, Target(GuestSessionType.STEAM, GameRuntime.SteamClient, tool), onReady)
+
     private fun show(activity: Activity, target: Target, onReady: (() -> Unit)?, detailsIfNothingToInstall: Boolean = false) {
         active?.let { join(activity, it, target, onReady); return }
         val checking = LunetSheet(activity, ComponentSetupText.title).text(ComponentSetupText.checking).show()
         val app = activity.applicationContext
+        val dismissed = AtomicBoolean()
+        checking.setOnDismissListener { dismissed.set(true) }
         ComponentManager.submit({
             ComponentManager.recover(app)
-            val current = target.plan(ComponentManager.status(app))
-            Triple(current, freeBytes(app), current == SetupPlan.NoCatalog && DefaultSetupSource.autoPreviewAvailable(app))
+            var status = ComponentManager.status(app)
+            var current = target.plan(status)
+            if (target.game != null && current.needsCatalog() && DefaultSetupSource.hasReleaseDescriptor(app)) {
+                val config = UpdateSources.config(app)
+                if (config != null && UpdateRepository(app, config, dismissed::get).prepareGameCatalog(status)) {
+                    status = ComponentManager.status(app)
+                    current = target.plan(status)
+                }
+            }
+            val free = freeBytes(app)
+            val automatic = target.game != null && current is SetupPlan.Install &&
+                current.canStart(free, status.optString("signature") == "verified",
+                    app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false)
+            Triple(current, free, automatic)
         }) { result ->
             main.post {
                 if (!checking.isShowing) return@post
@@ -77,8 +103,10 @@ internal object ComponentSetupFlow {
                 if (activity.isFinishing || activity.isDestroyed) return@post
                 active?.let { join(activity, it, target, onReady); return@post }
                 result.fold(
-                    onSuccess = { (plan, free, autoPreview) ->
-                        if (autoPreview) {
+                    onSuccess = { (plan, free, automatic) ->
+                        if (automatic && plan is SetupPlan.Install) {
+                            start(activity, target, plan.items, onReady)
+                        } else if (plan == SetupPlan.NoCatalog && DefaultSetupSource.autoPreviewAvailable(app)) {
                             ComponentSetupImportFragment.offerDefault(activity, target.type) {
                                 show(activity, target, onReady, detailsIfNothingToInstall)
                             }
@@ -104,7 +132,7 @@ internal object ComponentSetupFlow {
             is SetupPlan.Blocked -> failure(activity, target, onReady, ComponentSetupText.unavailableTitle, target.blocked(plan.blocks), SetupOfferCase.TerminalInstallFailure)
             // Optional components a previous (interrupted) run already started stay in the download.
             is SetupPlan.Install ->
-                confirm(activity, target, plan, if (target.game == null) plan.startedOptional else plan.recommended(free), free, onReady)
+                confirm(activity, target, plan, if (target.game == null) plan.startedOptional else emptySet(), free, onReady)
         }
     }
 

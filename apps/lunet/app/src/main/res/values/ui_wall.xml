@@ -33,7 +33,7 @@
     <string name="library_wall_hint">Y 游戏库 · L1/R1 切换</string>
     <string name="library_back_to">返回%1$s</string>
     <string name="library_back_hint">\u0020· B 返回</string>
-    <string name="library_steam_launch">通过 Steam 启动</string>
+    <string name="library_steam_direct">直接运行 Windows 程序</string>
     <string name="library_lan">局域网联机</string>
     <string name="library_saves">存档</string>
     <string name="library_manage_downloads">下载与管理</string>

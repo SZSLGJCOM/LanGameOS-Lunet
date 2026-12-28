@@ -78,6 +78,7 @@ private fun checkEdits(test: Instrumentation) = test.onMainChecked("Guest IME ed
     check(before() == "a" && edits() == listOf(backspace, backspace, GuestImeOp.Commit(1, 1, "a")))
     anchor.backspace()
     check(before().isEmpty() && edits().last() == backspace)
+    checkLoginEdits(test)
     val count = edits().size
     anchor.keyboardVisibilityChanged(false)
     anchor.backspace()
@@ -87,6 +88,78 @@ private fun checkEdits(test: Instrumentation) = test.onMainChecked("Guest IME ed
     check(!input.deleteSurroundingText(1, 0) && !input.performEditorAction(EditorInfo.IME_ACTION_NONE))
     val stale = GuestImeAnchor(test.targetContext, { Long.MAX_VALUE }).engineeringInputConnection()
     check(!stale.deleteSurroundingText(1, 0) && !stale.performEditorAction(EditorInfo.IME_ACTION_NONE))
+}
+
+private fun checkLoginEdits(test: Instrumentation) {
+    val events = mutableListOf<GuestImeOp>()
+    val anchor = GuestImeAnchor(test.targetContext, { 1L }) { _, op -> events.add(op) }
+    anchor.setSensitiveInput(true)
+    anchor.keyboardVisibilityChanged(true)
+    val info = EditorInfo()
+    val ic = anchor.onCreateInputConnection(info)
+    check(info.inputType and EditorInfo.TYPE_MASK_VARIATION == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD)
+    check(info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
+    fun before() = ic.getTextBeforeCursor(64, 0).toString()
+    fun after() = ic.getTextAfterCursor(64, 0).toString()
+    fun accepted() = events.mapNotNull {
+        when (it) {
+            is GuestImeOp.Commit -> if (it.delivered) it.text else null
+            is GuestImeOp.Finish -> it.accepted.takeIf(String::isNotEmpty)
+            is GuestImeOp.EndBatch -> it.accepted.takeIf(String::isNotEmpty)
+            else -> null
+        }
+    }
+
+    check(ic.commitText("aA@22!!", 1) && before() == "•••••••")
+    anchor.setSensitiveInput(true)
+    check(ic.setSelection(4, 4) && before() == "••••" && after() == "•••")
+    if (Build.VERSION.SDK_INT >= 31) {
+        check(ic.getSurroundingText(64, 64, 0)?.text.toString() == "•••••••")
+    }
+    check(ic.deleteSurroundingText(1, 1))
+    check(events.last() == GuestImeOp.Delete(1, 1))
+    check(ic.setComposingText("xy🙂", 1) && before() == "•••••🔒")
+    check(ic.deleteSurroundingTextInCodePoints(1, 0))
+    check(events.last() == GuestImeOp.Preedit("xy"))
+    anchor.onGuestClick()
+    check(accepted() == listOf("aA@22!!", "xy"))
+    check(before().isEmpty() && after().isEmpty())
+
+    events.clear()
+    check(ic.beginBatchEdit() && ic.beginBatchEdit())
+    check(ic.setComposingText("next", 1) && ic.finishComposingText())
+    check(accepted().isEmpty())
+    anchor.onGuestClick()
+    check(accepted() == listOf("next"))
+    check(!ic.endBatchEdit() && ic.finishComposingText())
+    check(accepted() == listOf("next") && before().isEmpty())
+
+    if (Build.VERSION.SDK_INT >= 34) {
+        events.clear()
+        check(ic.replaceText(0, 0, "abc", 1, null) && before() == "•••")
+        check(!ic.replaceText(0, 1, "stale", 1, null))
+        check(ic.replaceText(1, 3, "d", 1, null) && before() == "••")
+        check(events.filterIsInstance<GuestImeOp.Delete>() == listOf(GuestImeOp.Delete(2, 0)))
+        check(ic.setComposingText("ef", 1) && ic.replaceText(2, 4, "@", 1, null))
+        check(accepted() == listOf("abc", "d", "@") && before() == "•••")
+        anchor.onGuestClick()
+    }
+
+    events.clear()
+    check(ic.commitText("a🙂", 0) && before().isEmpty() && after() == "•🔒")
+    check(events.last() == GuestImeOp.MoveCursor(-2))
+    check(ic.commitText("X", 2) && before() == "••" && after() == "🔒")
+    check(events.last() == GuestImeOp.MoveCursor(1))
+    check(ic.setComposingText("discard", 1))
+    anchor.setSensitiveInput(false)
+    val normal = EditorInfo()
+    val restored = anchor.onCreateInputConnection(normal)
+    check(normal.inputType and EditorInfo.TYPE_MASK_VARIATION == EditorInfo.TYPE_TEXT_VARIATION_NORMAL)
+    check(restored.getTextBeforeCursor(64, 0).isNullOrEmpty() && restored.getTextAfterCursor(64, 0).isNullOrEmpty())
+    check(accepted() == listOf("a🙂", "X"))
+    check(restored.commitText("ab", 0) && restored.commitText("X", 1))
+    check(restored.getTextBeforeCursor(64, 0).toString() == "X")
+    check(restored.getTextAfterCursor(64, 0).toString() == "ab")
 }
 
 /** A text field near the bottom of a live surface. The detector only sees sampled video pixels. */
@@ -164,7 +237,12 @@ internal fun verifyGuestIme(test: Instrumentation, mode: String): String {
             picture.drawTypingField(true)
             focus.clicked(.66f, .83f)
             val size = Triple(picture.width, picture.height, surfaceChanges)
-            check(anchor.showKeyboard())
+            if (mode == "true") {
+                anchor.setSensitiveInput(true)
+                anchor.onLoginTap()
+            } else {
+                check(anchor.showKeyboard())
+            }
             size
         }
         await("docked IME") { anchor.keyboardVisible && picture.scaleY > 1f }
@@ -175,7 +253,7 @@ internal fun verifyGuestIme(test: Instrumentation, mode: String): String {
             val buttons = controls()
             check(!chrome.toolbarVisible && buttons.size == 2)
             check(buttons.all { it.width >= activity.dp(48) && it.height >= activity.dp(48) })
-            val button = buttons.single { it.contentDescription == "退格" }
+            val button = buttons.single { it.contentDescription == uiText(R.string.session_backspace) }
             val xy = IntArray(2)
             button.getLocationOnScreen(xy)
             val now = SystemClock.uptimeMillis()
@@ -230,7 +308,7 @@ internal fun verifyGuestIme(test: Instrumentation, mode: String): String {
             check(Color.green(caret) > 200 && Color.blue(caret) > 200 && Color.red(caret) < 60)
         } finally { image.recycle() }
         test.onMainChecked("Close from the keyboard controls") {
-            check(!chrome.toolbarVisible && controls().single { it.contentDescription == "收起键盘" }.performClick())
+            check(!chrome.toolbarVisible && controls().single { it.contentDescription == uiText(R.string.session_hide_keyboard) }.performClick())
         }
         await("full picture restored") { !anchor.keyboardVisible && picture.scaleX == 1f && picture.scaleY == 1f }
         test.onMainChecked("Verify full-size surface") {

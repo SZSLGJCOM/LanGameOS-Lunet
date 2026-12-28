@@ -31,17 +31,19 @@ internal object WineLayer {
         active: Map<String, String?>,
         install: List<SetupItem>,
         blocked: List<SetupBlock>,
+        emulatorRequired: Boolean = true,
     ): WineLayerState {
+        val required = if (emulatorRequired) SLOTS else SLOTS - "x86Emulator"
         if (readiness == "unsupported") return WineLayerState.Unsupported
-        val present = SLOTS.mapNotNull { slot -> active[slot]?.takeIf(String::isNotEmpty)?.let { slot to it } }.toMap()
-        if (present.size == SLOTS.size) return WineLayerState.Ready(present)
+        val present = required.mapNotNull { slot -> active[slot]?.takeIf(String::isNotEmpty)?.let { slot to it } }.toMap()
+        if (present.size == required.size) return WineLayerState.Ready(present)
         if (!catalogConfigured) return WineLayerState.NoCatalog
-        val blocks = blocked.filter { it.slot in SLOTS && it.slot !in present }
-        val items = install.filter { it.slot in SLOTS && it.slot !in present }.sortedBy { SLOTS.indexOf(it.slot) }
+        val blocks = blocked.filter { it.slot in required && it.slot !in present }
+        val items = install.filter { it.slot in required && it.slot !in present }.sortedBy { required.indexOf(it.slot) }
         val covered = present.keys + items.map { it.slot }
         // Never install part of the layer when the rest cannot come.
-        if (blocks.isNotEmpty() || !covered.containsAll(SLOTS)) {
-            return WineLayerState.Blocked(blocks.ifEmpty { (SLOTS - covered).map { SetupBlock(it, "noCandidate") } })
+        if (blocks.isNotEmpty() || !covered.containsAll(required)) {
+            return WineLayerState.Blocked(blocks.ifEmpty { (required - covered).map { SetupBlock(it, "noCandidate") } })
         }
         return WineLayerState.Installable(items, present)
     }
@@ -63,7 +65,7 @@ internal object WineLayerText {
 
     fun status(state: WineLayerState): String = when (state) {
         is WineLayerState.Ready -> uiText(R.string.setup_wine_ready,
-            WineLayer.SLOTS.joinToString(uiText(R.string.update_list_separator)) { "${slot(it)} ${state.active[it]}" })
+            state.active.entries.joinToString(uiText(R.string.update_list_separator)) { (key, id) -> "${slot(key)} $id" })
         is WineLayerState.Installable -> uiText(R.string.setup_wine_missing,
             state.items.joinToString(uiText(R.string.update_list_separator)) { slot(it.slot) }, StoragePolicy.size(state.downloadBytes))
         is WineLayerState.Blocked -> uiText(R.string.setup_wine_blocked,

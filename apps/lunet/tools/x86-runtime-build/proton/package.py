@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from verify import TOOL, VERSION, MANIFEST, digest, verify_tree
+from verify import TOOL, WINE, VERSION, MANIFEST, digest, verify_tree
 
 HERE = Path(__file__).resolve().parent
 TRIPLET = "aarch64-linux-gnu"
@@ -71,13 +71,14 @@ def needed(objects):
     return set(re.findall(r"\(NEEDED\).*?\[([^\]]+)\]", text))
 
 
-def install_media(usr, files):
+def install_media(usr, files, direct):
     src = usr / "lib" / TRIPLET
-    out = files / "lib" / TRIPLET
+    unix = files / "lib/wine/aarch64-unix"
+    out = unix.parent / "media" if direct else files / "lib" / TRIPLET
+    plugin_dir = unix.parent if direct else out
     plugins = sorted((src / "gstreamer-1.0").glob("libgst*.so"))
     for plugin in plugins:
-        put(plugin, out / "gstreamer-1.0" / plugin.name, True)
-    unix = files / "lib/wine/aarch64-unix"
+        put(plugin, plugin_dir / "gstreamer-1.0" / plugin.name, True)
     # Resolve only the guest's missing codecs and the locally built media
     # stack. EGL, GL, Vulkan, GLib, libc and Wayland are provided by Lunet.
     pending = needed([*plugins, unix / "winegstreamer.so", unix / "winedmo.so"])
@@ -95,11 +96,13 @@ def install_media(usr, files):
         pending.update(needed([entry]))
 
 
-def install_mobile(stage, wine):
+def install_mobile(stage, wine, direct):
     for arch, ext in (("aarch64-unix", "so"), ("aarch64-windows", "dll")):
         for base in ("libarm64ecfex", "libwow64fex"):
             name = f"{base}.{ext}"
             put(stage / "fex" / arch / name, wine / arch / name, True)
+    if direct:
+        return  # The direct launcher selects DXVK and VKD3D from the component store.
     for arch, dx, vkd in (("aarch64-windows", "arm64x", "arm64x"),
                           ("i386-windows", "x32", "x86")):
         for module in ("dxgi", "d3d8", "d3d9", "d3d10core", "d3d11"):
@@ -157,19 +160,36 @@ def install_upstream(src, dst):
 ''')
 
 
-def install_notices(tmp, media, mobile, usr, dest):
-    for name in ("LICENSE.proton", "LICENSE", "dist.LICENSE", "icu/LICENSE",
-                 "lsteamclient/LICENSE", "fonts/noto/LICENSE"):
+def install_notices(tmp, media, mobile, usr, dest, direct):
+    for name in ("LICENSE", "NOTICE"):
+        put(HERE.parents[4] / name, dest / "Lunet" / name)
+    put(HERE / "DISTRIBUTION.md", dest / "DISTRIBUTION.md")
+    for name in ("LICENSE.proton", "LICENSE", "icu/LICENSE", "icu/README.md", "fonts/noto/LICENSE"):
         put(tmp / "proton" / name, dest / "Proton" / name)
-    put(tmp / "src/COPYING.LIB", dest / "Wine/COPYING.LIB")
+    for name in ("steam_helper/steam.c", "media/make_blank_ptna.c"):
+        source = (tmp / "proton" / name).read_text()
+        notice, end, _ = source.partition("*/")
+        if not end or "Redistribution and use" not in notice:
+            raise ValueError(f"missing Valve notice: {name}")
+        (dest / "Proton" / (Path(name).stem + ".LICENSE")).write_text(notice + end + "\n")
+    for name in ("AUTHORS", "LICENSE", "LICENSE.OLD", "COPYING.LIB"):
+        put(tmp / "src" / name, dest / "Wine" / name)
+    for notice in sorted((tmp / "src/libs").glob("*/*")):
+        if notice.name.startswith(("COPYING", "LICENSE", "AUTHORS")) and notice.is_file():
+            put(notice, dest / "Wine" / notice.relative_to(tmp / "src"))
     put(media / "ffmpeg/COPYING.LGPLv2.1", dest / "FFmpeg/COPYING.LGPLv2.1")
+    put(media / "ffmpeg/LICENSE.md", dest / "FFmpeg/LICENSE.md")
     for name in ("gstreamer", "gst-plugins-base", "gst-plugins-good", "gst-plugins-bad", "gst-libav"):
         put(media / "gst/subprojects" / name / "COPYING", dest / name / "COPYING")
-    for package in ("libvpx9", "libtheora0", "python3.12-minimal"):
+    packages = ["libvpx9", "libtheora0"]
+    if not direct:
+        packages.append("python3.12-minimal")
+    for package in packages:
         put(usr / "share/doc" / package / "copyright", dest / package / "copyright")
     for entry in sorted((mobile / "notices").rglob("*")):
-        if entry.is_file():
-            put(entry, dest / "mobile" / entry.relative_to(mobile / "notices"))
+        rel = entry.relative_to(mobile / "notices")
+        if entry.is_file() and (not direct or rel.parts[0] in {"fex", "llvm-mingw"}):
+            put(entry, dest / "mobile" / rel)
     # Component manifest includes all source and patch pins, without host paths.
     put(mobile / "manifest.json", dest / "mobile-manifest.json")
     # Paths in the build record are relative to the recipe or its patches/
@@ -184,7 +204,7 @@ def install_notices(tmp, media, mobile, usr, dest):
         inputs[path] = sha
     for path in ("build.sh", "proton/build.sh", "proton/launcher.patch", "proton/launcher.sh",
                  "proton/lunet_bootstrap.py", "proton/package.py", "proton/package.sh",
-                 "proton/verify.py", "tools/proton-prefix.py"):
+                 "proton/verify.py", "proton/DISTRIBUTION.md", "tools/proton-prefix.py"):
         inputs[path] = digest(HERE.parent / path)
     (dest / "proton-inputs.sha256").write_text("".join(f"{inputs[p]}  {p}\n" for p in sorted(inputs)))
     for lock in ("sources.lock", "debs.lock"):
@@ -192,28 +212,33 @@ def install_notices(tmp, media, mobile, usr, dest):
         put(HERE.parent / lock, dest / ("sdk-" + lock))
 
 
-def assemble(root, mobile, dst):
+def assemble(root, mobile, dst, tool):
     tmp = Path((root / "wine/current").read_text().strip())
     media = Path((root / "media/current").read_text().strip())
     # A shared SDK root may be a symlink. Check every library against the
     # same physical tree that check_media hashed, including its subdirectories.
     usr = (root / "sysroot").resolve(strict=True) / "usr"
     dst.mkdir()
-    install_wine(tmp / "install/opt/lunet-proton", dst / "files")
-    install_python(usr, dst / "files/python")
-    install_media(usr, dst / "files")
-    install_mobile(mobile / "stage", dst / "files/lib/wine")
-    install_upstream(tmp / "proton", dst)
-    install_notices(tmp, media, mobile, usr, dst / "notices")
+    direct = tool == WINE
+    files = dst if direct else dst / "files"
+    install_wine(tmp / "install/opt/lunet-proton", files)
+    install_media(usr, files, direct)
+    install_mobile(mobile / "stage", files / "lib/wine", direct)
+    if not direct:
+        install_python(usr, files / "python")
+        install_upstream(tmp / "proton", dst)
+    install_notices(tmp, media, mobile, usr, dst / "notices", direct)
     records = []
     for path in sorted(dst.rglob("*")):
         if path.is_file():
             records.append([path.relative_to(dst).as_posix(), path.stat().st_size,
                             bool(path.stat().st_mode & 0o100), digest(path)])
-    manifest = {"schema": 1, "id": TOOL, "version": VERSION, "files": sorted(records)}
+    manifest = {"schema": 1, "id": tool, "version": VERSION, "files": sorted(records)}
     (dst / MANIFEST).write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
-    verify_tree(dst)
+    verify_tree(dst, tool)
 
 
 if __name__ == "__main__":
-    assemble(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    root, mobile, dest = (Path(arg).resolve() for arg in sys.argv[1:])
+    for tool in (TOOL, WINE):
+        assemble(root, mobile, dest / tool, tool)

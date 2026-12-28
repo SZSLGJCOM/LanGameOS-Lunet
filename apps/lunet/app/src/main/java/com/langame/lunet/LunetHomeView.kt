@@ -853,7 +853,7 @@ internal class LunetHomeView(
     private fun play(card: WallCard) {
         if (busy) return
         card.arcade?.let { launchArcade(it); return }
-        card.steam?.let { startSteam(it, direct = true) }
+        card.steam?.let { startSteam(it, direct = false) }
         card.row?.let { row ->
             if (!card.launchable && LocalExePick.offersChoice(row)) titleActions.pickProgram(row)
             else launchTitle(row)
@@ -911,7 +911,7 @@ internal class LunetHomeView(
                 if (activity is MainActivity) activity.streamSteamGame(game.appId, game.title)
             }
             if (localUnsupported) return@let
-            tool("client", uiText(R.string.library_steam_launch), R.drawable.ic_collection, clientReady) { startSteam(game, direct = false) }
+            tool("direct", uiText(R.string.library_steam_direct), R.drawable.ic_play, clientReady) { startSteam(game, direct = true) }
             if (SteamClientAction.validAppId(game.appId)) {
                 tool("steam-input", "Steam Input", R.drawable.ic_input_pad, clientReady) {
                     showSteamInput(activity, game) { action ->
@@ -974,7 +974,7 @@ internal class LunetHomeView(
 
     private fun openSteamSettings(game: SteamGame) {
         GameSettingsSheet(activity, HomeReadiness.profileName(GuestSessionType.STEAM),
-            game.appId, game.title, steamDir = game.steamDir) { startSteam(game, direct = true) }.show()
+            game.appId, game.title, steamDir = game.steamDir) { startSteam(game, direct = false) }.show()
     }
 
     private fun steamEntry(empty: Boolean): View {
@@ -1713,12 +1713,15 @@ internal class LunetHomeView(
         if (game?.installed == false) {
             if (localUnsupported) return showLocalUnavailable()
             LunetSheet(activity, game.title).text(HomeUiText.titleInstallIncomplete)
-                .action(HomeUiText.openSteamInstall) { enterSteamBigPicture() }.show()
+                .action(HomeUiText.openSteamInstall) {
+                    if (SteamClientAction.validAppId(game.appId)) {
+                        startSteam(null, false, SteamClientAction.Install(game.appId), game.steamDir)
+                    } else enterSteamBigPicture()
+                }.show()
             return
         }
         artwork.prefetch.launch()
-        val proton = game != null && SteamProton.useClient(activity, game.appId)
-        val useDirect = direct && game != null && !proton
+        val useDirect = direct && game != null
         val dispatch: (List<String>) -> Unit = { tools ->
             SaveSyncSheet.beforeLaunch(activity, game?.appId) {
                 homeLaunch.dispatch {
@@ -1736,7 +1739,7 @@ internal class LunetHomeView(
             }
         }
         val start: () -> Unit = {
-            if (proton) SteamProton.launch(activity, game, ::enterSteamBigPicture, dispatch)
+            if (game != null && !useDirect) SteamProton.launch(activity, game, ::enterSteamBigPicture, dispatch)
             else dispatch(emptyList())
         }
         if (action != null && desktopKind == HomeUiFormat.DesktopKind.Ready && sessionLive()) {

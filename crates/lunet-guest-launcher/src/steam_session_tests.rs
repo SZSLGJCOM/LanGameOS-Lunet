@@ -282,7 +282,7 @@ fn launcher_script_matches_the_profile() {
     assert!(sh.contains(r#": > "$STDERR_FULL""#));
     assert!(sh.contains("steam_no_stderr_full"));
     // The ARM64 client loads vgui2 from bin/ and launches the browser through taskset.
-    assert!(sh.contains(r#"ln -sfn ../steamrtarm64/vgui2_s.so "$S/bin/vgui2_s.so""#));
+    assert!(sh.contains(r#"lunet_steam_link "$S/bin/vgui2_s.so" ../steamrtarm64/vgui2_s.so"#));
     assert!(sh.contains("steam_no_vgui2_bin_link"));
     assert!(sh.contains("steam_no_taskset_ensure"));
     assert!(sh.contains("cp -a /var/lib/lunet/bin/taskset /usr/bin/taskset"));
@@ -309,21 +309,15 @@ fn launcher_script_matches_the_profile() {
 }
 
 #[test]
-fn launcher_links_sdkarm64_before_the_client() {
-    // Steam runs games via $HOME/.steam/sdkarm64/steam-launch-wrapper (it lives in linuxarm64).
+fn launcher_checks_client_links_on_each_attempt() {
     let sh = LAUNCHER_SCRIPT;
-    let def = sh.find("lunet_steam_sdk_link() {").expect("link function");
-    let call = sh.find("\nlunet_steam_sdk_link\n").expect("link call");
-    let client = sh.find("$S/steamrtarm64/steam -no-cef-sandbox").expect("client start");
-    assert!(def < call && call < client);
-    let body = &sh[def..call];
-    assert!(body.contains(r#"link="$HOME/.steam/sdkarm64" target="$S/linuxarm64""#));
-    // Missing target: log and skip; real file or directory: never replaced; same link: kept.
-    assert!(body.contains(r#"[ ! -d "$target" ]"#) && body.contains("sdkarm64 skip"));
-    assert!(body.contains(r#"elif [ -e "$link" ]"#) && body.contains("sdkarm64 kept"));
-    assert!(body.contains(r#"[ "$(readlink "$link")" = "$target" ] && return 0"#));
-    assert!(body.contains(r#"ln -sfn "$target" "$link""#));
+    let loop_start = sh.find("for ((i=1; i<=attempt_limit; i++)); do").unwrap();
+    let client = sh.find("$S/steamrtarm64/steam -no-cef-sandbox").unwrap();
+    assert!(sh[loop_start..client].contains("\n  lunet_steam_client_links\n"));
+    assert!(sh.contains(r#"lunet_steam_link "$HOME/.steam/sdkarm64" "$S/linuxarm64""#));
+    assert!(sh.contains(r#"export PATH="$PATH:$S/steamrtarm64/pv-runtime/steam-runtime-steamrt/bin""#));
 }
+
 #[test]
 fn proot_spec_runs_the_launcher_with_preload_flags_and_dns() {
     let dirs = SessionDirs {
@@ -976,6 +970,75 @@ launch steam://open/downloads
 }
 
 #[test]
+fn launcher_allows_one_completed_update_restart_beyond_verify_retries() {
+    // Run the real handoff checks and client loop without starting the display or URI watcher.
+    let script = LAUNCHER_SCRIPT;
+    let checks = script.find("HANDOFF_OPT_OUT=").unwrap()..script.find("OPEN_URI=").unwrap();
+    let launch = script.find("STDERR_FULL_MAX=").unwrap();
+    let fixture = r#"
+S=.
+mkdir -p logs
+unset LUNET_STEAM_NO_POST_VERIFY_HANDOFF LUNET_STEAM_NO_STDERR_FULL LUNET_STEAM_STDERR_MAX
+LUNET_STEAM_GS=0
+STEAM_EXEC=(client)
+cef_gpu_check() { :; }
+actions=("$@")
+calls=0
+client() {
+  local action="${actions[calls++]}"
+  echo "$action" >> trace
+  echo "Steam Client launched"
+  [[ "$action" == 42 ]] || echo "Startup - updater" >> "$BOOTSTRAP_LOG"
+  case "$action" in
+    254) echo "Verification complete" >> "$BOOTSTRAP_LOG"; return 254 ;;
+    update|stale)
+      echo "[2026-12-28 16:17:41] Update complete, launching..."
+      echo "Update complete, launching..." >> "$BOOTSTRAP_LOG"
+      [[ "$action" == stale ]] && return 254
+      return 42 ;;
+    42) return 42 ;;
+    0) echo "steamwebhelper" >> "$BOOTSTRAP_LOG"; return 0 ;;
+    *) exit 99 ;;
+  esac
+}
+"#;
+    let runner = [fixture, &script[checks], &script[launch..]]
+        .concat()
+        .replace("\r\n", "\n")
+        .replace("/run/lunet", "./run")
+        .replace("/var/lib/lunet", "./var");
+    for (sequence, rc, calls) in [
+        ("254 254 update 0", 0, 4),
+        ("254 254 254 0", 254, 3),
+        ("254 254 42 0", 42, 3),
+        ("254 stale 42 0", 42, 3),
+        ("0", 0, 1),
+        ("42 42 42 0", 42, 3),
+        ("update update update update 0", 42, 4),
+        ("update 254 254 254 0", 254, 4),
+    ] {
+        let dir = scratch("client-restarts");
+        std::fs::write(dir.join("run.sh"), &runner).unwrap();
+        let out = bash_command()
+            .arg("./run.sh")
+            .args(sequence.split_whitespace())
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(rc),
+            "{sequence}: {} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let trace = std::fs::read_to_string(dir.join("trace")).unwrap();
+        assert_eq!(trace.lines().count(), calls, "{sequence}: {trace}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn launcher_routes_only_supported_client_requests_at_start_and_from_the_runtime_dir() {
     let script = LAUNCHER_SCRIPT;
     assert!(script.contains(&format!("OPEN_URI=/run/lunet/{OPEN_URI_FILE}")));
@@ -983,7 +1046,7 @@ fn launcher_routes_only_supported_client_requests_at_start_and_from_the_runtime_
     assert!(script.contains("rm -f \"$OPEN_READY\" \"$OPEN_URI\"' EXIT"));
     // The watcher starts before the client loop, so a ready marker means it can take requests.
     let watch = script.find("lunet_open_watch &").unwrap();
-    let client = script.find("for i in 1 2 3; do").unwrap();
+    let client = script.find("lunet_run_stderr_capped gamescope").unwrap();
     assert!(watch < client);
     let start = script.find("lunet_steam_request_allowed() {").unwrap();
     let end = script.find("if ! lunet_steam_launch_request \"$@\"; then").unwrap();

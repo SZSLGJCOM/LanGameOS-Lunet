@@ -29,9 +29,22 @@ class Launcher(unittest.TestCase):
         for name in ("proton", "proton-prefix.py", "filelock.py", "default_pfx.py", "lunet_bootstrap.py", MANIFEST):
             shutil.copyfile(package / name, self.tool / name)
         files = self.tool / "files"
-        for module in ("ntdll", "lsteamclient", "winewayland", "winebus", "winegstreamer", "winedmo"):
+        for module in ("ntdll", "winewayland", "winebus", "winegstreamer", "winedmo"):
             write(files / "lib/wine/aarch64-unix" / (module + ".so"), "fixture")
         write(files / "share/default_pfx_arm64/system.reg", "fixture")
+        write(files / "share/fex-emu/Config.json", '{"Config":{"MaxInst":"500"}}')
+        (files / "share/default_pfx_arm64/dosdevices").mkdir()
+        write(files / "share/wine/wine.inf", "fixture")
+        (files / "share/fonts").mkdir()
+        (files / "share/wine/fonts").mkdir()
+        for folder in ("system32", "syswow64"):
+            for module in ("kernel32", "d3d8", "dxgi"):
+                write(files / "share/default_pfx_arm64/drive_c/windows" / folder / (module + ".dll"), "fixture")
+        for arch in ("aarch64-windows", "i386-windows"):
+            for module in ("dxgi", "d3d8", "d3d9", "d3d10core", "d3d11"):
+                write(files / "lib/wine/dxvk" / arch / (module + ".dll"), "fixture")
+            for module in ("d3d12", "d3d12core"):
+                write(files / "lib/wine/vkd3d-proton" / arch / (module + ".dll"), "fixture")
         write(files / "bin-arm64/wineserver", "#!/bin/sh\nexit 1\n", 0o755)
         # Run Valve's ARM64 path on the build host. Only Wine is a recorder.
         write(files / "python/bin/python3.12", """#!/bin/sh
@@ -43,10 +56,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 ' "$@"
 """, 0o755)
         write(files / "bin-arm64/wine", """#!/bin/sh
-exec "$TEST_PYTHON" -E -BsS -c 'import json, os; print(json.dumps({k:v for k,v in os.environ.items() if k.startswith("FEX_")}))'
+exec "$TEST_PYTHON" -E -BsS -c 'import json, os; print(json.dumps({k:v for k,v in os.environ.items() if k.startswith("FEX_") or k in ("WINEDLLPATH","SteamGameId")}))'
 """, 0o755)
 
-    def launch(self, app="570", **options):
+    def launch(self, app="570", verb="runinprefix", error=None, **options):
         data = self.steam / "steamapps/compatdata" / app
         data.mkdir(parents=True, exist_ok=True)
         env = dict(PATH=os.defpath, HOME=str(self.root), TEST_PYTHON=sys.executable,
@@ -54,18 +67,81 @@ exec "$TEST_PYTHON" -E -BsS -c 'import json, os; print(json.dumps({k:v for k,v i
                    STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.steam), STEAM_COMPAT_APP_ID=app,
                    STEAM_COMPAT_DATA_PATH=str(data), LUNET_FEX_CACHE_DIR=str(self.root / "cache"))
         env.update(options)
-        proc = subprocess.run(["/bin/sh", str(self.tool / "lunet-proton"), "runinprefix", "sample.exe"],
+        proc = subprocess.run(["/bin/sh", str(self.tool / "lunet-proton"), verb, "sample.exe"],
                               env=env, cwd=self.tool, text=True, capture_output=True, timeout=10)
+        if error:
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn(error, proc.stderr)
+            return
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
+
+    def test_game_without_steam_does_not_require_the_bridge(self):
+        env = self.launch(verb="run", SteamGameId="0")
+        self.assertNotIn("SteamGameId", env)
+        bridge = self.steam / "steamapps/compatdata/570/lunet-steam"
+        self.assertNotIn(str(bridge), env["WINEDLLPATH"].split(":"))
+        self.assertFalse(bridge.exists())
+
+    def test_steam_game_uses_only_the_matching_official_bridge(self):
+        def game(error=None):
+            return self.launch(verb="run", SteamGameId="570", WINEDLLPATH="/untrusted", error=error)
+
+        game("missing Steam ARM64 client")
+        write(self.root / ".steam/sdkarm64/steamclient.so", "sdk")
+        valve = self.steam / "steamapps/common/Proton 11.0 (ARM64)"
+        write(valve / "version", "other")
+        game("install the matching Proton")
+        write(valve / "version", "1795447101 proton-11.0-3-arm64\n")
+        game("repair Proton")
+
+        data = self.steam / "steamapps/compatdata/570"
+        bridge = data / "lunet-steam"
+        windows = data / "pfx/drive_c/windows"
+        links = {
+            bridge / "lsteamclient.so": "aarch64-unix/lsteamclient.so",
+            windows / "system32/lsteamclient.dll": "aarch64-windows/lsteamclient.dll",
+            windows / "syswow64/lsteamclient.dll": "i386-windows/lsteamclient.dll",
+        }
+        for file in links.values():
+            write(valve / "files/lib/wine" / file, "bridge")
+        for _ in range(2):
+            paths = game()["WINEDLLPATH"].split(":")
+            self.assertEqual(paths[-1], str(bridge))
+            self.assertNotIn("/untrusted", paths)
+            self.assertNotIn(str(valve / "files/lib/wine"), paths)
+            for link, source in links.items():
+                self.assertTrue(link.is_symlink())
+                self.assertTrue(link.samefile(valve / "files/lib/wine" / source))
+        conflict = windows / "system32/lsteamclient.dll"
+        conflict.unlink()
+        write(conflict, "player's copy")
+        game("conflicting lsteamclient.dll")
+        self.assertEqual(conflict.read_text(), "player's copy")
 
     def test_default_does_not_start_the_writer(self):
         env = self.launch(STEAM_FEX_TSOENABLED="1")
         self.assertEqual(env["FEX_DISKCACHE"], "0")
         self.assertEqual(env["FEX_DISKCACHEANONCACHING"], "0")
-        self.assertEqual(env["FEX_APP_CONFIG_LOCATION"], f"{self.tool}/files/share/fex-emu/")
+        root = Path(env["FEX_APP_CONFIG_LOCATION"])
+        self.assertEqual(root.parent, self.steam / "steamapps/compatdata/570")
+        defaults = self.tool / "files/share/fex-emu/Config.json"
+        self.assertEqual((root / "Config.json").read_bytes(), defaults.read_bytes())
+        self.assertFalse((root / "Config.json").samefile(defaults))
         self.assertEqual(json.loads(Path(env["FEX_APP_CONFIG"]).read_text())["Config"]["TSOEnabled"], "1")
         self.assertFalse((self.root / "cache").exists())
+
+    def test_fex_settings_stay_with_the_game(self):
+        first = Path(self.launch()["FEX_APP_CONFIG_LOCATION"])
+        custom = '{"Config":{"MaxInst":"700"}}'
+        write(first / "Config.json", custom)
+        (first / "AppConfig").mkdir()
+        self.assertEqual(first, Path(self.launch()["FEX_APP_CONFIG_LOCATION"]))
+        self.assertEqual((first / "Config.json").read_text(), custom)
+        other = Path(self.launch(app="730")["FEX_APP_CONFIG_LOCATION"])
+        self.assertNotEqual(first, other)
+        self.assertNotEqual((other / "Config.json").read_text(), custom)
+        self.assertFalse((self.tool / "files/share/fex-emu/AppConfig").exists())
 
     def test_managed_cache_separates_games_builds_and_translation_settings(self):
         def path(**options):

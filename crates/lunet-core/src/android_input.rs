@@ -157,6 +157,20 @@ pub extern "system" fn Java_com_langame_lunet_NativeBridge_commitText(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_langame_lunet_NativeBridge_setGuestFormInput(
+    unowned_env: EnvUnowned<'_>,
+    _: JClass<'_>,
+    handle: jlong,
+    enabled: jboolean,
+) {
+    crate::android_jni::native_entry(unowned_env, |_env| {
+        if crate::android_guest_session::owns(handle) {
+            crate::android_guest_session::set_form_input(handle, enabled);
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_langame_lunet_NativeBridge_setGuestPreedit(
     unowned_env: EnvUnowned<'_>,
     _: JClass<'_>,

@@ -1,0 +1,31 @@
+Lunet Linux runtime — ARM64 base and Steam profiles, 20261228.2
+
+These component archives are independently assembled by Lunet using software
+from Debian 13 (trixie), main. Debian does not produce or endorse the Lunet
+archives. They contain no Steam client, Steam account data, games or firmware.
+
+Each package retains its own licensing terms. See packages.tsv next to this
+file for binary and source versions, archive paths and SHA-256 digests. Read
+/usr/share/doc/<package>/copyright and the other files in each package's
+documentation directory. Common license texts are in /usr/share/common-licenses.
+The package archive origin is https://deb.debian.org/ followed by its path.
+
+Corresponding source accompanies these binaries on the same release mirrors.
+Obtain both volumes for the full set. Each volume is a standalone ZIP.
+
+  lunet-debian-trixie-20261228-sources-a.zip
+  lunet-debian-trixie-20261228-sources-b.zip
+  lunet-debian-trixie-20261228-indexes.zip
+
+The sources include Debian source package descriptors (.dsc), upstream
+archives, Debian packaging and patches as listed in the signed archive indexes.
+The indexes archive contains provenance, source mappings and assembly scripts.
+See also scripts/lunet-rootfs in the matching Lunet source release. You may
+rebuild or replace the libraries under their individual license terms.
+
+Lunet assembled this runtime on 2026-12-28 by extracting package payloads
+without running installation scripts. It normalizes links and permission
+bits, supplies guest configuration and empty runtime directories, creates
+the CA bundle and generates locale, GLib and MIME data where applicable.
+The Linux components are provided without warranty to the extent permitted
+by applicable law. References to Steam identify client compatibility only.

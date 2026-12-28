@@ -7,6 +7,20 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 class UpdateManifestTest {
+    @Test fun changingOnlyAReleaseTagPreservesBothOrigins() {
+        fun setup(tag: String, extra: String = ""): String {
+            val config = """{"sources":{"lunet":"https://a.example.org/repo/$tag"},"mirrors":{"lunet":["https://b.example.org/repo/$tag"]}$extra}"""
+            return "{\"sources\":\"" + config.replace("\"", "\\\"") + "\"}"
+        }
+        val next = setup("v0.0.2")
+        assertTrue(sameReleaseSources(setup("v0.0.1"), next))
+        assertFalse(sameReleaseSources(setup("v0.0.1").replace("b.example", "c.example"), next))
+        assertFalse(sameReleaseSources(setup("v0.0.1").replace("/repo/", "/fork/"), next))
+        assertFalse(sameReleaseSources(setup("v0.0.1", ""","proxy":"http://localhost:8080""""), next))
+        assertFalse(sameReleaseSources(setup("custom"), next))
+        assertFalse(sameReleaseSources("{}", next))
+    }
+
     // Wire fixture from update_release.py. The signing key was generated only for this fixture.
     private val config = UpdateProtocol.config(
         """{"feeds":{"stable":["https://a.example.org/android-arm64-v8a-stable.json","https://b.example.org/android-arm64-v8a-stable.json"]},"publicKey":"5677e4dea33af99167d1ede0c3cf3a378657119c087cfaeb2bacfd50f368e0dd","schema":1,"trustedHosts":["a.example.org","b.example.org"]}""",

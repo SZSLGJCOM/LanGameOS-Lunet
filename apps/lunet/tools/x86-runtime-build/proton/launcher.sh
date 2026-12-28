@@ -23,8 +23,9 @@ real=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}
 case $real in /*) ;; *) fail "missing Steam client" ;; esac
 [ "$steam" -ef "$real" ] || fail "unexpected Steam directory"
 expected=$steam/steamapps/compatdata/$id
-[ -d "$expected" ] && [ ! -L "$expected" ] && [ "$expected" -ef "$data" ] ||
+if [ ! -d "$expected" ] || [ -L "$expected" ] || [ ! "$expected" -ef "$data" ]; then
     fail "expected Steam-managed per-game compatdata"
+fi
 for rel in pfx pfx/drive_c pfx/drive_c/windows pfx/drive_c/windows/system32 pfx/drive_c/windows/syswow64; do
     [ ! -L "$expected/$rel" ] || fail "unexpected prefix link"
 done
@@ -33,16 +34,18 @@ files=$tool/files
 for exe in bin-arm64/wine bin-arm64/wineserver python/bin/python3.12; do
     [ -x "$files/$exe" ] || fail "missing $exe"
 done
-for module in ntdll lsteamclient winewayland winebus winegstreamer winedmo; do
+for module in ntdll winewayland winebus winegstreamer winedmo; do
     [ -s "$files/lib/wine/aarch64-unix/$module.so" ] || fail "missing $module"
 done
-# With SteamGameId set, steam.exe initializes the native client on startup.
-# A missing SDK link would otherwise abort inside the upstream bridge.
+# steam.exe checks the presence of this variable, including a literal zero.
+# Steam's D3D probes and standalone launches do not have a game session.
+if [ "${SteamGameId:-0}" = 0 ]; then unset SteamGameId; fi
 case "$1" in
     run|waitforexitandrun)
         if [ -n "${SteamGameId+x}" ]; then
-            [ -n "${HOME:-}" ] && [ -s "$HOME/.steam/sdkarm64/steamclient.so" ] ||
+            if [ -z "${HOME:-}" ] || [ ! -s "$HOME/.steam/sdkarm64/steamclient.so" ]; then
                 fail "missing Steam ARM64 client (sdkarm64/steamclient.so)"
+            fi
         fi
         ;;
 esac
@@ -91,7 +94,6 @@ fi
 if [ -n "${HOST_LC_ALL:-}" ]; then export LC_ALL="$HOST_LC_ALL"; else unset LC_ALL; fi
 export PROTON_USE_ARM64=1 PROTON_NO_ESYNC=1 PROTON_NO_FSYNC=1 PROTON_DISABLE_NVAPI=1
 export PROTON_USE_XALIA=0
-export FEX_APP_CONFIG_LOCATION="$files/share/fex-emu/"
 export GST_REGISTRY_FORK=no PYTHONHOME="$files/python"
 # The helper uses the device path only for xattrs during XP-style cloud migration.
 exec "$PYTHONHOME/bin/python3.12" -BsS "$tool/proton-prefix.py" \

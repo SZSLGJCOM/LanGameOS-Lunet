@@ -343,7 +343,7 @@ fn probe_bridge_export() -> bool {
 
 pub(super) struct LocalGraphics {
     pub(super) decision: crate::components_api::LocalRouteDecision,
-    pub(super) collect_turnip: bool,
+    pub(super) pending_report: Option<&'static str>,
     pub(super) panvk_gpu_id: Option<u32>,
     pub(super) sarek: Option<PathBuf>,
     has_vulkan: bool,
@@ -382,7 +382,9 @@ pub(super) fn local_graphics(
     let has_ahb = host.as_ref().is_some_and(|h| h.has_ahb);
     let input = &gpu_input(gl, host);
     let family = classify(input);
-    let (panvk, panvk_line) = if matches!(family, GpuFamily::Mali { .. }) {
+    let mali = matches!(family, GpuFamily::Mali { .. });
+    let guest_icd = driver_tree.filter(|_| mali).and_then(crate::android_panvk_probe::guest_icd_library);
+    let (panvk, panvk_line) = if mali && guest_icd.is_none() {
         try_assemble_panvk_probe(input, native_dir, components)
     } else {
         (None, "panvk_probe=skipped".to_owned())
@@ -392,13 +394,25 @@ pub(super) fn local_graphics(
     } else {
         (None, "turnip_probe=skipped".to_owned())
     };
-    let primary = select_backend_with_turnip(&family, panvk.as_ref(), turnip.as_ref());
-    // Preserve a missing guest report before considering the bridge. Never retry a failed smoke.
-    let collect_turnip = turnip.is_some()
-        && matches!(
-            primary,
-            BackendDecision::NoLocal(NoBackendReason::SmokeNotRun)
-        );
+    let primary = if let Some(library) = &guest_icd {
+        use lunet_pc_runtime::driver_plan::VERIFIED_MALI_KBASE_CSF_UAPI;
+        let measurement = components.and_then(crate::android_panvk_probe::guest_report);
+        match lunet_components::extract::hash_file(library) {
+            Ok(sha) => lunet_pc_runtime::backend::select_guest_panvk(
+                &sha, read_kbase_csf_uapi(VERIFIED_MALI_KBASE_CSF_UAPI), measurement.as_ref(),
+            ),
+            Err(_) => BackendDecision::NoLocal(NoBackendReason::ElfReject),
+        }
+    } else {
+        select_backend_with_turnip(&family, panvk.as_ref(), turnip.as_ref())
+    };
+    let pending_report = match (&primary, &guest_icd, &turnip) {
+        (BackendDecision::NoLocal(NoBackendReason::SmokeNotRun), Some(_), _) =>
+            Some(crate::android_panvk_probe::GUEST_REPORT),
+        (BackendDecision::NoLocal(NoBackendReason::SmokeNotRun), _, Some(_)) =>
+            Some(crate::android_turnip_probe::COLLECT_REPORT_NAME),
+        _ => None,
+    };
     let bridge_shipped = native_dir.is_some_and(|dir| {
         [VK_BRIDGE_HOST_SHIPPED_NAME, VK_BRIDGE_ICD_SHIPPED_NAME]
             .iter()
@@ -443,8 +457,9 @@ pub(super) fn local_graphics(
     ));
     LocalGraphics {
         decision,
-        collect_turnip,
-        panvk_gpu_id: panvk.map(|probe| probe.gpu_id),
+        pending_report,
+        panvk_gpu_id: panvk.map(|probe| probe.gpu_id)
+            .or_else(|| guest_icd.and_then(|_| ident.and_then(|v| v.device_id))),
         sarek,
         has_vulkan: input.vulkan.is_some(),
     }
@@ -501,14 +516,24 @@ fn probe_route(
         local_support: crate::components_api::route_local_support(decision.support, dev_tier),
         local_ready,
         stream_available,
-        local_known_bad: false,
+        local_known_bad: decision.backend.is_none() && dev_tier.is_none(),
         preference: match preference {
             1 => UserPreference::PreferLocal,
             2 => UserPreference::PreferStream,
             _ => UserPreference::Auto,
         },
     };
-    let route = decide_with_backend(&input, decision.backend);
+    // Installation stores archives. The worker unpacks the selected driver before its
+    // first readback. A missing report is not evidence of either success or failure.
+    let route = if local_ready && !stream_available && dev_tier.is_none()
+        && (graphics.pending_report.is_some() || matches!(
+            decision.no_local, Some(NoBackendReason::TurnipMissing | NoBackendReason::PanVkMissing)
+        ))
+    {
+        RouteDecision::Unavailable(lunet_pc_runtime::route::UnavailableReason::NeedsComponents)
+    } else {
+        decide_with_backend(&input, decision.backend)
+    };
     [
         route_code(route),
         support_code(decision.support),

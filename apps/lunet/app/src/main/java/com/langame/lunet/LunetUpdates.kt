@@ -9,6 +9,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.widget.ProgressBar
 import android.widget.Toast
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -46,7 +47,9 @@ internal object LunetUpdates {
             val config = runCatching { UpdateSources.config(app) }.getOrNull() ?: return@execute
             val report = runCatching { check(app, config) { false } }.getOrNull() ?: return@execute
             val release = report.release
-            if (release.newerThan(version(app).longVersionCode) == null && !report.newSetup) return@execute
+            // First launch prepares its own catalog. Notify only about an existing install or a newer APK.
+            val updatingComponents = report.newSetup && File(ComponentManager.root(app), "setup.json").isFile
+            if (release.newerThan(version(app).longVersionCode) == null && !updatingComponents) return@execute
             main.post {
                 if (!usable(activity) || !activity.hasWindowFocus() || !activity.idleForUpdate() ||
                     !prefs.getBoolean("automatic", true) || UpdateSources.channel(app, config) != release.channel ||

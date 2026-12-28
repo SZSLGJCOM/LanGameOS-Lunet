@@ -2,12 +2,12 @@
 
 | 用途 | 构建入口 | 运行时依赖 |
 | --- | --- | --- |
-| Steam 独立兼容工具 | `bash build.sh proton-full` | `proton-lunet-mobile-arm64` 自带重编的 Valve Wine、Steam 桥、FEX 和图形组件。仍需 Linux 客体、驱动及玩家安装的 Steam 客户端 |
+| Steam 移动版兼容工具 | `bash build.sh proton-full` | `proton-lunet-mobile-arm64` 包含重编的 Valve Wine、FEX 和图形组件。Steam 客户端提供 Proton 11.0-3 ARM64 的匹配桥接库 |
 | 已有官方 Proton 的 Steam 库 | `bash build.sh proton-arm64` | `proton-lunet-arm64` 只提供与指定官方版本配套的启动器和 Wine 模块。需要 Steam 安装 Proton 11.0-3 ARM64 和 Steam Linux Runtime 4.0 ARM64 |
-| 直接运行 Windows 游戏 | `bash build.sh all` 和 `bash build.sh package-components` | Wine 11.21 ARM64EC 和 DXVK 3.1.1。FEX 及 VKD3D-Proton 按游戏另装 |
+| 直接运行 Windows 游戏 | `bash build.sh proton-full` | `lunet-wine-mobile-arm64` 使用同一份 Wine 和 FEX。DXVK 和 VKD3D-Proton 作为单独组件安装 |
 | 单独构建移动版 FEX、DXVK 和 VKD3D-Proton | [移动组件配方](mobile/README.md) | 可供独立 Steam 工具打包，也可按组件安装 |
 
-以上目标在 x86_64 Linux 上交叉编译，面向 ARM64 glibc 客体。源码快照不附带上游源码包、预编译运行时、正式组件目录、rootfs、Steam 或游戏。归档仅供本地验证。再分发前需逐项复核来源、许可、修改和对应源码，并在目标设备验收。
+以上目标在 x86_64 Linux 上交叉编译，面向 ARM64 glibc 客体。源码快照不附带上游源码包、预编译运行时、正式组件目录、rootfs、Steam 或游戏。发行所需的对应源码和声明见[分发说明](proton/DISTRIBUTION.md)。
 
 ## 从 Valve 源码构建 Lunet Proton Mobile
 
@@ -25,13 +25,13 @@ python3 -B proton/verify.py "$WORK/out/proton-lunet-mobile-arm64.tar.zst" \
   ../../../../crates/lunet-core/src/steam_proton/mobile-receipt.json
 ```
 
-[锁定的源码](proton/sources.lock)对应 Valve Proton 11.0-3 及其 Wine、FFmpeg 和 GStreamer 提交。[构建脚本](proton/build.sh)先准备独立 sysroot 和媒体库，再用同一份 Wine 头文件构建 `steam.exe`、`lsteamclient`、Wayland 和 WineBus。随后构建移动图形组件和 FEX，应用 [Valve 启动器补丁](proton/launcher.patch)，最后打包。可按顺序单独运行 `proton-sdk`、`proton-media`、`proton-wine`、`sysroot`、`bash mobile/build.sh all` 和 `proton-package`。
+[锁定的源码](proton/sources.lock)对应 Valve Proton 11.0-3 及其 Wine、FFmpeg 和 GStreamer 提交。[构建脚本](proton/build.sh)先准备独立 sysroot 和媒体库，再用同一份 Wine 头文件构建 `steam.exe`、Wayland 和 WineBus。随后构建移动图形组件和 FEX，应用 [Valve 启动器补丁](proton/launcher.patch)，最后打包。可按顺序单独运行 `proton-sdk`、`proton-media`、`proton-wine`、`sysroot`、`bash mobile/build.sh all` 和 `proton-package`。
 
-Wine、Steam 桥、FEX、DXVK、VKD3D-Proton、FFmpeg 和 GStreamer 从源码构建。打包还会复用固定软件包里的 Python、扩展模块、libtheora 和 libvpx，以及 Valve 归档里的 ICU DLL、字体和占位媒体。具体来源见[打包脚本](proton/package.py)，分发前需逐项审阅。
+Wine、FEX、DXVK、VKD3D-Proton、FFmpeg 和 GStreamer 从源码构建。固定版本的 Python、ICU、字体和媒体依赖见[打包脚本](proton/package.py)及[依赖清单](proton/vendor.lock)。两个组件均不分发 Steam 客户端、Steamworks SDK 或 `lsteamclient`。Steam 游戏使用客户端安装的 Proton 11.0 (ARM64) 中的桥接库，启动器会核对版本，再在游戏前缀内创建链接。
 
 离线构建先用 `proton-fetch` 获取并校验源码归档和 SDK 软件包。另用 `FEX_SRC`、`DXVK_SRC`、`VKD3D_SRC` 指定含[固定提交及子模块](mobile/source.py)的本地 Git 目录。媒体探针还需要将 [8 个测试软件包](proton/check-media-debs.lock)放入 `CHECK_MEDIA_DEBS_DIR`。复用独立构建的移动组件时设置 `MOBILE_PREBUILT=1` 和 `MOBILE_ROOT`，打包仍会核对其构建输入和文件。
 
-`$WORK/out/proton-lunet-mobile-arm64` 对应三份文件。
+`$WORK/out/lunet-wine-mobile-arm64` 对应本机游戏的 `.tar.zst` 和 `.lock`，使用 `proton/verify.py --wine` 校验。Steam 工具 `$WORK/out/proton-lunet-mobile-arm64` 对应三份文件。
 
 | 后缀 | 内容和用途 |
 | --- | --- |
@@ -65,7 +65,7 @@ python3 -B proton/check-device.py --serial "$SERIAL" \
     --wl-smoke "$WL_SMOKE"
 ```
 
-主机需要 `qemu-aarch64-static`。设备需已安装允许 `run-as` 的 Lunet arm64 Debug 包和 SteamOS ARM64 根文件系统。多个根目录并存时用 `--rootfs-sha` 选择。脚本在应用缓存中新建检查目录，需容纳压缩包、解压内容和 Wine 前缀。成功时删除该目录，失败时保留用于排查。脚本不会安装应用或启动玩家的 Steam。
+主机需要 `qemu-aarch64-static`。设备需已安装允许 `run-as` 的 Lunet arm64 Debug 包和用于 Steam 的 ARM64 根文件系统。多个根目录并存时用 `--rootfs-sha` 选择。脚本在应用缓存中新建检查目录，需容纳压缩包、解压内容和 Wine 前缀。成功时删除该目录，失败时保留用于排查。脚本不会安装应用或启动玩家的 Steam。
 
 将 `$WL_SMOKE` 指向为客体 glibc ARM64 构建的 [wl_smoke](../../../../crates/lunet-wl-compositor/examples/wl_smoke.rs)。Android APK 使用的 bionic 构建不能替代它。脚本先启动显示服务，再检查 Wine 前缀和 ARM64、x64、x86 三种 PE，最后逐像素比对 320 × 200 的窗口内容。没有显示服务时，部分驱动在加载 `dxgi.dll` 时就会等待连接。只在已经验证无显示模式的设备上省略 `--wl-smoke`，此时不做窗口检查。
 

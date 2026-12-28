@@ -34,7 +34,6 @@ internal data class SteamProtonPlan(
     }
 
     companion object {
-        val TOOL = SteamProtonTool.Overlay.id
         const val PROTON = "4628740"
         const val RUNTIME = "4185400"
 

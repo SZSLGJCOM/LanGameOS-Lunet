@@ -5,6 +5,7 @@ PROTON_ROOT="$WORK/proton"
 PROTON_SDK="$PROTON_ROOT/sysroot"
 PROTON_TARGET=aarch64-linux-gnu
 PROTON_TOOL=proton-lunet-mobile-arm64
+WINE_TOOL=lunet-wine-mobile-arm64
 MOBILE_ROOT=${MOBILE_ROOT:-$WORK/mobile}
 export LC_ALL=C TZ=UTC
 umask 022
@@ -99,7 +100,9 @@ run_proton() {
     proton-media) source "$PROTON_RECIPE/media.sh"; build_proton_media ;;
     proton-wine) source "$PROTON_RECIPE/wine.sh"; build_proton_wine ;;
     proton-package) source "$PROTON_RECIPE/package.sh"; package_proton ;;
-    proton-verify) python3 -B "$PROTON_RECIPE/verify.py" "$WORK/out/$PROTON_TOOL.tar.zst" "$WORK/out/$PROTON_TOOL.lock" ;;
+    proton-verify)
+      python3 -B "$PROTON_RECIPE/verify.py" "$WORK/out/$PROTON_TOOL.tar.zst" "$WORK/out/$PROTON_TOOL.lock"
+      python3 -B "$PROTON_RECIPE/verify.py" --wine "$WORK/out/$WINE_TOOL.tar.zst" "$WORK/out/$WINE_TOOL.lock" ;;
     proton-full)
       proton_sdk
       source "$PROTON_RECIPE/media.sh"

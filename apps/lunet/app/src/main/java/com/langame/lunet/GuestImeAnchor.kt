@@ -2,6 +2,7 @@ package com.langame.lunet
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.text.Selection
 import android.util.Log
 import android.widget.Toast
@@ -37,7 +38,10 @@ internal class GuestImeAnchor(
     })
 
     var onEdit: (() -> Unit)? = null
-    private val connection = GuestImeConnection(this, output)
+    private val connection = if (Build.VERSION.SDK_INT >= 34) GuestImeReplacementConnection(this, output)
+        else GuestImeConnection(this, output)
+    var sensitive = false
+        private set
     var keyboardVisible = false
         private set
 
@@ -49,10 +53,20 @@ internal class GuestImeAnchor(
 
     override fun onCheckIsTextEditor(): Boolean = true
 
+    fun setSensitiveInput(enabled: Boolean) {
+        if (sensitive == enabled) return
+        connection.reset()
+        sensitive = enabled
+        if (hasFocus()) context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+    }
+
+    fun mirror(text: CharSequence): CharSequence = if (sensitive) maskedImeText(text) else text
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_ACTION_NONE
         outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        if (sensitive) outAttrs.inputType = outAttrs.inputType or EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
         outAttrs.initialSelStart = Selection.getSelectionStart(connection.editable)
         outAttrs.initialSelEnd = Selection.getSelectionEnd(connection.editable)
         return connection
@@ -72,6 +86,13 @@ internal class GuestImeAnchor(
 
     @Volatile var userHidKeyboard: Boolean = false
 
+    fun onLoginTap() {
+        if (sensitive && !keyboardVisible && hasWindowFocus()) {
+            userHidKeyboard = false
+            showKeyboard()
+        }
+    }
+
     fun showKeyboard(): Boolean {
         if (!requestFocus()) return false
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -84,10 +105,10 @@ internal class GuestImeAnchor(
         if (!visible) connection.reset()
     }
 
-    /** A click may put the guest caret in a different field. Never reuse the previous field's text. */
+    /** Pointer input calls this synchronously before pressing the button in the next field. */
     fun onGuestClick() {
         if (!keyboardVisible || connection.editable.isNullOrEmpty()) return
-        connection.reset()
+        connection.reset(acceptComposition = true)
         context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
     }
 
@@ -117,8 +138,8 @@ internal class GuestImeAnchor(
     fun engineeringInputConnection(): InputConnection = connection
 }
 
-private class GuestImeConnection(
-    private val view: GuestImeAnchor,
+private open class GuestImeConnection(
+    protected val view: GuestImeAnchor,
     private val output: ImeOutput,
 ) : BaseInputConnection(view, true) {
     private val held = LinkedHashSet<RemoteKey>()
@@ -132,7 +153,8 @@ private class GuestImeConnection(
 
     override fun endBatchEdit(): Boolean {
         if (sequence.batchDepth == 0) return false
-        apply(sequence.endBatchEdit())
+        val end = sequence.endBatchEdit()
+        if (apply(end) && end.accepted.isNotEmpty()) syncComposingCursor(end.accepted.length)
         updateSelection()
         return sequence.batchDepth > 0
     }
@@ -169,17 +191,31 @@ private class GuestImeConnection(
     }
 
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        val local = super.setComposingText(text, newCursorPosition)
+        val local = super.setComposingText(view.mirror(text ?: ""), newCursorPosition)
         apply(sequence.setComposingText(text))
         return local
     }
 
     override fun finishComposingText(): Boolean {
-        if (sequence.batchDepth > 0 && sequence.preedit.isNotEmpty()) {
+        if (sequence.preedit.isNotEmpty()) {
             pendingStart = getComposingSpanStart(editable ?: return false)
         }
         val local = super.finishComposingText()
-        return apply(sequence.finishComposingText()) && local
+        val finish = sequence.finishComposingText()
+        if (!apply(finish) || !local) return false
+        return finish.accepted.isEmpty() || syncComposingCursor(finish.accepted.length)
+    }
+
+    private fun syncComposingCursor(length: Int): Boolean {
+        if (pendingStart < 0) return true
+        val text = editable ?: return false
+        val end = pendingStart + length
+        pendingStart = -1
+        val cursor = Selection.getSelectionStart(text)
+        if (end == cursor || end !in 0..text.length || cursor < 0) return true
+        val steps = if (cursor < end) -Character.codePointCount(text, cursor, end)
+            else Character.codePointCount(text, end, cursor)
+        return apply(sequence.moveCursor(steps))
     }
 
     override fun sendKeyEvent(event: KeyEvent): Boolean {
@@ -245,9 +281,7 @@ private class GuestImeConnection(
         if (edit.end > right) text.delete(right, edit.end)
         if (edit.start < left) text.delete(edit.start, left)
         if (composing >= 0) {
-            val start = getComposingSpanStart(text)
-            val end = getComposingSpanEnd(text)
-            val remaining = if (start >= 0 && end > start) text.subSequence(start, end).toString() else ""
+            val remaining = edit.remainingPreedit(sequence.preedit, composing, left, right)
             if (remaining != sequence.preedit) apply(sequence.setComposingText(remaining))
         }
         updateSelection()
@@ -265,7 +299,13 @@ private class GuestImeConnection(
             super.setComposingRegion(pendingStart, pendingStart + replace.length)
         }
         pendingStart = -1
-        return super.commitText(text, newCursorPosition)
+        // The guest inserts at its caret. Match Android's requested offset with relative keys.
+        val value = view.mirror(text ?: "")
+        if (!super.commitText(value, 1)) return false
+        if (newCursorPosition == 1) return true
+        val local = editable ?: return false
+        val target = guestImeCursor(local, Selection.getSelectionStart(local), value.length, newCursorPosition)
+        return setSelection(target, target)
     }
 
     override fun performEditorAction(actionCode: Int): Boolean {
@@ -273,9 +313,11 @@ private class GuestImeConnection(
         return apply(sequence.performEditorAction())
     }
 
-    fun reset() {
+    fun reset(acceptComposition: Boolean = false) {
         releaseHeldKeys()
-        if (sequence.preedit.isNotEmpty() || sequence.unsyncedAccepted.isNotEmpty()) {
+        if (acceptComposition) {
+            if (sequence.preedit.isNotEmpty()) apply(sequence.finishComposingText())
+        } else if (sequence.preedit.isNotEmpty() || sequence.unsyncedAccepted.isNotEmpty()) {
             apply(sequence.commitText(""))
         }
         while (sequence.batchDepth > 0) apply(sequence.endBatchEdit())
@@ -336,6 +378,33 @@ private class GuestImeConnection(
 
     private companion object {
         const val TAG = "LinuxSession"
+    }
+}
+
+/** Android 14's BaseInputConnection.replaceText writes directly to Editable, bypassing commitText. */
+@android.annotation.TargetApi(34)
+private class GuestImeReplacementConnection(view: GuestImeAnchor, output: ImeOutput) :
+    GuestImeConnection(view, output) {
+    override fun replaceText(
+        start: Int, end: Int, text: CharSequence, newCursorPosition: Int,
+        textAttribute: android.view.inputmethod.TextAttribute?,
+    ): Boolean {
+        if (!view.sensitive) return super.replaceText(start, end, text, newCursorPosition, textAttribute)
+        val local = editable ?: return false
+        val left = minOf(start, end)
+        val right = maxOf(start, end)
+        val composing = getComposingSpanStart(local)
+        if (composing >= 0) {
+            if (left != composing || right != getComposingSpanEnd(local)) return false
+        } else {
+            // A guest has only relative edits. Never delete an unrelated range on a stale request.
+            val cursor = Selection.getSelectionStart(local)
+            if (left < 0 || right > local.length || cursor !in left..right ||
+                cursor != Selection.getSelectionEnd(local)
+            ) return false
+            if (left != right && !deleteSurroundingText(cursor - left, right - cursor)) return false
+        }
+        return commitText(text, newCursorPosition)
     }
 }
 

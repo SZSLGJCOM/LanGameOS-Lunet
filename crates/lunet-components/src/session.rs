@@ -110,10 +110,12 @@ impl SetupProfile {
 
     const D3D11_COMPONENTS: [Slot; 3] = [Slot::Wine, Slot::Dxvk, Slot::X86Emulator];
 
-    pub fn required_slots(self) -> Vec<Slot> {
+    /// ARM64 Wine translates Windows code in process. Its launcher is not an x86 ELF.
+    pub fn required_slots(self, wine_abi: Option<&str>) -> Vec<Slot> {
         let mut slots = self.guest_profile().required_slots();
         if self == Self::D3d11 {
-            slots.extend(Self::D3D11_COMPONENTS);
+            let native = matches!(wine_abi, Some("aarch64-linux" | "arm64ec-linux" | "arm64x-linux"));
+            slots.extend(Self::D3D11_COMPONENTS.into_iter().filter(|&s| !native || s != Slot::X86Emulator));
         }
         slots
     }

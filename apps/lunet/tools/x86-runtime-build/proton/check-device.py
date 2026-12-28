@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--probes", type=Path, required=True, help="trusted build-probes.sh output")
     parser.add_argument("--wl-smoke", type=Path, help="Lunet wl_smoke (guest glibc ARM64 executable)")
     parser.add_argument("--steam-bridge", action="store_true",
-                        help="use only the device's official steamclient.so for an offline steam.exe test")
+                        help="test steam.exe offline with the installed Steam client and official ARM64 Proton bridge")
     parser.add_argument("--rootfs-sha", help="choose a particular installed SteamOS root if several exist")
     parser.add_argument("--keep", action="store_true", help="keep the isolated cache for diagnostics")
     args = parser.parse_args()

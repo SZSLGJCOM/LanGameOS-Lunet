@@ -11,9 +11,9 @@ import java.nio.file.attribute.BasicFileAttributes
  * updater. Follow only this launch's log additions until the requested UI is ready.
  * Never keep or publish the raw lines (which can include account information).
  */
-internal class SteamStartup(steamDir: File, private val game: String? = null) {
+internal class SteamStartup(steamDir: File, private val game: String? = null, installingTools: Boolean = false) {
     // Only a client-only session accepts new commands from the library.
-    val clientDir = steamDir.takeIf { game == null }
+    val clientDir = steamDir.takeIf { game == null && !installingTools }
 
     enum class Phase(private val text: () -> String, val timeoutMs: Long = 65_000L) {
         Starting({ HomeUiText.takeoverSteam }, 8_000L),
@@ -49,20 +49,30 @@ internal class SteamStartup(steamDir: File, private val game: String? = null) {
     private var lastChange = 0L
     private var firstPicture: Long? = null
     private var gameActionSeen = false
-    @Volatile private var finished = false
+    @Volatile private var finished = installingTools
+    @Volatile var waitingForCredentials = false
+        private set
+    private var signedIn = false
 
     fun dismiss() { finished = true }
 
     /** Called by the session I/O poll. A login prompt or unfamiliar state belongs to Steam. */
     @Synchronized
     fun poll(now: Long, status: String?): Progress? {
-        if (finished) return null
+        if (finished && signedIn) return null
         val presented = GuestLaunchStatus.firstPresent(status)
         if (presented && firstPicture == null) firstPicture = now
         // lunet-steam disables host export for the client. lunet-proton restores it
         // for the game. The compositor reports this path only after a successful post.
-        if (game != null && presented && gameFrame(status)) {
+        if (presented && gameFrame(status)) {
+            waitingForCredentials = false
+            signedIn = true
             dismiss()
+            return null
+        }
+        if (finished) {
+            // Steam can show the form after the player has dismissed the loading screen.
+            readLogin { }
             return null
         }
         fun report(phase: Phase, percent: Int? = null) {
@@ -75,7 +85,7 @@ internal class SteamStartup(steamDir: File, private val game: String? = null) {
                 // Periodic client update checks continue while Steam launches the game.
                 gameActionSeen -> return@read
                 "Startup - updater" in line -> report(Phase.Starting)
-                "Checking for available updates" in line -> report(Phase.Checking)
+                "Checking for available update" in line || "Manifest download:" in line -> report(Phase.Checking)
                 "Downloading update (" in line -> report(Phase.Downloading, downloadPercent(line))
                 "Extracting package" in line -> report(Phase.Extracting)
                 "Installing update" in line || "Cleaning up" in line -> report(Phase.Installing)
@@ -84,17 +94,7 @@ internal class SteamStartup(steamDir: File, private val game: String? = null) {
                 "Verification complete" in line -> report(Phase.Starting)
             }
         }
-        login.read { line ->
-            if ("SetLoginState: " in line) {
-                when (line.substringAfter("SetLoginState: ").trim()) {
-                    "WaitingForNetwork - OK" -> report(Phase.Network)
-                    "WaitingForServerResponse - OK" -> report(Phase.Login)
-                    "WaitingForLibraryReady - OK" -> report(Phase.Library)
-                    "Success - OK" -> report(if (game == null) Phase.Opening else Phase.Game)
-                    else -> dismiss()
-                }
-            }
-        }
+        readLogin { report(it) }
         html?.read { line ->
             if ("CreateMainWindow:" in line) dismiss()
         }
@@ -126,6 +126,25 @@ internal class SteamStartup(steamDir: File, private val game: String? = null) {
         if (finished) return null
         if (current?.phase == Phase.Login && now - lastChange >= 5_000L) return Progress(Phase.Server)
         return current ?: Progress(Phase.Starting)
+    }
+
+    private fun readLogin(report: (Phase) -> Unit) {
+        if (signedIn) return
+        login.read { line ->
+            if ("SetLoginState: " !in line) return@read
+            val state = line.substringAfter("SetLoginState: ").trim()
+            waitingForCredentials = state == "WaitingForCredentials - OK"
+            when (state) {
+                "WaitingForNetwork - OK" -> report(Phase.Network)
+                "WaitingForServerResponse - OK" -> report(Phase.Login)
+                "WaitingForLibraryReady - OK" -> report(Phase.Library)
+                "Success - OK" -> {
+                    signedIn = true
+                    report(if (game == null) Phase.Opening else Phase.Game)
+                }
+                else -> dismiss()
+            }
+        }
     }
 
     private fun gameFrame(status: String?): Boolean {

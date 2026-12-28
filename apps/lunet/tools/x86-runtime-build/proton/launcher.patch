@@ -48,7 +48,14 @@
 -                    if not file_exists(dst_file, follow_symlinks=True):
 +                    if not file_exists(dst_file, follow_symlinks=False):
                          self.pfx_copy(src_file, dst_file)
-@@ -1145,17 +1134,4 @@
+@@ -1110,3 +1099,6 @@
+             self.create_fonts_symlinks()
++            if sys.argv[1] in ("run", "waitforexitandrun") and os.environ.get("SteamGameId"):
++                from lunet_bootstrap import link_steam_bridge
++                link_steam_bridge(self, g_session.env)
+
+             with open(self.tracked_files_file, "a") as tracked_files:
+@@ -1145,17 +1137,4 @@
 
 -                #copy openvr files into place
 -                makedirs(self.prefix_dir + "/drive_c/vrclient/bin")
@@ -68,7 +75,7 @@
 +                # The mobile build has no OpenVR or OpenXR bridge.
 +                # Do not remove a previous tool's VR files when switching tools.
 
-@@ -1162,5 +1138,6 @@
+@@ -1162,5 +1141,6 @@
                  #copy contrib dlls
 -                try_copy(g_proton.contrib_dir + "amdxcffx64.dll", "drive_c/windows/system32",
 -                        prefix=self.prefix_dir, track_file=tracked_files, link_debug=True,
@@ -78,16 +85,27 @@
 +                            prefix=self.prefix_dir, track_file=tracked_files, link_debug=True,
 +                            optional=True)
 
-@@ -1223,3 +1200,5 @@
+@@ -1223,3 +1203,5 @@
                  # If they didn't, clean up any stray nvapi DLLs.
 -                if use_nvapi:
 +                if not os.path.isdir(g_proton.arch_pe_dir("wine/nvapi", False)):
 +                    pass  # Preserve an existing tool's files on non-NVIDIA devices.
 +                elif use_nvapi:
                      try_copy(g_proton.arch_pe_dir("wine/nvapi", False) + "nvapi64.dll", "drive_c/windows/system32",
-@@ -2108,3 +2087,4 @@
+@@ -2108,3 +2090,4 @@
          if platform.machine() == 'aarch64':
 -            self.env.setdefault("FEX_DISKCACHE", "1")
 +            from lunet_bootstrap import configure_fex_cache
 +            configure_fex_cache(g_proton, self.env)
              if os.environ.get("SteamGameId", 0) == "1167630": # Teardown
+@@ -2120,4 +2103,2 @@
+
+-            self.env["FEX_APP_CONFIG_LOCATION"] = os.path.join(g_proton.dist_dir, "share/fex-emu/")
+-
+     def run_proc(self, args, local_env=None):
+@@ -2185,3 +2166,5 @@
+     g_session.init_wine()
++    from lunet_bootstrap import configure_fex_directory
++    configure_fex_directory(g_proton, g_compatdata, g_session.env)
+
+     if g_proton.missing_default_prefix():

@@ -8,6 +8,7 @@ mod diagnostics;
 mod gamepad;
 mod graphics;
 mod input;
+mod preflight;
 mod prepare;
 mod program;
 mod rootfs;
@@ -20,7 +21,7 @@ pub(crate) use graphics::gpu_probe_input;
 pub(crate) use input::{
     begin_text_batch, commit_text, delete_surrounding, editor_enter, end_text_batch,
     finish_composing, key, move_text_cursor, pointer_axis, pointer_button, pointer_move,
-    pointer_move_absolute, set_preedit,
+    pointer_move_absolute, set_form_input, set_preedit,
 };
 
 use crate::android_jni::{native_entry, throw_state};
@@ -1428,17 +1429,7 @@ fn drive_inner(config: &SessionConfig, shared: &Arc<Shared>) -> Result<(), Worke
         return Ok(());
     };
     let steamworks_bridge_absent = components.check_wine(config, shared)?;
-    shared.milestone("components_resolved");
     let rootfs = Path::new(&dirs.rootfs);
-    if !rootfs::import(
-        &config.kind,
-        shared,
-        rootfs,
-        &components.bundle,
-        &components.sha,
-    )? {
-        return Ok(());
-    }
     let translator = components.check_runtime(config, rootfs, shared)?;
     rootfs::install_launchers(&config.kind, rootfs).map_err(invalid)?;
     shared.milestone("runtime_ready");

@@ -293,7 +293,7 @@ pub(crate) fn launcher_env(env: Vec<(String, String)>) -> Vec<(String, String)> 
 /// ([`SetupProfile::optional_slots`]) and that has no usable component yet, the candidate it
 /// would download, in the same shape; unfillable optional slots are left out. The app sizes the
 /// free space it needs from these entries. `d3d11` uses the vkcube rootfs but requires Wine,
-/// DXVK and the x86 emulator; VKD3D stays optional.
+/// DXVK and an interpreter for x86 Wine. Native ARM64 Wine has its own in-process translator.
 fn setup_plans(
     root: &Path,
     catalog: &Catalog,
@@ -303,6 +303,9 @@ fn setup_plans(
     dev_http: bool,
 ) -> Value {
     let local = tier.supports_local_guest();
+    let wine_abi = slots.iter().find(|s| s.slot == Slot::Wine)
+        .and_then(|s| s.active_abi.as_deref())
+        .or_else(|| setup_pick(catalog, sources, slots, Slot::Wine, dev_http)?.ok().map(|c| c.abi.as_str()));
     let plans: serde_json::Map<String, Value> = SetupProfile::ALL
         .into_iter()
         .map(|profile| {
@@ -310,7 +313,8 @@ fn setup_plans(
             let mut blocked = Vec::new();
             let mut optional = Vec::new();
             let mut bytes = 0u64;
-            let required = if local { profile.required_slots() } else { Vec::new() };
+            let required = if local { profile.required_slots(wine_abi) } else { Vec::new() };
+            let interpreter = required.contains(&Slot::X86Emulator);
             for slot in required {
                 match setup_pick(catalog, sources, slots, slot, dev_http) {
                     None => {}
@@ -329,8 +333,11 @@ fn setup_plans(
                     }
                 }
             }
-            (profile.name().to_owned(),
-             json!({ "install": install, "blocked": blocked, "optional": optional, "downloadBytes": bytes }))
+            let mut plan = json!({ "install": install, "blocked": blocked, "optional": optional, "downloadBytes": bytes });
+            if profile == SetupProfile::D3d11 {
+                plan["emulatorRequired"] = json!(interpreter);
+            }
+            (profile.name().to_owned(), plan)
         })
         .collect();
     Value::Object(plans)
@@ -562,7 +569,7 @@ pub(crate) fn handle(request: &str, tier: impl FnOnce() -> GpuTier) -> Result<St
                                 .iter()
                                 .filter_map(|id| catalog.get(id).ok())
                                 .map(|c| {
-                                    json!({
+                                    let mut entry = json!({
                                         "id": c.id,
                                         "version": c.version,
                                         "abi": c.abi,
@@ -571,7 +578,12 @@ pub(crate) fn handle(request: &str, tier: impl FnOnce() -> GpuTier) -> Result<St
                                         "installedVersion": state.installed.get(&c.id).map(|i| &i.version),
                                         "held": state.held.contains_key(&c.id),
                                         "sourceConfigured": sources.url_for_with(c, request.dev_http).is_ok(),
-                                    })
+                                    });
+                                    if s.slot == Slot::SteamProton {
+                                        entry["unpackedSize"] = json!(c.unpacked_size);
+                                        entry["downloaded"] = json!(download::downloaded_bytes(store.root(), c));
+                                    }
+                                    entry
                                 })
                                 .collect();
                             json!({ "slot": s.slot.name(), "active": s.active, "fallback": s.fallback, "candidates": candidates })

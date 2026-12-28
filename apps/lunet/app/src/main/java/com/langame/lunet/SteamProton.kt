@@ -32,9 +32,6 @@ internal object SteamProton {
         else -> SteamProtonMode.Auto
     }
 
-    fun useClient(context: Context, id: String): Boolean = SteamClientAction.validAppId(id) &&
-        SteamProtonPlan.recommended(mode(context, id), recommendation(context, id))
-
     private fun directory(context: Context, path: String?) =
         path?.let(::File) ?: GuestRuntimeFiles.defaultSteamDir(context) ?: File(context.filesDir, "steam")
 
@@ -51,24 +48,15 @@ internal object SteamProton {
         check(GuestRuntimeFiles.stageProtonTool(context, tool)) { uiText(R.string.steam_tool_missing) }
     }
 
-    private fun install(activity: Activity, dir: File, tool: SteamProtonTool) {
-        val status = ComponentManager.status(activity)
-        val slots = status.getJSONArray("slots")
-        val slot = (0 until slots.length()).map { slots.getJSONObject(it) }
-            .firstOrNull { it.optString("slot") == "steamProton" }
-        val candidates = slot?.optJSONArray("candidates")
-        val candidate = candidates?.let { list -> (0 until list.length()).map { list.getJSONObject(it) }
-            .firstOrNull { it.getString("id") == tool.id } }
-        if (candidate?.optBoolean("installed") != true) {
-            if (candidate?.optBoolean("sourceConfigured") == true && status.optString("signature") == "verified") {
-                ComponentManager.downloadAndInstall(activity, candidate.getString("id"), progress = { _, _ -> })
-            } else if (assets(activity, tool)) {
-                stageLocalTool(activity, tool)
-            } else {
-                error(uiText(R.string.steam_tool_unavailable, tool.label))
-            }
+    private fun provision(activity: Activity, dir: File, tool: SteamProtonTool, done: () -> Unit) {
+        val unpack = {
+            work(activity, uiText(R.string.steam_installing_tool), {
+                if (assets(activity, tool)) stageLocalTool(activity, tool)
+                check(ComponentManager.steamProton(activity, dir, null, tool.operation("install")).getBoolean("installed"))
+            }) { done() }
         }
-        check(ComponentManager.steamProton(activity, dir, null, tool.operation("install")).getBoolean("installed"))
+        if (assets(activity, tool)) unpack()
+        else ComponentSetupFlow.prepareTool(activity, tool, unpack)
     }
 
     private fun <T> work(
@@ -105,7 +93,7 @@ internal object SteamProton {
                 if (plan.missing.isNotEmpty()) info.text(uiText(R.string.steam_install_dependencies,
                     plan.missing.joinToString(uiText(R.string.steam_and), transform = SteamProtonPlan::dependencyName)))
                 if (!plan.installed) info.action(uiText(R.string.steam_install_tool)) {
-                    work(activity, uiText(R.string.steam_installing_tool), { install(activity, dir, tool) }) {
+                    provision(activity, dir, tool) {
                         Toast.makeText(activity, uiText(R.string.steam_tool_installed, tool.label), Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -162,9 +150,18 @@ internal object SteamProton {
     }
 
     fun launch(activity: Activity, game: SteamGame, openSteam: () -> Unit, start: (List<String>) -> Unit) {
-        val tool = SteamProtonPlan.selected(mode(activity, game.appId), recommendation(activity, game.appId))
-            ?: return start(emptyList())
-        prepare(activity, game.appId, directory(activity, game.steamDir), tool, false, openSteam, start)
+        val dir = directory(activity, game.steamDir)
+        val mode = mode(activity, game.appId)
+        val recommended = recommendation(activity, game.appId)
+        fun route(tool: SteamProtonTool?) {
+            if (tool == null) start(emptyList())
+            else prepare(activity, game.appId, dir, tool, false, openSteam, start)
+        }
+        if (mode == SteamProtonMode.Auto && recommended == null && dir == File(activity.filesDir, "steam")) {
+            work(activity, task = {
+                ComponentManager.steamProton(activity, dir, game.appId, "recommend").optString("tool")
+            }) { route(SteamProtonPlan.selected(mode, it)) }
+        } else route(SteamProtonPlan.selected(mode, recommended))
     }
 
     private fun prepare(
@@ -184,10 +181,9 @@ internal object SteamProton {
                 return@work
             }
             val valveSetup = plan.needsValveSetup
-            fun applyChoice() {
-                work(activity, if (plan.installed) null else uiText(R.string.steam_installing_version, tool.label), {
-                    if (!plan.installed) install(activity, dir, tool)
-                    else if (tool == SteamProtonTool.Overlay && assets(activity, tool)) stageLocalTool(activity, tool)
+            fun selectTool() {
+                work(activity, task = {
+                    if (plan.installed && tool == SteamProtonTool.Overlay && assets(activity, tool)) stageLocalTool(activity, tool)
                     val selected = ComponentManager.steamProton(activity, dir, id, tool.operation(plan.operation(manual)))
                     check(selected.getBoolean("selected")) { uiText(R.string.steam_choice_changed) }
                     plan.approvedTools(SteamProtonDownloads.missing(selected), selected.getBoolean("setup"))
@@ -199,7 +195,13 @@ internal object SteamProton {
                     } else start(tools)
                 }
             }
-            if (plan.ready && (!manual || !plan.fromSteam)) {
+            fun applyChoice() {
+                if (plan.installed) selectTool() else provision(activity, dir, tool, ::selectTool)
+            }
+            val automatic = !manual && tool == SteamProtonTool.Mobile &&
+                (plan.missing.isEmpty() || activity.getSystemService(android.net.ConnectivityManager::class.java)
+                    ?.isActiveNetworkMetered == false)
+            if (automatic || (plan.ready && (!manual || !plan.fromSteam))) {
                 applyChoice()
                 return@work
             }

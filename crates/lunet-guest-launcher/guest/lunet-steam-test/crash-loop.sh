@@ -2,7 +2,7 @@
 # Exercise the launcher's retry loop with a simulated Steam client and no grep.
 # Usage: crash-loop.sh [temporary-parent]   (needs busybox)
 source "$(dirname -- "$0")/busybox.bash" || exit 1
-setup_busybox "${1:-}" tail wc tr ls cat mkdir rm env head sleep kill
+setup_busybox "${1:-}" tail wc tr ls cat mkdir rm env head sleep kill ln chmod readlink
 busybox_path="$PWD/$W/bin"
 ulimit -c 0
 start=$(awk '/^HANDOFF_OPT_OUT=/{print NR; exit}' "$SRC")
@@ -22,6 +22,20 @@ a=$(head -n 1 actions); tail -n +2 actions > actions.n; cat actions.n > actions
 printf 'steam %s %s\n' "$DISPLAY" "$*" >> trace
 echo "Init: Installing breakpad exception handler for appid(steam)/version(1794424036)/tid($$)"
 case "$a" in
+  first_install)
+    service=S/steamrtarm64/pv-runtime/steam-runtime-steamrt/bin
+    mkdir -p "$service" S/linuxarm64
+    printf '#!/bin/bash\nexit 0\n' > "$service/steam-runtime-launcher-service"
+    chmod +x "$service/steam-runtime-launcher-service"
+    echo sdk > S/linuxarm64/steam-launch-wrapper
+    echo vgui > S/steamrtarm64/vgui2_s.so
+    echo 'Update complete, launching...'
+    exit 42 ;;
+  installed)
+    [[ "$HOME/.steam/sdkarm64/steam-launch-wrapper" -ef S/linuxarm64/steam-launch-wrapper &&
+       S/bin/vgui2_s.so -ef S/steamrtarm64/vgui2_s.so ]] || exit 93
+    steam-runtime-launcher-service || exit 94
+    exit 0 ;;
   upd42) echo "Update complete, launching Steam..."; exit 42 ;;
   plain42) exit 42 ;;
   seg) kill -SEGV $$ ;;
@@ -43,7 +57,9 @@ EOF
   chmod +x "$D/S/steamrtarm64/steam"
   {
     cat <<'EOF'
-S=./S
+S="$PWD/S"
+export HOME="$PWD/home"
+mkdir -p "$HOME/.steam"
 ARGS=(-gamepadui)
 STEAM_EXEC=()
 LUNET_STEAM_GS=0
@@ -69,6 +85,23 @@ check() { # name want_rc want_markers want_restarts
   else echo "FAIL $1 rc=$rc(want $2) markers=$m(want $3) restarts=$r(want $4)"; sed 's/^/   | /' "$D/out.txt" | tail -n 15; FAIL=1; fi
 }
 FAIL=0
+scenario first_install first_install installed
+check first_install 0 0 0
+first="$W/first_install"
+if [[ ! -L "$first/home/.steam/sdkarm64" || ! -L "$first/S/bin/vgui2_s.so" ]]; then
+  echo "FAIL links missing after update"; FAIL=1
+fi
+# Keep real files on later launches, repair a dangling symlink.
+rm "$first/home/.steam/sdkarm64" "$first/S/bin/vgui2_s.so"
+mkdir "$first/home/.steam/sdkarm64"
+echo kept > "$first/home/.steam/sdkarm64/original"
+ln -s missing "$first/S/bin/vgui2_s.so"
+echo ok > "$first/actions"
+run_case first_install
+if [[ $(cat "$first/home/.steam/sdkarm64/original") != kept ||
+      ! "$first/S/bin/vgui2_s.so" -ef "$first/S/steamrtarm64/vgui2_s.so" ]]; then
+  echo "FAIL client link repair"; FAIL=1
+fi
 scenario gamescope_failure plain42 ok
 check gamescope_failure 0 0 0
 client='steam :1 -no-cef-sandbox -nocrashmonitor -gamepadui'

@@ -19,11 +19,6 @@ internal class GuestImeSequence {
     val unsyncedAccepted: String get() = pendingAccept.orEmpty()
     var batchDepth: Int = 0
         private set
-    var acceptCount: Int = 0
-        private set
-    var lastAccepted: String = ""
-        private set
-
     private var pendingAccept: String? = null
 
     fun setComposingText(text: CharSequence?): GuestImeOp {
@@ -37,7 +32,7 @@ internal class GuestImeSequence {
         return GuestImeOp.Preedit(preedit)
     }
 
-    fun finishComposingText(): GuestImeOp {
+    fun finishComposingText(): GuestImeOp.Finish {
         val text = preedit
         preedit = ""
         if (text.isEmpty()) {
@@ -47,7 +42,6 @@ internal class GuestImeSequence {
             pendingAccept = text
             return GuestImeOp.Finish(accepted = "")
         }
-        accept(text)
         return GuestImeOp.Finish(accepted = text)
     }
 
@@ -56,7 +50,6 @@ internal class GuestImeSequence {
         preedit = ""
         pendingAccept = null
         val send = value.isNotEmpty()
-        if (send) accept(value)
         return GuestImeOp.Commit(utf16 = value.length, scalars = scalarCount(value), text = value, delivered = send)
     }
 
@@ -75,7 +68,7 @@ internal class GuestImeSequence {
         return GuestImeOp.BeginBatch
     }
 
-    fun endBatchEdit(): GuestImeOp {
+    fun endBatchEdit(): GuestImeOp.EndBatch {
         if (batchDepth > 0) batchDepth -= 1
         return GuestImeOp.EndBatch(accepted = if (batchDepth == 0) flushPending() else "")
     }
@@ -88,18 +81,31 @@ internal class GuestImeSequence {
     private fun flushPending(): String {
         val text = pendingAccept ?: return ""
         pendingAccept = null
-        accept(text)
         return text
-    }
-
-    private fun accept(text: String) {
-        lastAccepted = text
-        acceptCount += 1
     }
 
     companion object {
         fun scalarCount(text: String): Int = text.codePointCount(0, text.length)
     }
+}
+
+/** Keep UTF-16 offsets and code point boundaries without copying login text into the editor. */
+internal fun maskedImeText(text: CharSequence): String = buildString(text.length) {
+    for (ch in text) append(when {
+        ch.isHighSurrogate() -> '\uD83D'
+        ch.isLowSurrogate() -> '\uDD12'
+        else -> '\u2022'
+    })
+}
+
+/** Android positions <= 0 are relative to the insertion start. Positive ones count from its end. */
+internal fun guestImeCursor(text: CharSequence, end: Int, inserted: Int, position: Int): Int {
+    val origin = if (position > 0) end - 1 else end - inserted
+    val target = (origin.toLong() + position).coerceIn(0L, text.length.toLong()).toInt()
+    if (target in 1 until text.length && Character.isSurrogatePair(text[target - 1], text[target])) {
+        return if (target < end) target - 1 else target + 1
+    }
+    return target
 }
 
 internal sealed class GuestImeOp {
@@ -115,7 +121,13 @@ internal sealed class GuestImeOp {
 }
 
 /** Range to remove from Android's mirror, and the subset already committed to the guest. */
-internal data class GuestImeDeletion(val start: Int, val end: Int, val before: Int, val after: Int)
+internal data class GuestImeDeletion(val start: Int, val end: Int, val before: Int, val after: Int) {
+    // The local mirror may contain password masks. Edit the uncommitted word by its offsets.
+    fun remainingPreedit(word: String, composingStart: Int, left: Int, right: Int): String {
+        fun offset(index: Int) = (index - composingStart).coerceIn(0, word.length)
+        return word.removeRange(offset(right), offset(end)).removeRange(offset(start), offset(left))
+    }
+}
 
 internal fun guestImeDeletion(
     text: CharSequence, left: Int, right: Int, before: Int, after: Int, codePoints: Boolean,

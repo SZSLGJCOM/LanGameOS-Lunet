@@ -13,6 +13,28 @@ internal data class UpdateConfig(
     fun channel(preference: String?): String = preference?.takeIf { it in feeds } ?: "stable"
 }
 
+/** A user-imported catalog, private mirror or proxy must survive a change of release tag. */
+internal fun sameReleaseSources(previous: String, next: String): Boolean {
+    fun roots(bundle: String): Map<String, List<String>>? {
+        val raw = (MiniJson.parse(bundle, strict = true) as? Map<*, *>)?.get("sources") as? String ?: return null
+        val config = MiniJson.parse(raw, strict = true) as? Map<*, *> ?: return null
+        if (config.keys != setOf("sources", "mirrors")) return null
+        val sources = config["sources"] as? Map<*, *> ?: return null
+        val mirrors = config["mirrors"] as? Map<*, *> ?: return null
+        if (sources.isEmpty() || mirrors.keys != sources.keys) return null
+        return sources.entries.associate { (key, base) ->
+            val urls = listOf(base) + (mirrors[key] as? List<*> ?: return null)
+            if (urls.size < 2) return null
+            (key as? String ?: return null) to urls.map { value ->
+                val url = value as? String ?: return null
+                if (!UpdateProtocol.https(url) || !url.substringAfterLast('/').matches(Regex("v[0-9]+[.][0-9]+[.][0-9]+"))) return null
+                url.substringBeforeLast('/')
+            }
+        }
+    }
+    return roots(previous)?.let { it == roots(next) } == true
+}
+
 internal data class UpdateFile(val size: Long, val sha256: String, val urls: List<String>) {
     val name: String get() = UpdateProtocol.fileName(urls.first())
 }

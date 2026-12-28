@@ -1,39 +1,45 @@
 # 为 Lunet Linux 客体构建 PanVK-kbase
 
-面向使用 `/dev/mali0` 的 Mali 设备。产物为 ARM64 glibc Vulkan ICD，供 Linux 客体加载。Android 进程使用独立的 bionic 驱动。组件仍在开发验证阶段，分发许可待审。
+产物是面向 `/dev/mali0` 的 ARM64 glibc Vulkan ICD，供 Linux 客体加载。Android 进程使用独立的 bionic 驱动。这个配方只覆盖 `g615-v11-csf` 配置。
 
-## 固定输入
+## 复现发行包
 
-| 输入 | 版本或来源 |
-|---|---|
-| [Mesa](https://gitlab.freedesktop.org/mesa/mesa) | `5a07217f034b3e50d8c7c7794f97a2df1742613b`，26.3.0-devel |
-| [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android) | `cf70e02b918e1864cbcd746a7fefa57b96c673ce`，标签 `panvk-kbase-v26.3.1-3` |
-| 设备配置 | `g615-v11-csf`，按 [补丁序列](patches/series) 先调整上游的两份补丁，再应用设备配置的 228 份补丁，最后应用 5 份 Mesa 修正与 13 份 Host Export 补丁 |
-| 交叉工具链 | Debian trixie amd64，Debian 快照 `20261026T022331Z`、安全更新快照 `20261026T041303Z`。版本与输入摘要见 [构建脚本](build-panvk-cross.sh) |
-| 运行库 | [runtime-debs.lock](runtime-debs.lock) 记录 11 个 ARM64 包的版本、下载路径和摘要 |
-
-补丁序号用于确定应用顺序和追踪来源。[补丁说明](patches/README.md) 给出适用源码树、修改原因和验证范围。同一份补丁只应用一次。
-
-## 构建与打包
-
-在本目录运行以下命令。使用专用的 Linux x86_64 构建环境，准备 `debootstrap.deb` 和上述 kbase 提交的 GitHub 源码归档 `src.tar.gz`。将 `INPUTS` 指向它们所在的目录。脚本会核对两个文件的 SHA-256，在线获取 Debian 软件包和固定的 Mesa 提交。
-
-**请使用新建的工作目录。** `rootfs` 会重建目录中的工具链系统，`build` 会重建同名的 `run-<name>`。两步均在 chroot 中绑定挂载系统目录，需要 root 权限。请勿指向玩家的客体系统或已有游戏目录。
+在专用的 Linux x86_64 构建环境中进入本目录。需要 root、私有挂载命名空间、Python 3.11 或更新版本、Git、curl、dpkg-deb、binutils、GNU tar、gzip、zstd 和 patchelf。复核时使用 GNU tar 1.35、zstd 1.5.5 和 patchelf 0.18.0。工作目录必须不存在。
 
 ```sh
-work=$(mktemp -d)
-cp "${INPUTS:?}/debootstrap.deb" "$INPUTS/src.tar.gz" aarch64-gnu.ini "$work/"
-sudo env LUNET_PANVK_WORK_ROOT="$work" bash build-panvk-cross.sh rootfs
-sudo env LUNET_PANVK_WORK_ROOT="$work" bash build-panvk-cross.sh build hostexport
-
-EXPECT_SO=df4c9acd2f39ef8169e684bec869d05a9b23ce447bab27b8a7271d9f704b7f55 \
-  bash pack_component.sh "$work/out-hostexport/libvulkan_panfrost.so" \
-    runtime-debs.lock "$work/panvk-kbase-g615-v11-csf-hexp.tar.zst"
+work="$(mktemp -d)/panvk"
+sudo env LUNET_BUILD_JOBS=4 bash build-release.sh - "$work"
 ```
 
-`rootfs` 已包含版本校验。单独的 `verify` 用于复查现有工具链，输出 `rootfs-dpkg.txt` 和 `rootfs-debs-sha256.txt`。使用本地依赖包时，把 `LUNET_RUNTIME_DEB_DIR` 指向锁定的 deb 目录。打包需要 GNU tar、zstd、dpkg-deb、patchelf 和 binutils，联网下载还需 curl。
+将 `-` 换成已有的 `Lunet-0.0.1-Turnip-5a07217f-arm64-Sources.zip` 路径即可复用 [GitHub](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/tag/v0.0.1) 或 [GitCode](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases) 上的 0.0.1 源码附件。脚本只读取其中的原始 Mesa 快照，不应用 Turnip 补丁。
 
-`EXPECT_SO` 是移除调试信息、修改 RUNPATH 前的输入摘要。示例对应上表中的完整补丁集。省略时仍校验旧内测构建 `1b57d135e3b60f8ca898233fc0ff6ed3d25fe40aad220f60948aa0839feafc2f`。出现差异时应先核对源码、配置与工具链。新构建通过加载测试后，仍需单独做真机验证。
+有完整缓存时可离线复现。下例的 `INPUTS` 是保留了固定 kbase 源码归档、干净交叉工具链和运行库的目录。工具链由 `build-panvk-cross.sh rootfs` 创建，必须是未挂载的专用构建系统。脚本复制后再检查版本，原目录不会被用作构建输出。
+
+```sh
+sudo env LUNET_BUILD_JOBS=4 \
+  LUNET_KBASE_ARCHIVE="$INPUTS/src.tar.gz" \
+  LUNET_PANVK_TOOLCHAIN="$INPUTS/rootfs" \
+  LUNET_RUNTIME_DEB_DIR="$INPUTS/debs" \
+  bash build-release.sh "$INPUTS/Lunet-0.0.1-Turnip-5a07217f-arm64-Sources.zip" "$work"
+```
+
+交叉编译在 chroot 中使用固定目录。Mesa 通过 `MESA_GIT_SHA1_OVERRIDE` 取得版本号，源码快照没有 Git 仓库。上游工具如显示 `mesa: MISSING`，可检查构建目录中的 `src/git_sha1.h` 是否含 `git-5a07217f03`。
+
+| `out/` 中的文件 | SHA-256 |
+| --- | --- |
+| `libvulkan_panfrost.so`，去除符号后，修改 RUNPATH 前 | `b4722ca551b43f40d4580e227b18c9db6e53f3f8a0e94c4e93d5c608d94fad4b` |
+| `lunet-panvk-csf-26.3.1-lunet-arm64.tar.zst` | `9291e3cff5da9ad3387212cf41c01f3999472a649921aefecb858dc5c7df35e2` |
+
+## 固定输入与来源
+
+- [Mesa](https://gitlab.freedesktop.org/mesa/mesa/-/tree/5a07217f034b3e50d8c7c7794f97a2df1742613b) 版本为 26.3.0-devel，提交为 `5a07217f034b3e50d8c7c7794f97a2df1742613b`。
+- [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android/tree/cf70e02b918e1864cbcd746a7fefa57b96c673ce) 固定为 `cf70e02b918e1864cbcd746a7fefa57b96c673ce`。只解出构建工具脚本和所需的补丁目录。原始上游归档只供本地取材，不随发行包转发。
+- [交叉工具链](build-panvk-cross.sh) 使用 Debian trixie amd64 快照 `20261026T022331Z` 和安全更新快照 `20261026T041303Z`。[运行库清单](runtime-debs.lock) 锁定 11 份 ARM64 软件包。
+- [源码准备脚本](prepare_release.py) 校验两个归档、内嵌 Mesa 快照和[补丁序列](patches/series)。先应用两项 `zb` 修正，选取设备配置中 228 份补丁的 216 份和 10 个直接覆盖文件。排除 `csf-v11/055–064`、`103` 和 `229`。只有 `csf/007` 重算 hunk 行数。
+- 上游 `vp_runs.cl` 与 `pan_trace_gate.h` 全程排除。历史序列中的 `0007` 针对已排除的等待路径，本版采用其余 4 份 Mesa 修正和 13 份 Host Export 补丁。7 份上游补丁中需重定位的 10 个片段按目标文件和原始行号精确匹配，由[发行修正](patches/release/0001-rebase-csf-and-jm.patch)恢复。未知失败或非预期的输入树立即终止构建。
+- [Lunet 视口实现](patches/release/vp_runs.cl) 受仓库根目录 LICENSE 约束。构建前以相邻的 `tests/vp_runs.c` 运行主机测试。其余代码保留各自条款，见[原补丁通知](patches/NOTICE.txt)、[发行修正通知](patches/release/NOTICE.txt) 和配套的运行库通知、接口头及对应源码。
+
+准备完成的 Mesa 树含 12,967 个文件和链接。按脚本中的 `tree_digest` 检查路径、可执行位、文件内容和链接目标，结果为 `b6256739e68add28493676e31ebed47d164881c5d7ddb9d9ce725f246fc9b5c5`。
 
 ## 客体加载
 
@@ -47,7 +53,7 @@ EXPECT_SO=df4c9acd2f39ef8169e684bec869d05a9b23ce447bab27b8a7271d9f704b7f55 \
 
 ```sh
 bash ../lunet-turnip/check-guest-icd.sh "${GUEST_ROOT:?}" \
-  "$work/panvk-kbase-g615-v11-csf-hexp.tar.zst" panfrost
+  "$work/out/lunet-panvk-csf-26.3.1-lunet-arm64.tar.zst" panfrost
 ```
 
 检查依次让组件库、客体库优先，验证动态链接与加载器接口协商。GPU 设备创建、交换链呈现、同步和持续游戏表现均需另测。
@@ -56,21 +62,15 @@ bash ../lunet-turnip/check-guest-icd.sh "${GUEST_ROOT:?}" \
 
 ```sh
 bash tests/build_script_test.sh
-python3 spdx_audit.py "$work/run-hostexport/workspace/panvk/panvk-kbase-android" \
-  g615-v11-csf > "$work/audit.tsv"
-diff -u spdx-audit-g615-v11-csf.tsv "$work/audit.tsv"
-```
-
-脚本测试模拟挂载，覆盖清理失败、补丁顺序和文件识别。[来源清单](spdx-audit-g615-v11-csf.tsv) 按补丁与文件记录 721 条变更，另列 10 个直接复制文件。`modified` 中的 `-` 仅表示未在新增行找到声明。23 个新增文件和 1 个复制文件未标注 SPDX，7 个复制头文件声明 `GPL-2.0 WITH Linux-syscall-note`。这些文件及修改前的许可、来源和分发义务仍需人工审阅。
-
-检查 Host Export 时，将 `PROFILE_MESA` 指向仅应用完上游设备配置、尚未应用 Lunet 的 18 份 Mesa 补丁的源码树。检查工具只复制涉及的文件。
-
-```sh
-python3 tests/verify_hostexport_series.py --mesa-tree "${PROFILE_MESA:?}" --destination "$work/check"
+mesa="$work/rootfs/workspace/panvk/panvk-kbase-android/work/mesa"
 for test in tests/run_hexp_*_test.sh; do
-  sh "$test" "$work/check" || exit 1
+  sh "$test" "$mesa" || exit 1
 done
 ```
+
+脚本测试覆盖卸载失败、补丁顺序、重定位片段缺失或重复、未识别的补丁失败、源码摘要与归档变化。四项 Host Export 测试直接使用发行配方准备的 Mesa 树。
+
+历史开发入口 `build-panvk-cross.sh build` 仍使用完整补丁系列。[历史清单](spdx-audit-g615-v11-csf.tsv) 和 `tests/verify_hostexport_series.py` 针对该完整系列，含发行配方排除的输入。复核发行范围请同时检查 `prepare_release.py` 与发行附件中的实际清单。
 
 ## 历史基线的读法
 

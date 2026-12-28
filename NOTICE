@@ -18,7 +18,11 @@ Runtime components
   Linux packages, translation tools, graphics drivers and their patches
   are covered by their respective upstream terms. Building or downloading
   a component does not change its license. Keep the notices and applicable
-  corresponding sources with any redistribution.
+  corresponding sources with any redistribution. See scripts/lunet-rootfs/,
+  scripts/lunet-fex/, scripts/lunet-panvk/ and
+  apps/lunet/tools/x86-runtime-build/proton/DISTRIBUTION.md.
+  The official Steam client, Valve's lsteamclient bridge and games are
+  obtained directly through Steam and are not included in these archives.
 
 The names of games, services, devices and third-party products identify
 compatibility targets. They do not imply sponsorship or endorsement.

@@ -23,6 +23,7 @@ if [ -d "$R/etc/fonts" ]; then binds="$binds;$R/etc/fonts=/etc/fonts"; fi
 display=wayland-isolated-probe
 debug=-all
 log=0
+game=0
 guest() {
     g=$1
     h=$2
@@ -36,7 +37,7 @@ guest() {
         LD_LIBRARY_PATH="$C/root$M:$R/usr/lib:$R/usr/lib/pulseaudio" \
         PYTHONHOME="$F/python" WINELOADERNOEXEC=1 WINEDEBUG="$debug" PROTON_LOG="$log" \
         STEAM_COMPAT_DATA_PATH="$P" STEAM_COMPAT_CLIENT_INSTALL_PATH=/opt/steam \
-        STEAM_COMPAT_APP_ID=0 STEAM_COMPAT_INSTALL_PATH=/work SteamAppId=0 SteamGameId=0 \
+        STEAM_COMPAT_APP_ID=0 STEAM_COMPAT_INSTALL_PATH=/work SteamAppId=0 SteamGameId="$game" \
         WINEPREFIX="$P/pfx" LUNET_ISOLATED_PROBE=1 \
         "$H" "$L" --library-path "$C/root$M:$R/usr/lib:$R/usr/lib/pulseaudio" --argv0 "$g" "$h" "$@"
 }
@@ -79,10 +80,20 @@ if [ -f "$C/root/work/wl_smoke" ]; then
         mkdir -p "$C/root/opt/steam/linuxarm64" "$C/root/root/.steam"
         cp "$sdk" "$C/root/opt/steam/linuxarm64/steamclient.so"
         ln -s /opt/steam/linuxarm64 "$C/root/root/.steam/sdkarm64"
+        valve="steamapps/common/Proton 11.0 (ARM64)"
+        for file in version files/lib/wine/aarch64-unix/lsteamclient.so \
+                    files/lib/wine/aarch64-windows/lsteamclient.dll files/lib/wine/i386-windows/lsteamclient.dll; do
+            src="$D/files/steam/$valve/$file"
+            dst="$C/root/opt/steam/$valve/$file"
+            [ -f "$src" ] && [ ! -L "$src" ] || exit 69
+            mkdir -p "${dst%/*}"
+            cp "$src" "$dst"
+        done
         debug=-all,+steamclient,+steam
         log=1
+        game=1
         launch waitforexitandrun /work/window.exe
-        grep -q 'Loaded host steamclient from' "$C/root/root/steam-0.log" || exit 71
+        grep -q 'Loaded host steamclient from' "$C/root/root/steam-$game.log" || exit 71
         echo "Offline steam.exe + steamclient.so OK"
     else
         launch runinprefix 'Z:\work\window.exe'

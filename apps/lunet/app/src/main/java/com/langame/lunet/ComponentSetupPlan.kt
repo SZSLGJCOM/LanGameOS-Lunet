@@ -11,6 +11,7 @@ internal data class SetupItem(
     val size: Long,
     val downloaded: Long = 0,
     val abi: String = "",
+    val unpackedSize: Long? = null,
 ) {
     /** Bytes still to fetch. */
     val remaining: Long get() = (size - downloaded).coerceAtLeast(0)
@@ -65,9 +66,8 @@ internal sealed interface SetupPlan {
  *   copy of a complete part before the part is dropped, so item i needs what was fetched up to
  *   and including it plus a second copy of itself (earlier parts became same-sized payloads).
  * - [requiredBytes]: also covers the first launch, which unpacks every payload into a tree next
- *   to the kept archive. The catalog has no unpacked size, so a tree is estimated at
- *   [UNPACK_FACTOR] times its archive (zstd-compressed tar of a Linux userland); the UI says
- *   this part is an estimate.
+ *   to the kept archive. Use the signed installed size where provided and estimate only
+ *   archives whose publisher omitted it.
  */
 internal data class SetupSpace(val downloadBytes: Long, val installBytes: Long, val requiredBytes: Long, val freeBytes: Long) {
     /** Missing for the exact download and install; the download does not start while > 0. */
@@ -82,13 +82,13 @@ internal data class SetupSpace(val downloadBytes: Long, val installBytes: Long, 
         fun of(items: List<SetupItem>, freeBytes: Long): SetupSpace {
             var fetched = 0L
             var peak = 0L
-            var archives = 0L
+            var unpacked = 0L
             for (item in items) {
                 fetched += item.remaining
                 peak = maxOf(peak, fetched + item.size)
-                archives += item.size
+                unpacked += item.unpackedSize ?: (UNPACK_FACTOR * item.size)
             }
-            return SetupSpace(fetched, peak, maxOf(peak, fetched + UNPACK_FACTOR * archives), freeBytes)
+            return SetupSpace(fetched, peak, maxOf(peak, fetched + unpacked), freeBytes)
         }
     }
 }

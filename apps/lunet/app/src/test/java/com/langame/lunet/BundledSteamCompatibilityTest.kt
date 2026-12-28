@@ -28,7 +28,7 @@ class BundledSteamCompatibilityTest {
             assertFalse(SteamProtonPlan.recommended(SteamProtonMode.Original, tool))
         }
         // A Proton recommendation alone is not an observation of a particular game build.
-        assertEquals(SteamProtonPlan.TOOL, tools["1384160"])
+        assertEquals(SteamProtonTool.Mobile.id, tools["1384160"])
         assertNull(records["1384160"])
         assertNull(records["570"])
     }

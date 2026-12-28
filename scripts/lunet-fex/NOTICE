@@ -1,0 +1,34 @@
+Lunet Linux FEX 2611.1
+======================
+
+The Linux translator, server and graphics thunks are built from FEX-Emu/FEX
+commit 4f9c1f1e36443d22d7655477e34f51b95b685bf1 (FEX-2611.1).
+https://github.com/FEX-Emu/FEX/tree/4f9c1f1e36443d22d7655477e34f51b95b685bf1
+
+Lunet applied its mobile FEX patch to the shared disk cache and configuration.
+The thunk generator orders types by name before resolving dependencies so
+that its generated declarations do not depend on Clang's address layout.
+The Windows front ends in that patch are not part of this Linux build.
+The two host thunks target AArch64 Linux. Their guest counterparts target
+x86-64 Linux. No Steam client, proprietary driver or games are included.
+
+FEX and FEXCore are MIT-licensed. Original notices accompany the translator
+under share/doc/lunet-fex, preserving upstream relative paths. These include
+fmt, cpp-optparse, jemalloc, range-v3, rpmalloc, tiny-json, unordered_dense,
+xxHash and Khronos Vulkan headers. SoftFloat, Cephes, the kernel DRM UAPI
+and glcorearb.h also retain their notices in the original source files.
+The Linux syscall exception for applicable UAPI headers is described at
+https://www.kernel.org/doc/html/latest/process/license-rules.html .
+Development-header package notices appear under headers/.
+
+The corresponding patched build inputs and scripts are supplied in
+lunet-fex-2611.1-sources.tar.zst on the same release. See Lunet/LICENSE
+and Lunet/NOTICE for project-authored material. Each third-party component
+retains its own terms.
+
+The separate FEX x86 filesystem contains unmodified files from Debian trixie
+main packages for amd64, i386 and all. Original package notices and common
+license texts are included in usr/share/doc and usr/share/common-licenses.
+The package list at usr/share/doc/lunet-fex/packages.json identifies the
+binary and source versions. Carry the matching Debian indexes and complete
+corresponding source archives from the same release with the binaries.

@@ -131,8 +131,8 @@ class LinuxSessionService : Service() {
         // Invalidate an outstanding request before any new guest can write to its prefix.
         GameCheckpoint(noBackupFilesDir).invalidateExit()
         // A Proton setup opens Steam's download UI first, even though it carries a game pin.
-        steamStartup = if (type == GuestSessionType.STEAM && steamDir != null && !direct && protonTools.isEmpty()) {
-            SteamStartup(steamDir, game?.takeUnless { it.isBlank() })
+        steamStartup = if (type == GuestSessionType.STEAM && steamDir != null && !direct) {
+            SteamStartup(steamDir, game?.takeUnless { it.isBlank() }, installingTools = protonTools.isNotEmpty())
         } else null
         handle = try {
             if (type == GuestSessionType.STEAM || type == GuestSessionType.D3D11) {

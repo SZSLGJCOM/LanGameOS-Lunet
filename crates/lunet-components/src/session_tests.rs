@@ -108,11 +108,11 @@ fn d3d11_setup_profile_needs_wine_dxvk_and_fex_on_the_vkcube_rootfs() {
     assert_eq!(SetupProfile::D3d11.guest_profile(), GuestProfile::Vkcube);
     assert_eq!(SetupProfile::D3d11.name(), "d3d11");
     assert_eq!(
-        SetupProfile::D3d11.required_slots(),
+        SetupProfile::D3d11.required_slots(Some("x86_64-linux")),
         vec![Slot::Rootfs, Slot::VulkanDriver, Slot::Wine, Slot::Dxvk, Slot::X86Emulator]
     );
     assert_eq!(
-        SetupProfile::Vkcube.required_slots(),
+        SetupProfile::Vkcube.required_slots(None),
         vec![Slot::Rootfs, Slot::VulkanDriver]
     );
     assert_eq!(
@@ -149,6 +149,12 @@ fn d3d11_setup_profile_needs_wine_dxvk_and_fex_on_the_vkcube_rootfs() {
 
     install(&root, &store, &wine, b"w");
     install(&root, &store, &dxvk, b"d");
+    let slots = resolve(&cat, &store.state().unwrap(), GpuTier::Mali);
+    assert_eq!(setup_readiness(GpuTier::Mali, &slots, SetupProfile::D3d11), GuestReadiness::NeedsComponents);
+    let mut native = cat.clone();
+    native.components.iter_mut().find(|c| c.slot == Slot::Wine).unwrap().abi = "arm64ec-linux".into();
+    let slots = resolve(&native, &store.state().unwrap(), GpuTier::Mali);
+    assert_eq!(setup_readiness(GpuTier::Mali, &slots, SetupProfile::D3d11), GuestReadiness::Ready);
     install(&root, &store, &fex, b"f");
     let slots = resolve(&cat, &store.state().unwrap(), GpuTier::Mali);
     assert_eq!(setup_readiness(GpuTier::Mali, &slots, SetupProfile::D3d11), GuestReadiness::Ready);

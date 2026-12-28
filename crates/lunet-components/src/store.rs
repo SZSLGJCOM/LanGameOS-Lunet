@@ -589,6 +589,9 @@ pub struct SlotStatus {
     pub slot: Slot,
     /// Component the session will use, if any fits the tier.
     pub active: Option<String>,
+    /// The active launcher's ABI determines whether its interpreter is a separate package.
+    #[serde(skip)]
+    pub active_abi: Option<String>,
     /// The explicit selection was unusable and another installed component was chosen.
     pub fallback: bool,
     /// Catalog entries for this slot and tier, highest priority first.
@@ -617,7 +620,8 @@ pub fn resolve(catalog: &Catalog, state: &State, tier: GpuTier) -> Vec<SlotStatu
                     (id, fallback)
                 }
             };
-            SlotStatus { slot, active, fallback, candidates: fitting.iter().map(|c| c.id.clone()).collect() }
+            let active_abi = active.as_ref().and_then(|id| catalog.get(id).ok()).map(|c| c.abi.clone());
+            SlotStatus { slot, active, active_abi, fallback, candidates: fitting.iter().map(|c| c.id.clone()).collect() }
         })
         .collect()
 }
@@ -636,7 +640,8 @@ pub fn setup_readiness(tier: GpuTier, slots: &[SlotStatus], profile: SetupProfil
         return GuestReadiness::Unsupported;
     }
     let has = |slot: Slot| slots.iter().any(|s| s.slot == slot && s.active.is_some());
-    if profile.required_slots().into_iter().all(has) {
+    let wine = slots.iter().find(|s| s.slot == Slot::Wine).and_then(|s| s.active_abi.as_deref());
+    if profile.required_slots(wine).into_iter().all(has) {
         GuestReadiness::Ready
     } else {
         GuestReadiness::NeedsComponents

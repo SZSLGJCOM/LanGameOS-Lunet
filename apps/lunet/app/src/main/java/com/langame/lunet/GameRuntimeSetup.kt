@@ -17,21 +17,20 @@ internal data class RuntimeProfile(
     val install: List<SetupItem> = emptyList(),
     val blocked: List<SetupBlock> = emptyList(),
     val optional: List<SetupItem> = emptyList(),
+    val emulatorRequired: Boolean = true,
 ) {
     fun plan(configured: Boolean): SetupPlan = SetupPlan.decide(readiness, configured, install, blocked, optional)
 
     companion object {
         fun read(status: JSONObject, profile: String): RuntimeProfile {
             val setup = status.optJSONObject("setup")?.optJSONObject(profile)
-            fun items(key: String) = objects(setup?.optJSONArray(key)).map {
-                SetupItem(it.getString("slot"), it.getString("id"), it.getString("version"), it.getLong("size"),
-                    it.optLong("downloaded"), it.optString("abi"))
-            }
+            fun items(key: String) = objects(setup?.optJSONArray(key)).map { it.setupItem(it.getString("slot")) }
             return RuntimeProfile(
                 status.optJSONObject("profiles")?.optString(profile).orEmpty(),
                 items("install"),
                 objects(setup?.optJSONArray("blocked")).map { SetupBlock(it.getString("slot"), it.getString("reason")) },
                 items("optional"),
+                setup?.optBoolean("emulatorRequired", true) ?: true,
             )
         }
     }
@@ -48,7 +47,7 @@ internal class GameRuntimeSetup(
     private val active: Map<String, String>,
 ) {
     val windows: WineLayerState by lazy {
-        WineLayer.decide(local.readiness, configured, active, local.install, local.blocked)
+        WineLayer.decide(local.readiness, configured, active, local.install, local.blocked, local.emulatorRequired)
     }
 
     /** A fresh supported device can lack a driver until installation. A failed installed driver stays blocked. */
@@ -62,7 +61,8 @@ internal class GameRuntimeSetup(
 
         // An existing Wine installation may use Box64 or have DXVK disabled per game.
         // Do not replace it or force another translator onto a working Steam setup.
-        val needWindows = (game == GameRuntime.SteamDirect || game == GameRuntime.EpicClient) && "wine" !in active
+        val needsLayer = "wine" !in active || (!local.emulatorRequired && "dxvk" !in active)
+        val needWindows = (game == GameRuntime.SteamDirect || game == GameRuntime.EpicClient) && needsLayer
         if (base == SetupPlan.Ready && !needWindows) return SetupPlan.Ready
         val required = (base as? SetupPlan.Install)?.items.orEmpty().toMutableList()
         if (needWindows) {
@@ -87,7 +87,8 @@ internal class GameRuntimeSetup(
             val translation = when (wine.abi) {
                 "x86_64-linux" -> if ("fexRootfsDir" in active || "fexRootfs" in active) null
                     else available["fexRootfsDir"] ?: available["fexRootfs"]
-                "arm64ec-linux", "arm64x-linux", "aarch64-linux" -> available["fexDll"]
+                "arm64ec-linux", "arm64x-linux", "aarch64-linux" ->
+                    available["fexDll"]?.takeIf { local.emulatorRequired }
                 else -> null
             }
             // Keep translation files with their Wine install even if the other platform is deselected.
@@ -115,11 +116,29 @@ internal class GameRuntimeSetup(
     }
 }
 
-/** Keep enough space for the first launch. The player can always choose just this entry. */
-internal fun SetupPlan.Install.recommended(free: Long): Set<String> =
-    if (optional.isNotEmpty() && SetupSpace.of(items + optional, free).shortfall == 0L)
-        optional.mapTo(LinkedHashSet()) { it.id }
-    else emptySet()
+internal fun SetupPlan.needsCatalog(): Boolean = this == SetupPlan.NoCatalog ||
+    (this is SetupPlan.Blocked && blocks.any { it.reason == "noCandidate" })
+
+internal fun SetupPlan.Install.canStart(free: Long, verified: Boolean, metered: Boolean): Boolean =
+    verified && !metered && items.isNotEmpty() && SetupSpace.of(items, free).shortfall == 0L
+
+private fun JSONObject.setupItem(slot: String) = SetupItem(
+    slot, getString("id"), getString("version"), getLong("size"),
+    optLong("downloaded"), optString("abi"), optLong("unpackedSize").takeIf { it > 0 },
+)
+
+/** A game can select an exact compatibility tool even when a different tool is active. */
+internal fun steamToolPlan(status: JSONObject, tool: SteamProtonTool): SetupPlan {
+    if (!status.optBoolean("catalogConfigured")) return SetupPlan.NoCatalog
+    val slot = objects(status.optJSONArray("slots")).firstOrNull { it.optString("slot") == "steamProton" }
+    val candidate = objects(slot?.optJSONArray("candidates")).firstOrNull { it.getString("id") == tool.id }
+        ?: return SetupPlan.Blocked(listOf(SetupBlock("steamProton", "noCandidate")))
+    if (candidate.optBoolean("installed")) return SetupPlan.Ready
+    if (status.optString("signature") != "verified" || !candidate.optBoolean("sourceConfigured")) {
+        return SetupPlan.Blocked(listOf(SetupBlock("steamProton", "noSource")))
+    }
+    return SetupPlan.Install(listOf(candidate.setupItem("steamProton")))
+}
 
 private fun objects(array: JSONArray?): List<JSONObject> =
     if (array == null) emptyList() else List(array.length()) { array.getJSONObject(it) }

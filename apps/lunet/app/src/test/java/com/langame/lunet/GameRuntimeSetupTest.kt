@@ -16,16 +16,30 @@ class GameRuntimeSetupTest {
     private val ready = RuntimeProfile("ready")
     private val active = (windows + driver).associate { it.slot to it.id }
 
-    @Test fun firstUseCombinesAllSupportedEntriesAndCountsThePartialDriverOnce() {
+    @Test fun firstUseDownloadsOnlyTheRequestedRuntimeAndResumesItsDriver() {
         val setup = GameRuntimeSetup(true, steam, local, emptyMap())
-        for (game in GameRuntime.entries) {
+        val expected = mapOf(
+            GameRuntime.SteamClient to listOf(steamRoot, driver),
+            GameRuntime.SteamDirect to listOf(steamRoot, driver) + installOrder,
+            GameRuntime.EpicClient to listOf(steamRoot, driver) + installOrder,
+            GameRuntime.Local to listOf(localRoot, driver) + installOrder,
+        )
+        for ((game, files) in expected) {
             val plan = setup.plan(game) as SetupPlan.Install
-            val chosen = plan.recommended(10_000)
-            val items = SetupStorageReturn(plan, chosen).items
-            assertEquals(6, items.size)
-            assertEquals((listOf(steamRoot, localRoot, driver) + windows).toSet(), items.toSet())
-            assertEquals(1275L, SetupSpace.of(items, 10_000).downloadBytes)
+            assertTrue(plan.canStart(10_000, verified = true, metered = false))
+            assertEquals(files, plan.items)
+            assertEquals(files.sumOf { it.size } - 25, SetupSpace.of(plan.items, 10_000).downloadBytes)
+            assertEquals(files, SetupStorageReturn(plan, emptySet()).items)
         }
+    }
+
+    @Test fun catalogRequestsCoverMissingAndObsoleteSourcesOnly() {
+        assertTrue(SetupPlan.NoCatalog.needsCatalog())
+        assertTrue(SetupPlan.Blocked(listOf(SetupBlock("rootfsSteam", "noCandidate"))).needsCatalog())
+        assertFalse(SetupPlan.Blocked(listOf(SetupBlock("rootfsSteam", "noSource"))).needsCatalog())
+        assertFalse(SetupPlan.Ready.needsCatalog())
+        assertFalse(SetupPlan.Unsupported.needsCatalog())
+        assertFalse(SetupPlan.Install(listOf(driver)).needsCatalog())
     }
 
     @Test fun epicClientRequiresTheFullSystemAndWineEvenWithTheLocalSystemInstalled() {
@@ -41,12 +55,13 @@ class GameRuntimeSetupTest {
         val setup = GameRuntimeSetup(true, steam, local, emptyMap())
         val plan = setup.plan(GameRuntime.Local) as SetupPlan.Install
         val enoughForLocal = SetupSpace.of(local.install, 0).requiredBytes
-        assertTrue(plan.recommended(enoughForLocal).isEmpty())
         assertEquals(listOf(localRoot, driver) + installOrder, SetupStorageReturn(plan, emptySet()).items)
         assertEquals(listOf(steamRoot), plan.optional)
-        val full = SetupSpace.of(plan.items + plan.optional, 0).requiredBytes
-        assertEquals(setOf(steamRoot.id), plan.recommended(full))
-        assertTrue(plan.recommended(full - 1).isEmpty())
+        assertEquals(plan.items + steamRoot, SetupStorageReturn(plan, setOf(steamRoot.id)).items)
+        assertTrue(plan.canStart(enoughForLocal, verified = true, metered = false))
+        assertFalse(plan.canStart(enoughForLocal - 1, verified = true, metered = false))
+        assertFalse(plan.canStart(enoughForLocal, verified = false, metered = false))
+        assertFalse(plan.canStart(enoughForLocal, verified = true, metered = true))
     }
 
     @Test fun aMissingSteamSourceCannotPreventLocalPlay() {
@@ -110,6 +125,23 @@ class GameRuntimeSetupTest {
             assertFalse(item("fexRootfsDir") in plan.items + plan.optional)
             assertEquals(arm, plan.items.last())
         }
+    }
+
+    @Test fun nativeWineUsesItsOwnTranslatorAndRepairsAnInterruptedDxvkInstall() {
+        val mobile = item("wine").copy(abi = "arm64ec-linux")
+        val dxvk = item("dxvk")
+        val profile = local.copy(install = listOf(localRoot, driver, mobile, dxvk), emulatorRequired = false,
+            optional = listOf(item("fexDll"), item("fexRootfsDir")))
+        val setup = GameRuntimeSetup(true, steam, profile, emptyMap())
+        assertEquals(listOf(localRoot, driver, dxvk, mobile), (setup.plan(GameRuntime.Local) as SetupPlan.Install).items)
+        assertEquals(listOf(steamRoot, driver, dxvk, mobile), (setup.plan(GameRuntime.SteamDirect) as SetupPlan.Install).items)
+        val interrupted = GameRuntimeSetup(true, ready, profile.copy(install = listOf(localRoot, dxvk)),
+            mapOf("wine" to mobile.id, "vulkanDriver" to driver.id))
+        assertEquals(listOf(dxvk), (interrupted.plan(GameRuntime.SteamDirect) as SetupPlan.Install).items)
+        val active = mapOf("wine" to mobile.id, "dxvk" to dxvk.id)
+        val installed = GameRuntimeSetup(true, ready, ready.copy(emulatorRequired = false), active)
+        assertEquals(WineLayerState.Ready(active), installed.windows)
+        assertEquals(SetupPlan.Ready, installed.plan(GameRuntime.EpicClient))
     }
 
     @Test fun interruptedSteamDirectInstallationResumesOnlyTheMissingFiles() {

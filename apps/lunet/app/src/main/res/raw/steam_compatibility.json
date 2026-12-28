@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "games": {
-    "1384160": "proton-lunet-arm64",
-    "2445690": "proton-lunet-arm64",
-    "3478050": "proton-lunet-arm64",
-    "4148240": "proton-lunet-arm64"
+    "1384160": "proton-lunet-mobile-arm64",
+    "2445690": "proton-lunet-mobile-arm64",
+    "3478050": "proton-lunet-mobile-arm64",
+    "4148240": "proton-lunet-mobile-arm64"
   }
 }

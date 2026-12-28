@@ -14,6 +14,7 @@ pub(super) enum GuestInput {
         pressed: bool,
     },
     Text(Vec<DeliveryStep>),
+    FormInput(bool),
     Detach,
     PointerPosition {
         x: f64,
@@ -81,6 +82,13 @@ pub(crate) fn key(handle: jlong, scan_code: u16, extended: bool, pressed: bool) 
             s.push_input(GuestInput::Key { evdev, pressed });
         });
     }
+}
+
+/// A mode change must not overtake edits already waiting for the compositor.
+pub(crate) fn set_form_input(handle: jlong, enabled: bool) {
+    with_shared(handle, |s| {
+        s.push_input(GuestInput::FormInput(enabled));
+    });
 }
 
 fn text_edge_log(line: &str) {
@@ -331,6 +339,7 @@ pub(super) struct InputDelivery {
     pad_resync: bool,
     steps: VecDeque<DeliveryStep>,
     game: Option<GameTextKeys>,
+    steam: bool,
     batch_generation: u64,
 }
 
@@ -343,6 +352,7 @@ impl InputDelivery {
         .then(GameTextKeys::default);
         Self {
             game,
+            steam: matches!(kind, GuestKind::Steam { .. }),
             ..Self::default()
         }
     }
@@ -355,16 +365,45 @@ impl InputDelivery {
         focus_changed: bool,
     ) -> bool {
         if focus_changed {
-            self.cancel_game_text(server);
+            self.cancel_before(server, self.pending.len());
         }
         if let Ok(mut queue) = shared.input.lock()
             && !queue.is_empty()
         {
-            std::mem::swap(&mut self.pending, &mut *queue);
+            if self.pending.is_empty() {
+                std::mem::swap(&mut self.pending, &mut *queue);
+            } else {
+                self.pending.append(&mut queue);
+            }
         }
-        while let Some(input) = self.pending.pop_front() {
+        // Detach is cancellation, even when a keymap flush is blocking the queue.
+        if let Some(end) = self.pending.iter().rposition(|i| matches!(i, GuestInput::Detach)) {
+            self.cancel_before(server, end);
+        }
+        let mut sent_form_keys = false;
+        loop {
+            let form = self.game.as_ref().is_some_and(GameTextKeys::form);
+            // A subsequent click or raw key may switch fields. Finish the preceding
+            // edit first. Keep later input queued across any required Wayland flush.
+            if sent_form_keys && matches!(self.steps.front(), Some(DeliveryStep::InstallKeymap { .. })) {
+                break;
+            }
+            if form && !self.steps.is_empty() && !matches!(self.pending.front(), Some(GuestInput::Text(_))) {
+                self.advance(server, shared);
+                if !self.steps.is_empty() {
+                    break;
+                }
+                sent_form_keys = true;
+            }
+            let Some(input) = self.pending.pop_front() else {
+                if !form {
+                    self.advance(server, shared);
+                }
+                break;
+            };
             match input {
                 GuestInput::Key { evdev, pressed } => {
+                    sent_form_keys |= form;
                     if let Some(keys) = &mut self.game {
                         keys.raw_key(evdev, pressed, |code, down| server.inject_key(code, down));
                     } else {
@@ -372,6 +411,11 @@ impl InputDelivery {
                     }
                 }
                 GuestInput::Text(steps) => self.steps.extend(steps),
+                GuestInput::FormInput(enabled) => {
+                    if self.steam && let Some(keys) = &mut self.game {
+                        keys.set_form(enabled, |code, down| server.inject_key(code, down));
+                    }
+                }
                 GuestInput::Detach => self.cancel_game_text(server),
                 GuestInput::PointerPosition { x, y, motion } => {
                     server.inject_pointer_motion(x, y, motion);
@@ -393,7 +437,6 @@ impl InputDelivery {
                 .is_some_and(|pad| !pad.feed.flush(monotonic_ns()))
         });
 
-        self.advance(server, shared);
         self.game
             .as_ref()
             .is_some_and(|keys| keys.holding() || !self.steps.is_empty())
@@ -402,8 +445,20 @@ impl InputDelivery {
     /// Only unfinished text sequences or a full gamepad ring need a short retry.
     pub(super) fn needs_tick(&self) -> bool {
         self.pad_resync
+            || !self.pending.is_empty()
             || !self.steps.is_empty()
             || self.game.as_ref().is_some_and(GameTextKeys::holding)
+    }
+
+    fn cancel_before(&mut self, server: &mut Server, end: usize) {
+        if self.game.is_some() {
+            self.cancel_game_text(server);
+            for input in self.pending.iter_mut().take(end) {
+                if let GuestInput::Text(steps) = input {
+                    steps.retain(|step| !matches!(step, DeliveryStep::PulseEvdev { .. }));
+                }
+            }
+        }
     }
 
     fn cancel_game_text(&mut self, server: &mut Server) {

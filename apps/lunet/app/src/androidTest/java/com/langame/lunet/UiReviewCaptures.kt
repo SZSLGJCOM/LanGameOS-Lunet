@@ -142,13 +142,13 @@ internal fun captureUiReview(instrumentation: Instrumentation): String {
             val status = (tagged("detail-status") as TextView).text
             check("上次游玩" !in status && HomeUiText.lastLaunchPrefix !in status)
             val blocked = (tagged("detail-play") as TextView).text == HomeUiText.whyUnavailable
-            if (blocked) check(views().none { it.tag == "detail-client" || it.tag == "detail-steam-input" })
+            if (blocked) check(views().none { it.tag == "detail-direct" || it.tag == "detail-steam-input" })
             checkHomeActions(listOf(tagged("detail-play"), tagged("detail-favorite")), allowLabel = true)
             val tools = if (blocked) listOf("stream") else listOf("stream", "client", "steam-input")
             checkHomeActions((tools + listOf("lan", "saves", "settings")).map { tagged("detail-$it") })
             blocked
         }
-        if (!blocked) visible("detail-client", "detail-steam-input")
+        if (!blocked) visible("detail-direct", "detail-steam-input")
     }
     fun click(id: String) {
         instrumentation.runOnMainSync { check(tagged(id).performClick()) }

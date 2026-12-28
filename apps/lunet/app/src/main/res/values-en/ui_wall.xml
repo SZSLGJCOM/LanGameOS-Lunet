@@ -33,7 +33,7 @@
     <string name="library_wall_hint">Y Library · L1/R1 Switch</string>
     <string name="library_back_to">Back to %1$s</string>
     <string name="library_back_hint">\u0020· B Back</string>
-    <string name="library_steam_launch">Launch via Steam</string>
+    <string name="library_steam_direct">Run Windows executable directly</string>
     <string name="library_lan">LAN play</string>
     <string name="library_saves">Saves</string>
     <string name="library_manage_downloads">Downloads</string>

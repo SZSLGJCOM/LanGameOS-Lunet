@@ -248,7 +248,7 @@ fn complete(apps: &Path, id: u32, expected: &str) -> bool {
         })
 }
 
-fn proton_ready(dir: &Path) -> Result<bool, String> {
+fn proton_ready(dir: &Path, required: &[&str]) -> Result<bool, String> {
     let Some(version) = read_text(&dir.join("version"), 256).filter(|v| !v.trim().is_empty())
     else {
         return Ok(false);
@@ -256,15 +256,9 @@ fn proton_ready(dir: &Path) -> Result<bool, String> {
     if version.trim() != BUILD {
         return Err("Steam 的 Proton 版本已变化，当前工具仅支持 Proton 11.0-3 ARM64。请更新 Lunet 及其兼容工具。".into());
     }
-    // Valve's default prefix contains a relative link to steam.exe. Read its target.
-    Ok([
-        "proton",
-        "filelock.py",
-        "files/lib/wine/aarch64-unix/lsteamclient.so",
-        "files/share/default_pfx_arm64/drive_c/windows/system32/steam.exe",
-    ]
-    .iter()
-    .all(|file| fs::metadata(dir.join(file)).is_ok_and(|m| m.is_file() && m.len() > 0)))
+    Ok(required
+        .iter()
+        .all(|file| fs::metadata(dir.join(file)).is_ok_and(|m| m.is_file() && m.len() > 0)))
 }
 
 const MEDIA: &[&str] = &[
@@ -330,13 +324,35 @@ fn runtime_ready(dir: &Path) -> Result<bool, String> {
     Ok(found.iter().all(|v| *v))
 }
 
+// Only the Steam client supplies the Steamworks bridge. Mobile ships its own
+// Wine and media libraries and does not need a separate Steam Linux Runtime.
+pub(super) fn mobile_dependencies(steam: &Path) -> Result<Vec<u32>, String> {
+    let apps = steam.join("steamapps");
+    let bridge = [
+        "files/lib/wine/aarch64-unix/lsteamclient.so",
+        "files/lib/wine/aarch64-windows/lsteamclient.dll",
+        "files/lib/wine/i386-windows/lsteamclient.dll",
+    ];
+    if complete(&apps, PROTON, VALVE) && proton_ready(&apps.join("common").join(VALVE), &bridge)? {
+        Ok(Vec::new())
+    } else {
+        Ok(vec![PROTON])
+    }
+}
+
 /// Only the main library is mounted at the paths used by lunet-proton. Never
 /// treat a pending download or a copy in another library as an installed tool.
 pub(super) fn dependencies(steam: &Path) -> Result<Vec<u32>, String> {
     let apps = steam.join("steamapps");
     let common = apps.join("common");
     let mut missing = Vec::new();
-    if !complete(&apps, PROTON, VALVE) || !proton_ready(&common.join(VALVE))? {
+    let overlay = [
+        "proton",
+        "filelock.py",
+        "files/lib/wine/aarch64-unix/lsteamclient.so",
+        "files/share/default_pfx_arm64/drive_c/windows/system32/steam.exe",
+    ];
+    if !complete(&apps, PROTON, VALVE) || !proton_ready(&common.join(VALVE), &overlay)? {
         missing.push(PROTON);
     }
     if !complete(&apps, RUNTIME, SLR) || !runtime_ready(&common.join(SLR))? {

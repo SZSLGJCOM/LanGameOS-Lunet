@@ -86,6 +86,25 @@ internal class UpdateRepository(
             release.fingerprint == preferences.getString("$key.digest", null)) { uiText(R.string.update_version_changed) }
     }
 
+    /** Only the APK's signed channel can provision a game without a source picker. */
+    fun prepareGameCatalog(status: JSONObject): Boolean {
+        val existing = status.optBoolean("catalogConfigured")
+        if (offline != null || status.optBoolean("offline")) return false
+        val installed = File(ComponentManager.root(app), "setup.json")
+        if (existing && (status.optString("signature") != "verified" || !installed.isFile)) return false
+        val release = checkRelease()
+        if (!hasNewSetup(release)) return false
+        val (bundle, _) = review(release)
+        if (existing) {
+            val old = installed.inputStream().use(SetupConfigInput::read)
+            if (!sameReleaseSources(old, bundle)) return false
+        }
+        if (cancelled()) throw DownloadCancelled()
+        requireCurrent(release)
+        ComponentManager.importUpdate(app, bundle)
+        return true
+    }
+
     fun hasNewSetup(release: UpdateRelease): Boolean {
         val spec = release.components ?: return false
         val active = File(ComponentManager.root(app), "setup.json")

@@ -31,6 +31,7 @@ object NativeBridge {
     @JvmStatic external fun releasePointer(handle: Long)
     @JvmStatic external fun keyboardKey(handle: Long, scanCode: Int, extended: Boolean, pressed: Boolean, modifiers: Int)
     @JvmStatic external fun commitText(handle: Long, text: String)
+    @JvmStatic external fun setGuestFormInput(handle: Long, enabled: Boolean)
     @JvmStatic external fun setGuestPreedit(handle: Long, text: String)
     @JvmStatic external fun finishGuestComposition(handle: Long)
     @JvmStatic external fun deleteSurroundingTextInCodePoints(handle: Long, beforeLength: Int, afterLength: Int)

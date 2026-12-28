@@ -70,6 +70,26 @@ class SteamStartupTest {
         assertNull(start.poll(120_000, present))
     }
 
+    @Test fun singleUpdateCheckRemainsCoveredAcrossSteamNetworkRetry() {
+        val bootstrap = log("bootstrap_log")
+        val start = start()
+        val policy = SessionTakeoverPolicy("Steam", waitsForUsablePresent = true)
+        bootstrap.appendText("Startup - updater built\nVerification complete\nChecking for available update...\n")
+        assertEquals(SteamStartup.Phase.Checking, start.poll(0, present)?.phase)
+        bootstrap.appendText("Error: Download failed: http error 0\n")
+        val retry = policy.observe(present, start.poll(8_500, present))
+        assertFalse(retry.handOver)
+        assertTrue(retry.canShowSteam)
+        bootstrap.appendText("Startup - updater built\nManifest download: send request\n")
+        assertEquals(SteamStartup.Phase.Checking, start.poll(9_000, present)?.phase)
+        bootstrap.appendText("Downloading update (39,153 of 355,045 KB)...\n")
+        val update = start.poll(14_000, present)
+        assertEquals(SteamStartup.Phase.Downloading, update?.phase)
+        assertEquals(11, update?.percent)
+        bootstrap.appendText("Fatal Error: Update stopped\n")
+        assertTrue(policy.observe(present, start.poll(15_000, present)).handOver)
+    }
+
     @Test fun loginPromptsFailuresAndManualRevealDoNotTrapThePlayer() {
         val login = log("steamui_login")
         for (event in listOf("WelcomeDialog - OK", "WaitingForCredentials - OK", "Unknown - Failed")) {
@@ -86,6 +106,51 @@ class SteamStartupTest {
         start.dismiss()
         assertTrue(policy.observe(present, start.poll(3_500, present)).handOver)
         assertTrue(SessionTakeoverPolicy("direct").observe(present, progress).handOver)
+    }
+
+    @Test fun credentialsAreDetectedAfterHandoverAndClearedWhenTheFormCloses() {
+        val login = log("steamui_login")
+        login.writeText("SetLoginState: WaitingForCredentials - OK\n")
+        val startup = start()
+        startup.dismiss()
+        assertNull(startup.poll(1000, present))
+        assertFalse(startup.waitingForCredentials)
+        login.appendText("SetLoginState: WelcomeDialog - OK\nSetLoginState: WaitingForCredentials -")
+        assertNull(startup.poll(1500, present))
+        assertFalse(startup.waitingForCredentials)
+        login.appendText(" OK\n")
+        assertNull(startup.poll(2000, present))
+        assertTrue(startup.waitingForCredentials)
+        login.appendText("SetLoginState: WaitingForServerResponse - OK\n")
+        assertNull(startup.poll(2500, present))
+        assertFalse(startup.waitingForCredentials)
+        login.appendText("SetLoginState: WaitingForCredentials - OK\n")
+        startup.poll(3000, present)
+        assertTrue(startup.waitingForCredentials)
+        login.appendText("SetLoginState: Success - OK\n")
+        assertNull(startup.poll(3500, present))
+        assertFalse(startup.waitingForCredentials)
+    }
+
+    @Test fun installingToolsCanAskForLoginWithoutTakingOverTheSteamWindow() {
+        val login = log("steamui_login")
+        val startup = SteamStartup(tmp.root, installingTools = true)
+        assertNull(startup.clientDir)
+        login.appendText("SetLoginState: WaitingForNetwork - OK\n")
+        assertNull(startup.poll(1000, present))
+        login.appendText("SetLoginState: WaitingForCredentials - OK\n")
+        assertNull(startup.poll(1500, present))
+        assertTrue(startup.waitingForCredentials)
+    }
+
+    @Test fun aGameFrameRestoresGameKeysEvenIfSteamSkippedTheLoginResult() {
+        val login = log("steamui_login")
+        val startup = SteamStartup(tmp.root, "42")
+        login.appendText("SetLoginState: WaitingForCredentials - OK\n")
+        assertNull(startup.poll(1000, present))
+        assertTrue(startup.waitingForCredentials)
+        assertNull(startup.poll(2000, "steam running frames=1 path=host-export $present"))
+        assertFalse(startup.waitingForCredentials)
     }
 
     @Test fun protonGameWaitsPastTheSteamWindowAndProcessCreationForAGameFrame() {

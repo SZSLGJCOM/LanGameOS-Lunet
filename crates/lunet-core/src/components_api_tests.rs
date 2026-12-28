@@ -1370,6 +1370,16 @@ fn d3d11_setup_plan_requires_wine_dxvk_and_fex() {
     );
     assert_eq!(slots("d3d11", "optional"), vec!["vkd3d"]);
     assert!(!slots("d3d11", "optional").contains(&"wine".to_owned()));
+    assert_eq!(status["setup"]["d3d11"]["emulatorRequired"], true);
+    let arm = call(
+        json!({"op": "status", "root": root_s, "catalog": catalog.replace("x86_64-linux", "arm64ec-linux"),
+            "abi": "arm64-v8a", "sources": r#"{"sources":{"main":"https://mirror.invalid/c"}}"#}),
+        GpuTier::AdrenoA7xx,
+    ).unwrap();
+    let arm = &arm["setup"]["d3d11"];
+    assert_eq!(arm["emulatorRequired"], false);
+    let slots: Vec<_> = arm["install"].as_array().unwrap().iter().map(|c| c["slot"].as_str().unwrap()).collect();
+    assert_eq!(slots, ["rootfs", "vulkanDriver", "wine", "dxvk"]);
     for (profile, list) in [("d3d11", "install"), ("steam", "optional")] {
         let wine = status["setup"][profile][list].as_array().unwrap().iter()
             .find(|item| item["slot"] == "wine").unwrap();

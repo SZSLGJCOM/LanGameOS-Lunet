@@ -127,16 +127,6 @@ pub(super) fn apply_components(
         if let Some((host, guest)) = probe.bind() {
             spec.binds.push(Bind { host, guest });
         }
-        // The pinned entry may be named just icd.json. Request collection for
-        // this manifest only, before a bridge or engineering override is applied.
-        if graphics.is_some_and(|gpu| gpu.collect_turnip)
-            && let Some((_, icd)) = component_env
-                .iter()
-                .find(|(key, _)| key == "VK_DRIVER_FILES")
-        {
-            spec.extra_env
-                .push(("LUNET_TURNIP_COLLECT_ICD".into(), icd.clone()));
-        }
         // FEX's GL thunk (x86 programs -> host libGL -> Zink) needs ThunksDB.json at its data dir.
         let fex_data = crate::guest_gl::fex_data_bind(
             spec.binds

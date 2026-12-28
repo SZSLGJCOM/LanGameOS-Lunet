@@ -121,10 +121,13 @@ internal object DefaultSetupSource {
         return checkNotNull(loadRemoteCatalogConfig(file)) { ComponentSetupText.defaultSetupRejected }
     }
 
+    fun hasReleaseDescriptor(context: Context): Boolean =
+        asset(context, REMOTE_ASSET_PATH)?.use { true } == true
+
     /** Only APK/private provisioning can initiate a first-run request without a source picker. */
     fun autoPreviewAvailable(context: Context): Boolean =
         asset(context, ASSET_PATH)?.use { true } == true ||
-            asset(context, REMOTE_ASSET_PATH)?.use { true } == true ||
+            hasReleaseDescriptor(context) ||
             trustedProductFile(context).isFile || remoteCatalogConfigFile(context).isFile
 
     /** Only a provisioned catalog can extend its reviewed mirrors to a separate CDN host. */

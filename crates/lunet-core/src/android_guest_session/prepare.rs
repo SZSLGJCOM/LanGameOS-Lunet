@@ -13,9 +13,8 @@ use lunet_components::{ComponentError, extract};
 use lunet_guest_launcher::steam_session;
 use lunet_guest_launcher::{Bind, SessionDirs};
 use lunet_pc_runtime::backend::GpuBackend;
-use lunet_pc_runtime::manifest::Sha256Digest;
 use lunet_pc_runtime::session::FailureKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 pub(super) fn check_storage(
@@ -90,8 +89,6 @@ pub(super) fn check_storage(
 
 /// The lease covers the imported tree and every process using the selected components.
 pub(super) struct Components {
-    pub(super) bundle: PathBuf,
-    pub(super) sha: Sha256Digest,
     pub(super) binds: Vec<Bind>,
     pub(super) env: Vec<(String, String)>,
     pub(super) game: Option<GameConfig>,
@@ -111,9 +108,11 @@ pub(super) fn pin(
     let spec = match &config.source {
         RootfsSource::Components(spec) => spec,
         RootfsSource::Bundle { bundle, sha, .. } => {
+            shared.milestone("components_resolved");
+            if !super::rootfs::import(&config.kind, shared, Path::new(&dirs.rootfs), bundle, sha)? {
+                return Ok(None);
+            }
             return Ok(Some(Components {
-                bundle: bundle.clone(),
-                sha: sha.clone(),
                 binds: Vec::new(),
                 env: Vec::new(),
                 game: None,
@@ -169,6 +168,16 @@ pub(super) fn pin(
             .and_then(|_| verify_entry(c))
             .map_err(|e| invalid(e.to_string()))?;
     }
+    shared.milestone("components_resolved");
+    dirs.rootfs = prepared.rootfs_dir.clone();
+    let rootfs = Path::new(&dirs.rootfs);
+    if let Some(parent) = rootfs.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| invalid(format!("rootfs dir: {e}")))?;
+    }
+    let sha = parse_sha(&prepared.rootfs_sha256).map_err(invalid)?;
+    if !super::rootfs::import(&config.kind, shared, rootfs, &prepared.rootfs_payload, &sha)? {
+        return Ok(None);
+    }
     let mut graphics = None;
     let vk_driver_mode = VkDriverMode::resolve(&prepared.env, Path::new(&config.dirs.runtime_dir));
     let pinned_icd = prepared
@@ -177,14 +186,21 @@ pub(super) fn pin(
     // Recheck after unpack using this title's pinned driver rather than the global
     // selection. Keep the same choice through cache accounting and PRoot setup.
     if vk_driver_mode == VkDriverMode::Auto && !matches!(config.kind, GuestKind::Desktop) {
-        let probed = local_graphics(
+        let probe = || local_graphics(
             None,
             Some(Path::new(&dirs.native_lib_dir)),
             Some(Path::new(&spec.root)),
             Path::new(&dirs.runtime_dir).parent(),
             pinned_icd.map(|pin| pin.tree.as_path()),
         );
+        let mut probed = probe();
         if spec.dev_tier.is_none() {
+            if let (Some(report), Some(driver)) = (probed.pending_report, pinned_icd) {
+                if !super::preflight::measure(dirs, shared, Path::new(&spec.root), &driver.tree, report)? {
+                    return Ok(None);
+                }
+                probed = probe();
+            }
             probed.check_launch(config).map_err(invalid)?;
         }
         graphics = Some(probed);
@@ -243,19 +259,12 @@ pub(super) fn pin(
             "reason": reason,
         }));
     }
-    if let Some(parent) = Path::new(&prepared.rootfs_dir).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| invalid(format!("rootfs dir: {e}")))?;
-    }
-    dirs.rootfs = prepared.rootfs_dir;
     let binds: Vec<Bind> = prepared
         .binds
         .into_iter()
         .map(|(host, guest)| Bind { host, guest })
         .collect();
-    let sha = parse_sha(&prepared.rootfs_sha256).map_err(invalid)?;
     Ok(Some(Components {
-        bundle: prepared.rootfs_payload,
-        sha,
         binds,
         env: prepared.env,
         game: prepared.game,

@@ -54,6 +54,97 @@ fn frame_polled_game_can_replace_a_prefilled_name_and_confirm() {
 }
 
 #[test]
+fn form_edits_finish_in_order_before_a_field_change_in_the_same_tick() {
+    let mut ime = GuestTextEngine::new();
+    let mut actions = ime.commit("aaA22@.-");
+    actions.extend(ime.delete(1, 1));
+    actions.extend(ime.commit("!"));
+    let mut steps = VecDeque::from(plan_delivery(&actions));
+    let mut keys = GameTextKeys::default();
+    keys.set_form(true, |_, _| unreachable!());
+    assert!(keys.form());
+    let mut events = Vec::new();
+    let mut send = |code, down| events.push((code, down));
+    let now = Instant::now();
+    keys.advance(now, &mut steps, &mut send);
+    // Raw Tab and a pointer press both change fields. Neither may cut off an edit.
+    keys.raw_key(15, true, &mut send);
+    keys.raw_key(15, false, &mut send);
+    keys.cancel(&mut steps, &mut send);
+    steps.extend(plan_delivery(&ime.commit("b")));
+    keys.advance(now, &mut steps, &mut send);
+    assert!(steps.is_empty() && !keys.holding());
+    assert_eq!(
+        events,
+        [
+            (30, true), (30, false), (30, true), (30, false),
+            (42, true), (30, true), (30, false), (42, false),
+            (3, true), (3, false), (3, true), (3, false),
+            (42, true), (3, true), (3, false), (42, false),
+            (52, true), (52, false), (12, true), (12, false),
+            (14, true), (14, false), (111, true), (111, false),
+            (42, true), (2, true), (2, false), (42, false),
+            (15, true), (15, false), (48, true), (48, false),
+        ]
+    );
+}
+
+#[test]
+fn form_respects_keymap_flushes_and_raw_shift_then_restores_game_pacing() {
+    let mut ime = GuestTextEngine::new();
+    let mut steps = VecDeque::from(plan_delivery(&ime.commit("AA")));
+    let unicode = plan_delivery(&ime.commit("你"));
+    steps.extend(unicode.clone());
+    let mut keys = GameTextKeys::default();
+    keys.set_form(true, |_, _| unreachable!());
+    let now = Instant::now();
+    let mut events = Vec::new();
+    let mut send = |code, down| events.push((code, down));
+    keys.raw_key(42, true, &mut send);
+    assert!(!keys.advance(now, &mut steps, &mut send));
+    assert_eq!(steps, unicode);
+    keys.raw_key(42, false, &mut send);
+    // A detach while the new mapping is pending cancels just the untyped keys.
+    keys.cancel(&mut steps, &mut send);
+    assert_eq!(steps, &unicode[..2]);
+    assert_eq!(events, [(42, true), (30, true), (30, false), (30, true), (30, false), (42, false)]);
+
+    keys.set_form(false, |_, _| unreachable!());
+    assert!(!keys.form());
+    let mut steps = VecDeque::from(plan_delivery(&ime.commit("bb")));
+    assert!(!keys.advance(now, &mut steps, |_, _| {}));
+    assert!(keys.holding());
+    assert_eq!(steps.len(), 1);
+}
+
+#[test]
+fn entering_a_form_releases_the_sampled_key_and_stops_at_a_flush_barrier() {
+    let mut ime = GuestTextEngine::new();
+    let mut steps = VecDeque::from(plan_delivery(&ime.commit("Ab")));
+    steps.push_back(DeliveryStep::FlushBarrier);
+    steps.extend(plan_delivery(&ime.enter()));
+    let mut keys = GameTextKeys::default();
+    let now = Instant::now();
+    let mut events = Vec::new();
+    let mut send = |code, down| events.push((code, down));
+    keys.advance(now, &mut steps, &mut send);
+    assert!(keys.holding());
+    keys.set_form(true, &mut send);
+    assert!(!keys.holding());
+    assert!(!keys.advance(now, &mut steps, &mut send));
+    assert_eq!(steps.pop_front(), Some(DeliveryStep::FlushBarrier));
+    assert_eq!(steps.len(), 1);
+    keys.advance(now, &mut steps, &mut send);
+    assert_eq!(
+        events,
+        [
+            (42, true), (30, true), (30, false), (42, false),
+            (48, true), (48, false), (28, true), (28, false),
+        ]
+    );
+}
+
+#[test]
 fn game_cancel_releases_held_keys_and_preserves_the_next_unicode_mapping() {
     let mut ime = GuestTextEngine::new();
     let mut steps = VecDeque::from(plan_delivery(&ime.commit("Ab")));

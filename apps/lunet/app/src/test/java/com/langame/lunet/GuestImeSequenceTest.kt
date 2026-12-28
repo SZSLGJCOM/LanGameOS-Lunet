@@ -20,8 +20,7 @@ class GuestImeSequenceTest {
         assertEquals(GuestImeOp.Preedit(ni), ime.setComposingText(ni))
         val commit = ime.commitText(ni)
         assertEquals(GuestImeOp.Commit(utf16 = 1, scalars = 1, text = ni, delivered = true), commit)
-        assertEquals(1, ime.acceptCount)
-        assertEquals(ni, ime.lastAccepted)
+        assertEquals(GuestImeOp.Finish(""), ime.finishComposingText())
     }
 
     @Test
@@ -30,9 +29,7 @@ class GuestImeSequenceTest {
         ime.setComposingText("ni")
         ime.setComposingText("\u4F60")
         assertEquals(GuestImeOp.Finish(accepted = "\u4F60"), ime.finishComposingText())
-        assertEquals(1, ime.acceptCount)
         assertEquals(GuestImeOp.Finish(accepted = ""), ime.finishComposingText())
-        assertEquals(1, ime.acceptCount)
     }
 
     @Test
@@ -42,7 +39,7 @@ class GuestImeSequenceTest {
         val second = ime.commitText("\u4E2D") as GuestImeOp.Commit
         assertTrue(first.delivered && second.delivered)
         assertEquals(first, second)
-        assertEquals(2, ime.acceptCount)
+        assertEquals(GuestImeOp.Commit(1, 1, "\u4E2D"), first)
     }
 
     @Test
@@ -53,7 +50,7 @@ class GuestImeSequenceTest {
         val first = ime.commitText("\u4E2D") as GuestImeOp.Commit
         val second = ime.commitText("\u4E2D") as GuestImeOp.Commit
         assertTrue(first.delivered && second.delivered)
-        assertEquals(3, ime.acceptCount)
+        assertEquals(first, second)
     }
 
     @Test
@@ -62,7 +59,7 @@ class GuestImeSequenceTest {
         ime.setComposingText("\u4E2D")
         assertEquals(GuestImeOp.Preedit(""), ime.setComposingText(""))
         assertEquals(GuestImeOp.Finish(accepted = ""), ime.finishComposingText())
-        assertEquals(0, ime.acceptCount)
+        assertTrue(ime.unsyncedAccepted.isEmpty())
     }
 
     @Test
@@ -102,7 +99,7 @@ class GuestImeSequenceTest {
         ime.setComposingText("你")
         ime.finishComposingText()
         assertEquals(GuestImeOp.Delete(1, 0), ime.delete(1, 0))
-        assertEquals(1, ime.acceptCount)
+        assertTrue(ime.unsyncedAccepted.isEmpty())
         assertEquals(GuestImeOp.EndBatch(), ime.endBatchEdit())
     }
 
@@ -114,7 +111,7 @@ class GuestImeSequenceTest {
         ime.finishComposingText()
         assertEquals(GuestImeOp.Commit(0, 0, "", false), ime.commitText(""))
         assertEquals(GuestImeOp.EndBatch(), ime.endBatchEdit())
-        assertEquals(0, ime.acceptCount)
+        assertTrue(ime.unsyncedAccepted.isEmpty())
     }
 
     @Test
@@ -123,9 +120,9 @@ class GuestImeSequenceTest {
         assertEquals(GuestImeOp.BeginBatch, ime.beginBatchEdit())
         ime.setComposingText("\u4E2D")
         assertEquals(GuestImeOp.Finish(accepted = ""), ime.finishComposingText())
-        assertEquals(0, ime.acceptCount)
+        assertEquals("\u4E2D", ime.unsyncedAccepted)
         assertEquals(GuestImeOp.EndBatch(accepted = "\u4E2D"), ime.endBatchEdit())
-        assertEquals(1, ime.acceptCount)
+        assertTrue(ime.unsyncedAccepted.isEmpty())
     }
 
     @Test
@@ -137,7 +134,30 @@ class GuestImeSequenceTest {
         val commit = ime.commitText("\u4F60") as GuestImeOp.Commit
         assertTrue(commit.delivered)
         assertEquals(GuestImeOp.EndBatch(accepted = ""), ime.endBatchEdit())
-        assertEquals(1, ime.acceptCount)
-        assertEquals("\u4F60", ime.lastAccepted)
+        assertEquals(GuestImeOp.Commit(1, 1, "\u4F60"), commit)
+        assertTrue(ime.unsyncedAccepted.isEmpty())
+    }
+
+    @Test
+    fun passwordMirrorKeepsOnlyEditingBoundaries() {
+        val masked = maskedImeText("ab🙂z")
+        assertEquals("••🔒•", masked)
+        val edit = guestImeDeletion(masked, 4, 4, 1, 0, true, 1, 5)!!
+        assertEquals(GuestImeDeletion(2, 4, 0, 0), edit)
+        assertEquals("bz", edit.remainingPreedit("b🙂z", 1, 4, 4))
+        val both = guestImeDeletion(masked, 2, 2, 3, 1, true, 1, 5)!!
+        assertEquals(1, both.before)
+        assertEquals("z", both.remainingPreedit("b🙂z", 1, 2, 2))
+    }
+
+    @Test
+    fun cursorCountsFromTheInsertionAndNeverSplitsASupplementaryCharacter() {
+        val text = "🙂ab🙂"
+        assertEquals(2, guestImeCursor(text, 4, 2, 0))
+        assertEquals(4, guestImeCursor(text, 4, 2, 1))
+        assertEquals(0, guestImeCursor(text, 4, 2, -1))
+        assertEquals(6, guestImeCursor(text, 4, 2, 2))
+        assertEquals(0, guestImeCursor(text, 4, 2, Int.MIN_VALUE))
+        assertEquals(6, guestImeCursor(text, 4, 2, Int.MAX_VALUE))
     }
 }

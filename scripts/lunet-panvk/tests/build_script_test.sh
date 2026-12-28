@@ -100,4 +100,10 @@ if audit > /dev/null 2>"$T/err" || ! grep -q 'unknown.patch' "$T/err"; then
 else
     ok audit_rejects_unrecognized_patch
 fi
+if bash -n "$HERE/../build-release.sh" && python3 -B "$HERE/test_release.py" >"$T/release.log" 2>&1; then
+    ok release_source_selection
+else
+    cat "$T/release.log" >&2
+    bad release_source_selection
+fi
 echo "pass=$PASS fail=$FAIL"; [ $FAIL -eq 0 ]

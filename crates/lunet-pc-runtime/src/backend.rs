@@ -546,21 +546,50 @@ fn select_panvk(panvk: Option<&PanVkProbe>) -> BackendDecision {
     if !fingerprint_verified(probe) {
         return BackendDecision::NoLocal(NoBackendReason::FingerprintMismatch);
     }
-    match probe.smoke {
+    panvk_capabilities(probe.smoke, &probe.caps, LocalSupport::Tested)
+}
+
+/// A glibc ICD is measured inside its own Linux environment. An Android fingerprint
+/// or a previous driver's readback cannot establish compatibility for this driver.
+pub fn select_guest_panvk(
+    digest: &str,
+    uapi: Option<(u16, u16)>,
+    report: Option<&crate::panvk_collect::PanVkCollectReport>,
+) -> BackendDecision {
+    use crate::panvk_collect::CollectSource;
+    if digest != crate::driver_plan::LUNET_PANVK_GLIBC_SHA256 {
+        return BackendDecision::NoLocal(NoBackendReason::IcdSha256Mismatch);
+    }
+    let Some(uapi) = uapi else {
+        return BackendDecision::NoLocal(NoBackendReason::PanVkMissing);
+    };
+    if uapi.0 != 1 {
+        return BackendDecision::NoLocal(NoBackendReason::KernelUntested(MaliKernel::KbaseCsf { uapi }));
+    }
+    let Some(report) = report.filter(|r| {
+        r.source == Some(CollectSource::LiveGuest) && r.icd_sha256.as_deref() == Some(digest)
+    }) else {
+        return BackendDecision::NoLocal(NoBackendReason::SmokeNotRun);
+    };
+    panvk_capabilities(report.smoke, &report.caps, LocalSupport::Untested)
+}
+
+fn panvk_capabilities(smoke: SmokeTest, caps: &VulkanCaps, support: LocalSupport) -> BackendDecision {
+    match smoke {
         SmokeTest::Passed => {}
         SmokeTest::NotRun => return BackendDecision::NoLocal(NoBackendReason::SmokeNotRun),
         SmokeTest::Failed => return BackendDecision::NoLocal(NoBackendReason::SmokeFailed),
     }
-    let gap = dxvk_gap(&probe.caps);
+    let gap = dxvk_gap(caps);
     if !gap.is_suitable() {
         return BackendDecision::NoLocal(NoBackendReason::DxvkRequirementsUnmet(gap));
     }
     let d3d12_limited = VKD3D_SPARSE_FEATURES
         .iter()
-        .any(|f| !probe.caps.supported_features.iter().any(|s| s == f));
+        .any(|f| !caps.supported_features.iter().any(|s| s == f));
     BackendDecision::Local {
         backend: GpuBackend::PanVk { d3d12_limited },
-        support: LocalSupport::Tested,
+        support,
     }
 }
 
@@ -580,6 +609,40 @@ mod tests {
             extensions: strings(DXVK_REQUIRED_EXTENSIONS),
             supported_features: strings(DXVK_REQUIRED_FEATURES),
         }
+    }
+
+    #[test]
+    fn guest_panvk_needs_its_own_live_readback_and_dxvk_features() {
+        use crate::driver_plan::LUNET_PANVK_GLIBC_SHA256 as sha;
+        use crate::panvk_collect::{CollectSource, PanVkCollectReport};
+        let mut r = PanVkCollectReport {
+            source: Some(CollectSource::LiveGuest),
+            icd_sha256: Some(sha.into()),
+            smoke: SmokeTest::Passed,
+            caps: full_caps(),
+        };
+        fn pick(report: Option<&PanVkCollectReport>) -> BackendDecision {
+            select_guest_panvk(sha, Some((1, 18)), report)
+        }
+        assert_eq!(pick(None), BackendDecision::NoLocal(NoBackendReason::SmokeNotRun));
+        assert!(matches!(pick(Some(&r)), BackendDecision::Local {
+            backend: GpuBackend::PanVk { .. }, support: LocalSupport::Untested
+        }));
+        let missing = BackendDecision::NoLocal(NoBackendReason::SmokeNotRun);
+        r.source = Some(CollectSource::LiveAndroidIcd);
+        assert_eq!(pick(Some(&r)), missing);
+        r.source = Some(CollectSource::LiveGuest);
+        r.icd_sha256 = Some("0".repeat(64));
+        assert_eq!(pick(Some(&r)), missing);
+        r.icd_sha256 = Some(sha.into());
+        assert_eq!(select_guest_panvk("bad", Some((1, 18)), Some(&r)),
+            BackendDecision::NoLocal(NoBackendReason::IcdSha256Mismatch));
+        assert!(matches!(select_guest_panvk(sha, None, Some(&r)), BackendDecision::NoLocal(_)));
+        r.smoke = SmokeTest::Failed;
+        assert_eq!(pick(Some(&r)), BackendDecision::NoLocal(NoBackendReason::SmokeFailed));
+        r.smoke = SmokeTest::Passed;
+        r.caps.extensions.clear();
+        assert!(matches!(pick(Some(&r)), BackendDecision::NoLocal(NoBackendReason::DxvkRequirementsUnmet(_))));
     }
 
     /// Redmi K50 Pro, Mali-G710 MC10, DDK v1.r32p1, probed 2026-10-26 (Vulkan 1.1.177).

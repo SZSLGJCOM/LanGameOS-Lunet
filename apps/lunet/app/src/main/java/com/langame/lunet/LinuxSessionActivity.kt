@@ -104,6 +104,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
     private var imeLifecyclePaused = false
     private var imeIcFocused = false
     private var lastImeWanted: Boolean? = null
+    private var loginInputHandle = 0L
 
     private enum class SessionFiles { Pending, Preparing, Ready }
     private var sessionFiles = SessionFiles.Pending
@@ -171,7 +172,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             val ticket = pollGeneration.next() ?: return
             val h = handle()
             val seatRevision = pointerInput.seatRevision
-            val startup = if (h != 0L && !takeover.handedOver) svc?.steamStartup else null
+            val startup = if (h != 0L) svc?.steamStartup else null
             val wantXim = isXimEcho() && this@LinuxSessionActivity::imeAnchor.isInitialized && h != 0L
             try {
                 io.execute {
@@ -310,6 +311,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             endSession()
             return false
         }
+        syncLoginInput(live)
         maybeConsumeDebugPlaytestCommand(live)
         applyXimImeEvents(xim)
         return true
@@ -597,6 +599,12 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             if (pointerInput.hasLiveSeat) {
                 typingFocus.clicked(pointerInput.seatX / pointerInput.mapper.guestW,
                     pointerInput.seatY / pointerInput.mapper.guestH)
+            }
+        }
+        pointerInput.onTouchTap = {
+            // Wait for release before the IME moves the surface. Leave the QR code unobstructed until a tap.
+            if (loginInputHandle != 0L && loginInputHandle == handle() && !imeLifecyclePaused && !gameCovered) {
+                imeAnchor.onLoginTap()
             }
         }
         pointerInput.onSeatMoved = { x, y, visible ->
@@ -1405,7 +1413,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         return pointerInput.touch(event) || super.dispatchTouchEvent(event)
     }
 
-    private fun padShouldShow(): Boolean = userPadVisible ?: (profileWantsPad && gamepadUiRequested)
+    private fun padShouldShow(): Boolean = userPadVisible ?: (loginInputHandle == 0L && profileWantsPad && gamepadUiRequested)
 
     /** What is on screen now: edit mode shows it, otherwise the choice minus the gamepad auto-hide (E5). */
     private fun padVisibleNow(): Boolean =
@@ -1585,6 +1593,24 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             userPadVisible = true
             applyPadVisibility()
         }
+    }
+
+    private fun syncLoginInput(live: Long) {
+        val target = if (service?.steamStartup?.waitingForCredentials == true) live else 0L
+        if (loginInputHandle == target) return
+        val enabled = target != 0L
+        if (live != 0L) {
+            try {
+                NativeBridge.setGuestFormInput(live, enabled)
+            } catch (_: IllegalStateException) {
+                // The session may have ended while its last status was in flight.
+                return
+            }
+        }
+        loginInputHandle = target
+        if (!enabled) imeAnchor.hideKeyboard()
+        imeAnchor.setSensitiveInput(enabled)
+        applyPadVisibility()
     }
 
     private fun toggleKeyboard() {

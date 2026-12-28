@@ -13,13 +13,20 @@ use lunet_pc_runtime::panvk_collect::{
 };
 
 const COLLECT_REPORT_NAME: &str = "panvk-collect.txt";
+pub(crate) const GUEST_REPORT: &str = "panvk-glibc-collect.txt";
+
+pub(crate) fn guest_report(store: &Path) -> Option<PanVkCollectReport> {
+    std::fs::read_to_string(store.join("run").join(GUEST_REPORT))
+        .ok()
+        .map(|text| parse_panvk_collect_report(&text))
+}
 
 // Wine loads the guest glibc ICD, independently of the Android smoke probe.
 // This is the measured p0175 build. A different payload keeps the driver's defaults.
 const UNITY_DXVK_GUEST_SHA256: &str =
     "76f9f7aa5e0242f89587526c1dd251e20d23f2c1d4cf247491702e3cdb329bc7";
 
-fn guest_icd_library(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn guest_icd_library(dir: &Path) -> Option<PathBuf> {
     let manifest = dir.join("icd.json");
     let meta = manifest.symlink_metadata().ok()?;
     if !meta.is_file() || meta.len() > 64 * 1024 {

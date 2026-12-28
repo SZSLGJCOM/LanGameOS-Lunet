@@ -16,11 +16,25 @@ pub(crate) struct GameTextKeys {
     held: Option<(EvdevStroke, Instant)>,
     released: Option<(u32, Instant)>,
     raw: HashSet<u32>,
+    /// Steam's form fields consume keyboard events rather than frame samples.
+    form: bool,
 }
 
 impl GameTextKeys {
     pub fn holding(&self) -> bool {
         self.held.is_some()
+    }
+
+    pub fn form(&self) -> bool {
+        self.form
+    }
+
+    /// Finish a sampled stroke on entry. Queued edits stay in order across a mode change.
+    pub fn set_form(&mut self, enabled: bool, mut send: impl FnMut(u32, bool)) {
+        if enabled && !self.form {
+            self.release_held(&mut send);
+        }
+        self.form = enabled;
     }
 
     /// A physical/mapped key and a text stroke can own the same key (including Shift).
@@ -72,10 +86,10 @@ impl GameTextKeys {
         let Some(&DeliveryStep::PulseEvdev { evdev, shift }) = steps.front() else {
             return true;
         };
-        if self.released.is_some_and(|(code, until)| code == evdev && now < until) {
+        if !self.form && self.released.is_some_and(|(code, until)| code == evdev && now < until) {
             return false;
         }
-        if steps.len() > MAX_PACED_STEPS {
+        if self.form || steps.len() > MAX_PACED_STEPS {
             while let Some(&DeliveryStep::PulseEvdev { evdev, shift }) = steps.front() {
                 steps.pop_front();
                 let key = EvdevStroke { evdev, shift };
@@ -91,13 +105,17 @@ impl GameTextKeys {
         false
     }
 
+    fn release_held(&mut self, send: &mut impl FnMut(u32, bool)) {
+        if let Some((key, _)) = self.held.take() {
+            self.edge(key, false, send);
+        }
+        self.released = None;
+    }
+
     /// A new target must not receive the tail of the old name. Keep pending keymaps:
     /// the session's Unicode slot table may already refer to their assigned symbols.
     pub fn cancel(&mut self, steps: &mut VecDeque<DeliveryStep>, mut send: impl FnMut(u32, bool)) {
-        if let Some((key, _)) = self.held.take() {
-            self.edge(key, false, &mut send);
-        }
-        self.released = None;
+        self.release_held(&mut send);
         steps.retain(|step| !matches!(step, DeliveryStep::PulseEvdev { .. }));
     }
 }

@@ -47,7 +47,7 @@ const FULLY_INSTALLED: u32 = 4;
 /// AppIDs of Steam's own runtime pieces that are not games.
 /// Includes Steamworks Common Redist (228980), Steam Linux Runtime 1.0–4.0
 /// (1070560, 1391110, 1628350, 4183110), Proton Experimental (1493710), and Valve FEX (3127680).
-const TOOL_APP_IDS: &[u64] = &[228_980, 1_070_560, 1_391_110, 1_493_710, 1_628_350, 3_127_680, 4_183_110];
+const TOOL_APP_IDS: &[u64] = &[228_980, 1_070_560, 1_391_110, 1_493_710, 1_628_350, 3_127_680, 4_183_110, 4_185_400, 4_628_740];
 const TOOL_PREFIXES: &[&str] = &["Proton ", "Steam Linux Runtime", "Steamworks Common"];
 /// Most library folders read from `libraryfolders.vdf`.
 const MAX_FOLDERS: usize = 16;

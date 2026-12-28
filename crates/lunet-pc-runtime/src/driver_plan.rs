@@ -39,6 +39,10 @@ pub const VERIFIED_ADRENO_ICD_SHA256: &str = "";
 /// Empty = NotRun for the *Verified device* slot. Package pin is [`TURNIP_MESA_PIN`].
 pub const VERIFIED_ADRENO_MESA_COMMIT: &str = "";
 
+/// SHA-256 of the packaged Linux ICD after its runtime library path is fixed.
+pub const LUNET_PANVK_GLIBC_SHA256: &str =
+    "701206691b2908a9537f648a9fc2ff2eef97a40660438b1109853328f0c689f5";
+
 /// Package-contract Mesa pin for the guest glibc Turnip(KGSL) ICD (not a device fingerprint).
 /// Matches `mesa_commit.txt` of `glibc-turnip-kgsl-5a07217f034b`.
 pub const TURNIP_MESA_PIN: &str = "5a07217f034b3e50d8c7c7794f97a2df1742613b";

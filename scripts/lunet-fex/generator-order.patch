@@ -1,0 +1,14 @@
+--- a/ThunkLibs/Generator/gen.cpp
++++ b/ThunkLibs/Generator/gen.cpp
+@@ -8,3 +8,4 @@
++#include <algorithm>
+ #include <fstream>
+ #include <numeric>
+ #include <iostream>
+@@ -142,2 +143,6 @@
+   std::vector<std::pair<const clang::Type*, RepackedType>> types {this->types.begin(), this->types.end()};
++  // Clang type pointers are process-local. Start dependency ordering from stable names.
++  std::sort(types.begin(), types.end(), [&](const auto& a, const auto& b) {
++    return get_type_name(context, a.first) < get_type_name(context, b.first);
++  });
+   BubbleSort(types.begin(), types.end(), compare_by_struct_dependency {context});

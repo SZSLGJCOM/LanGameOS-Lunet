@@ -76,6 +76,30 @@ fn official_installation_requires_the_correct_manifest_and_the_actual_files() {
     assert!(dependencies(steam).unwrap_err().contains("11.0-3"));
 }
 
+#[test]
+fn mobile_checks_all_three_steam_bridges_and_the_installed_build() {
+    let Temp(ref steam) = Temp::new();
+    let valve = steam.join("steamapps/common").join(VALVE);
+    write(&valve.join("version"), BUILD);
+    for file in [
+        "aarch64-unix/lsteamclient.so",
+        "aarch64-windows/lsteamclient.dll",
+        "i386-windows/lsteamclient.dll",
+    ] {
+        acf(steam, PROTON, VALVE, 4);
+        let path = valve.join("files/lib/wine").join(file);
+        write(&path, "");
+        assert_eq!(mobile_dependencies(steam).unwrap(), [PROTON]);
+        write(&path, "complete");
+    }
+    acf(steam, PROTON, VALVE, 1026);
+    assert_eq!(mobile_dependencies(steam).unwrap(), [PROTON]);
+    acf(steam, PROTON, VALVE, 4);
+    assert!(mobile_dependencies(steam).unwrap().is_empty());
+    write(&valve.join("version"), "changed");
+    assert!(mobile_dependencies(steam).unwrap_err().contains("11.0-3"));
+}
+
 // A tiny substitute for the pinned binary package; the bytes of both files are "abc".
 const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 const SAMPLE: &[Entry] = &[

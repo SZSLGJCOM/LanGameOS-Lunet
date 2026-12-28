@@ -30,6 +30,7 @@ internal class LinuxPointerInput(
     var mode: PointerMode = PointerMode.Absolute
     var onSeatMoved: ((Float, Float, Boolean) -> Unit)? = null
     var onGuestClick: (() -> Unit)? = null
+    var onTouchTap: (() -> Unit)? = null
 
     private var lastX = 0f
     private var lastY = 0f
@@ -134,7 +135,12 @@ internal class LinuxPointerInput(
                 lastX = centroidRawX(event, event.actionIndex)
                 lastY = centroidRawY(event, event.actionIndex)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> releasePress()
+            MotionEvent.ACTION_UP -> {
+                val tap = pressed && !moved && maxPointers == 1 && event.eventTime - event.downTime < TAP_TIMEOUT_MS
+                releasePress()
+                if (tap) onTouchTap?.invoke()
+            }
+            MotionEvent.ACTION_CANCEL -> releasePress()
         }
         return true
     }
@@ -191,7 +197,9 @@ internal class LinuxPointerInput(
                     val index = if (maxPointers >= 2) BUTTON_RIGHT else BUTTON_LEFT
                     if (index !in mouseHolds) {
                         onGuestClick?.invoke()
-                        sendInput { NativeBridge.mouseButton(h, index, CLICK) }
+                        if (sendInput { NativeBridge.mouseButton(h, index, CLICK) } && index == BUTTON_LEFT) {
+                            onTouchTap?.invoke()
+                        }
                     }
                 }
             }

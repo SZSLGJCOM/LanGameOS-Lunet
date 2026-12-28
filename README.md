@@ -4,21 +4,30 @@
 
 [GitHub 下载](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [GitCode 下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [反馈问题](https://github.com/SZSLGJCOM/LanGameOS-Lunet/issues)
 
-**0.0.1 是早期版本。** 兼容性会随游戏、手机、系统和驱动变化。请先备份存档。
+**0.0.2 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
 
-| 想怎么玩 | 需要准备什么 |
+### 在手机上玩 Steam 游戏
+
+1. 在发行页下载 `Lunet-0.0.2-arm64-v8a.apk` 并安装。连接 Wi-Fi，在游戏库点 **打开 Steam**。
+2. Lunet 会选取下载源，准备 Linux 环境和适配的驱动。首次约需下载 330 MB。随后 Steam 从 Valve 下载客户端并更新，另需数百 MB。
+3. 在官方客户端登录，安装自己库里的游戏。下载完成后退出 Steam 会话，回到 Lunet 游戏库，选中游戏并启动。
+4. 对需要移动版 Proton 的 Windows 游戏，Lunet 会按需下载约 165 MB 的兼容工具。首次运行可能还会看到 Steam 的安装确认，按官方客户端的提示完成即可。
+
+无需手动解压镜像或配置 Wine。请为解压、Steam 更新和游戏留出空间。使用计费网络或空间不足时，先查看应用提示。游戏授权、反作弊和第三方启动器都可能影响兼容性。
+
+### 其他玩法
+
+| 想怎么玩 | 操作 |
 | --- | --- |
-| 在手机上运行电脑游戏 | 安装 ARM64 APK，准备 Linux 环境和游戏需要的运行组件。按提示安装官方客户端或导入本地游戏。仅安装 APK 无法直接运行所有 Steam 游戏。 |
+| 本机 Windows 游戏 | 导入自己的游戏目录并启动。Lunet 会按需准备运行环境、Wine 和图形组件。 |
 | 串流电脑 | 在 Windows 电脑解压 Host 并运行 `lunet-host-ui.exe`。让手机和电脑连接同一局域网，在手机上选择电脑并确认配对。 |
 | 本地街机 | 导入自己有权使用且受支持的游戏文件。发行包不包含 ROM、BIOS 或存档。 |
 
 ### 更新
 
-在更新中心检查版本。应用与组件分别验签，下载后还会核对 SHA-256。应用更新保留原来的 Android 包名和签名。离线更新时，把对应的更新清单、安装包、组件目录文件和需要的组件包放到同一文件夹。
+应用和运行组件从 GitHub 或 GitCode 获取。自动选源时，下载中断可切换来源并续传。应用与组件分别验签，下载后还会核对 SHA-256。驱动只用于 Lunet 内的 Linux 环境。
 
-0.0.1 提供 FEX 转译库、DXVK、VKD3D-Proton 和适配部分 Adreno 设备的 Turnip 驱动。驱动只作用于 Lunet 内的 Linux 环境。更新前请保留可用的旧版本。
-
-Linux 系统镜像、完整 Proton 环境和游戏平台客户端需要单独准备。首版尚未完成天玑和骁龙真机的长时间游戏测试。
+已安装正式版的用户可以在更新中心升级，或用新版 APK 覆盖安装。离线更新时，把更新清单、安装包、组件目录文件和需要的组件包放到同一文件夹。Steam 客户端、官方依赖及游戏仍由 Steam 提供。
 
 ### 反馈
 
@@ -39,9 +48,9 @@ Lunet 自有代码允许个人免费使用、学习、修改、非商用分支�
 
 ---
 
-Lunet is an early Android game launcher for local PC games, Windows streaming and arcade games. Local PC play needs a Linux environment and compatible runtime components. Bring your own games. No Lunet account is required.
+Lunet is an early Android game launcher for local PC games, Windows streaming and arcade games. No Lunet account is required.
 
-Version 0.0.1 offers FEX DLLs, DXVK, VKD3D-Proton and a Turnip driver for supported Adreno devices. The Linux image, full Proton runtime and store clients are separate. Long gameplay sessions on Dimensity and Snapdragon phones remain unverified.
+Install the ARM64 APK and select **Open Steam** on Wi-Fi. Lunet downloads the Linux environment and a compatible driver from GitHub or GitCode. Steam updates directly from Valve. Sign in to Steam, install a game you own, then exit the Steam session and launch the game from your Lunet library. Lunet downloads its mobile Proton tool when needed. Steam may ask to install additional dependencies. Back up your saves before testing.
 
 [Build guide](BUILDING.md) · [Host setup](crates/lunet-host/README.md) · [Report a problem](https://github.com/SZSLGJCOM/LanGameOS-Lunet/issues)
 

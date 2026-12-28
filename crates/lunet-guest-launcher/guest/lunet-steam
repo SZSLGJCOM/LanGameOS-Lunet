@@ -55,20 +55,6 @@ export LD_LIBRARY_PATH=$S/steamrtarm64:$S/steamrtarm64/libs:$S/linuxarm64${LD_LI
 UID_NOW=$(id -u 2>/dev/null || echo 0)
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp/xdg-$UID_NOW}; mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 mkdir -p "$HOME/.steam"; ln -sfn $S "$HOME/.steam/root"; ln -sfn $S "$HOME/.steam/steam"
-# Steam starts games through $HOME/.steam/sdkarm64/steam-launch-wrapper; steam.sh would link
-# sdkarm64 -> linuxarm64, but this script runs the client directly. Idempotent: a correct link is
-# kept, a stale symlink is repointed, a real file or directory there is never replaced.
-lunet_steam_sdk_link() {
-  local link="$HOME/.steam/sdkarm64" target="$S/linuxarm64"
-  if [ ! -d "$target" ]; then echo "lunet-steam: sdkarm64 skip: $target missing"; return 0; fi
-  if [ -L "$link" ]; then
-    [ "$(readlink "$link")" = "$target" ] && return 0
-  elif [ -e "$link" ]; then
-    echo "lunet-steam: sdkarm64 kept: $link is not a symlink"; return 0
-  fi
-  ln -sfn "$target" "$link" && echo "lunet-steam: sdkarm64 -> $target"
-}
-lunet_steam_sdk_link
 mkdir -p $S/package; echo publicbeta > $S/package/beta
 touch $S/.steam-enable-steamrt64-client
 # steamwebhelper needs the system bus at /run/dbus/system_bus_socket.
@@ -617,17 +603,6 @@ if { [ -n "${LUNET_STEAM_SEGV_LOG:-}" ] || [ -f /var/lib/lunet/steam_segv_log ];
   echo "lunet-steam: segv-log preload on ($SEGV_LOG_SO -> /run/lunet/steam-segv-<pid>.txt)"
 fi
 cd $S || exit 1
-# Steam UI looks in bin/ for vgui2_s.so. The ARM64 client ships it in steamrtarm64/.
-# Opt out: /var/lib/lunet/steam_no_vgui2_bin_link or LUNET_STEAM_NO_VGUI2_BIN_LINK=1
-if [ -z "${LUNET_STEAM_NO_VGUI2_BIN_LINK:-}" ] && [ ! -f /var/lib/lunet/steam_no_vgui2_bin_link ]; then
-  if [ -f "$S/steamrtarm64/vgui2_s.so" ]; then
-    mkdir -p "$S/bin"
-    ln -sfn ../steamrtarm64/vgui2_s.so "$S/bin/vgui2_s.so"
-    echo "lunet-steam: bin/vgui2_s.so -> steamrtarm64/vgui2_s.so"
-  else
-    echo "lunet-steam: missing steamrtarm64/vgui2_s.so"
-  fi
-fi
 # steamwebhelper.sh launches the browser through taskset. Restore the guest's
 # cached executable if a rootfs refresh removed it. Opt out:
 # /var/lib/lunet/steam_no_taskset_ensure or LUNET_STEAM_NO_TASKSET_ENSURE=1.
@@ -1073,8 +1048,29 @@ if [ -z "${LUNET_STEAM_NO_NM_ENSURE:-}" ] && [ ! -f /var/lib/lunet/steam_no_nm_e
 fi
 # Steam can finish verification and exit before the UI starts, even without its
 # usual restart code (42). Check only the latest startup before retrying with
-# the same arguments. All restarts share a three-attempt limit.
+# the same arguments. Allow three attempts plus one restart for a completed update.
 HANDOFF_OPT_OUT=/var/lib/lunet/steam_no_post_verify_handoff
+# The updater installs this directory after the first launch. Steam starts
+# its launcher service by name, including on the first post-update restart.
+export PATH="$PATH:$S/steamrtarm64/pv-runtime/steam-runtime-steamrt/bin"
+lunet_steam_link() {
+  local link="$1" target="$2"
+  if [ -L "$link" ]; then
+    [ "$(readlink "$link")" = "$target" ] && return 0
+  elif [ -e "$link" ]; then
+    return 0
+  fi
+  ln -sfn "$target" "$link"
+}
+lunet_steam_client_links() {
+  if [ -d "$S/linuxarm64" ]; then
+    lunet_steam_link "$HOME/.steam/sdkarm64" "$S/linuxarm64"
+  fi
+  if [ -f "$S/steamrtarm64/vgui2_s.so" ] && [ -z "${LUNET_STEAM_NO_VGUI2_BIN_LINK:-}" ] &&
+     [ ! -f /var/lib/lunet/steam_no_vgui2_bin_link ]; then
+    mkdir -p "$S/bin" && lunet_steam_link "$S/bin/vgui2_s.so" ../steamrtarm64/vgui2_s.so
+  fi
+}
 BOOTSTRAP_LOG=$S/logs/bootstrap_log.txt
 CONSOLE_LOG=$S/logs/console_log.txt
 HANDOFF_LOG=/run/lunet/post-verify-handoff.log
@@ -1182,13 +1178,18 @@ steam_crash_record() {
   cat /proc/sys/kernel/core_pattern > "$STEAM_CRASH_LOGS/core_pattern" 2>&1
   echo "lunet-steam: client crashed attempt=$attempt rc=$rc signal=$sig version=${ver:-unknown}"
 }
-# Whether the attempt that just returned rc=42 installed a client update in this run (STDERR_FULL
-# is truncated at script start; without it, the bootstrap/console startup block).
-steam_update_seen() {
-  if [ -s "$STDERR_FULL" ]; then
-    case "$(tail -c 262144 "$STDERR_FULL" 2>/dev/null)" in *"Update complete"*) return 0 ;; esac
-  fi
-  block_has 'Update complete'
+# Logs span multiple attempts. A prior "Update complete" must not qualify a later rc=42.
+steam_log_bytes() {
+  if [ -f "$1" ]; then wc -c < "$1" 2>/dev/null; else echo 0; fi
+}
+steam_update_since() {
+  local log="$1" base="$2" size
+  [ -s "$log" ] || return 1
+  size=$(steam_log_bytes "$log") || return 1
+  (( size < base )) && base=0  # rotated or truncated
+  (( size > base )) || return 1
+  (( size - base > 262144 )) && base=$((size - 262144))
+  [[ $(tail -c +"$((base + 1))" "$log" 2>/dev/null) == *"Update complete"* ]]
 }
 prev_rc=
 prev_updated=0
@@ -1443,9 +1444,15 @@ lunet_run_stderr_capped() {
   fi
   "$@" >>"$STDERR_FULL" 2>&1
 }
-for i in 1 2 3; do
+attempt_limit=3
+for ((i=1; i<=attempt_limit; i++)); do
+  # Both links can be absent until the updater has installed the client.
+  lunet_steam_client_links
   # Use the attempt's own marker, never a webhelper log left by an earlier run.
   : > "$HANDOFF_BLOCK"
+  stderr_base=$(steam_log_bytes "$STDERR_FULL")
+  bootstrap_base=$(steam_log_bytes "$BOOTSTRAP_LOG")
+  console_base=$(steam_log_bytes "$CONSOLE_LOG")
   if [ -z "${LUNET_STEAM_NO_STDERR_FULL:-}" ] && [ ! -f /var/lib/lunet/steam_no_stderr_full ]; then
     echo "===== lunet-steam attempt=$i begin =====" >> "$STDERR_FULL"
     if [ "$LUNET_STEAM_GS" = 1 ]; then
@@ -1493,7 +1500,14 @@ for i in 1 2 3; do
   if [ "$rc" = 42 ]; then
     echo "lunet-steam: restart by request (rc=42) attempt=$i"; handoff_log "rc42 attempt=$i"
     prev_rc=$rc; prev_updated=0
-    steam_update_seen && prev_updated=1
+    if steam_update_since "$STDERR_FULL" "$stderr_base" ||
+       steam_update_since "$BOOTSTRAP_LOG" "$bootstrap_base" ||
+       steam_update_since "$CONSOLE_LOG" "$console_base"; then
+      prev_updated=1
+      # Installing Steam can finish on the last handoff. Grant its requested
+      # restart once, even if the updater keeps returning 42.
+      attempt_limit=4
+    fi
     continue
   fi
   sig=
@@ -1503,7 +1517,7 @@ for i in 1 2 3; do
     crash_sig=0
     case "$sig" in 4|5|6|7|8|11) crash_sig=1 ;; esac
     if [ "$prev_rc" = 42 ] && [ "$prev_updated" = 1 ] && [ "$crash_sig" = 1 ] \
-      && [ "$CRASH_RESTARTED" = 0 ] && [ "$i" -lt 3 ] && [ "$SECONDS" -lt "$STEAM_CRASH_RESTART_MAX_S" ] \
+      && [ "$CRASH_RESTARTED" = 0 ] && [ "$i" -lt "$attempt_limit" ] && [ "$SECONDS" -lt "$STEAM_CRASH_RESTART_MAX_S" ] \
       && [ -z "${LUNET_STEAM_NO_CRASH_RESTART:-}" ] && [ ! -f /var/lib/lunet/steam_no_crash_restart ]; then
       CRASH_RESTARTED=1; prev_rc=$rc; prev_updated=0
       echo "lunet-steam: crash right after an update; one restart attempt=$i"; handoff_log "crash-restart attempt=$i rc=$rc sig=$sig"

@@ -678,7 +678,7 @@ export SYSTEMD_DEVICE_VERIFY_SYSFS=0
 if [ -z "${WINE_LARGE_ADDRESS_AWARE+x}" ]; then
     export WINE_LARGE_ADDRESS_AWARE=1
 fi
-# Suppress blocking Wine Mono/Gecko/desktop-menu/touch-keyboard prompts during cold wineboot -u
+# Suppress blocking Wine Mono/Gecko/desktop-menu/touch-keyboard prompts during cold wineboot
 # and Godot 4.x / AccessKit indie launches unless explicitly overridden by the user.
 case ";${WINEDLLOVERRIDES:-};" in
     *";winemenubuilder.exe="*) ;;
@@ -766,86 +766,54 @@ if [ -z "${FEX_SMCCHECKS:-}" ] && [ "${LUNET_ALLOW_UNSAFE_JIT_SMC:-}" != "1" ]; 
         echo "lunet-wine: luajit runtime detected -> setting FEX_SMCCHECKS=0 (Config.json synced)" >&2
     fi
 fi
-# For a brand-new or repaired prefix (no .update-timestamp yet), finish wineboot -u once before
-# patching winebus and syncing DXVK/VKD3D DLLs into Steam compatdata or other external prefixes.
-# Pure POSIX sh (no grep/awk, which minimal SteamOS rootfs omits).
+# Patch winebus after wineboot has populated the prefix registry.
 _patch_winebus_reg() {
     reg="$WINEPREFIX/system.reg"
     _wb_stamp="$WINEPREFIX/.lunet-winebus.stamp"
     [ -f "$reg" ] || return 0
     [ ! -f "$_wb_stamp" ] || return 0
-    _in_wb=0
-    _found_wb=0
-    _saw_hidraw=0
-    _saw_udevd=0
-    _changed=0
+
+    # Reading the multi-megabyte Wine registry one byte at a time in sh
+    # dominates first launch. Keep the original file if it needs no edits.
     _tmp="$reg.lunet-tmp"
-    : > "$_tmp" 2>/dev/null || return 0
-    while IFS= read -r _line || [ -n "$_line" ]; do
-        case "$_line" in
-            '['[Ss][Yy][Ss][Tt][Ee][Mm]'\\'[Cc][Oo][Nn][Tt][Rr][Oo][Ll][Ss][Ee][Tt]001'\\'[Ss][Ee][Rr][Vv][Ii][Cc][Ee][Ss]'\\'[Ww][Ii][Nn][Ee][Bb][Uu][Ss]']'*)
-                _in_wb=1
-                _found_wb=1
-                printf '%s\n' "$_line" >> "$_tmp"
-                continue
-                ;;
-        esac
-        if [ "$_in_wb" -eq 1 ]; then
-            case "$_line" in
-                ""|'['*)
-                    if [ "$_saw_hidraw" -eq 0 ]; then
-                        printf '%s\n' '"DisableHidraw"=dword:00000001' >> "$_tmp"
-                        _changed=1
-                    fi
-                    if [ "$_saw_udevd" -eq 0 ]; then
-                        printf '%s\n' '"DisableUdevd"=dword:00000001' >> "$_tmp"
-                        _changed=1
-                    fi
-                    _in_wb=0
-                    printf '%s\n' "$_line" >> "$_tmp"
-                    ;;
-                '"'[Dd][Ii][Ss][Aa][Bb][Ll][Ee][Hh][Ii][Dd][Rr][Aa][Ww]'"'=*)
-                    if [ "$_line" != '"DisableHidraw"=dword:00000001' ]; then
-                        _changed=1
-                    fi
-                    printf '%s\n' '"DisableHidraw"=dword:00000001' >> "$_tmp"
-                    _saw_hidraw=1
-                    ;;
-                '"'[Dd][Ii][Ss][Aa][Bb][Ll][Ee][Uu][Dd][Ee][Vv][Dd]'"'=*)
-                    if [ "$_line" != '"DisableUdevd"=dword:00000001' ]; then
-                        _changed=1
-                    fi
-                    printf '%s\n' '"DisableUdevd"=dword:00000001' >> "$_tmp"
-                    _saw_udevd=1
-                    ;;
-                *)
-                    printf '%s\n' "$_line" >> "$_tmp"
-                    ;;
-            esac
-        else
-            printf '%s\n' "$_line" >> "$_tmp"
-        fi
-    done < "$reg"
-    if [ "$_in_wb" -eq 1 ]; then
-        if [ "$_saw_hidraw" -eq 0 ]; then
-            printf '%s\n' '"DisableHidraw"=dword:00000001' >> "$_tmp"
-            _changed=1
-        fi
-        if [ "$_saw_udevd" -eq 0 ]; then
-            printf '%s\n' '"DisableUdevd"=dword:00000001' >> "$_tmp"
-            _changed=1
-        fi
-    fi
-    if [ "$_found_wb" -eq 1 ]; then
-        if [ "$_changed" -eq 1 ]; then
-            mv -f "$_tmp" "$reg" 2>/dev/null || rm -f "$_tmp"
-        else
-            rm -f "$_tmp"
-        fi
-        : > "$_wb_stamp" 2>/dev/null || true
+    if LC_ALL=C SECTION='[system\\controlset001\\services\\winebus]' awk '
+        BEGIN {
+            hidraw = "\"DisableHidraw\"=dword:00000001"
+            udevd = "\"DisableUdevd\"=dword:00000001"
+        }
+        function finish() {
+            if (!have_hidraw) { print hidraw; changed = 1 }
+            if (!have_udevd)  { print udevd; changed = 1 }
+        }
+        /^$/ || /^\[/ {
+            if (active) finish()
+            active = index(tolower($0), ENVIRON["SECTION"]) == 1
+            if (active) found = 1
+        }
+        active && tolower($0) ~ /^"disablehidraw"=/ {
+            if ($0 != hidraw) changed = 1
+            $0 = hidraw
+            have_hidraw = 1
+        }
+        active && tolower($0) ~ /^"disableudevd"=/ {
+            if ($0 != udevd) changed = 1
+            $0 = udevd
+            have_udevd = 1
+        }
+        { print }
+        END {
+            if (active) finish()
+            if (!found) exit 1
+            if (!changed) exit 10
+        }
+    ' "$reg" > "$_tmp"; then
+        mv -f "$_tmp" "$reg" || { rm -f "$_tmp"; return 0; }
     else
+        _status=$?
         rm -f "$_tmp"
+        [ "$_status" = 10 ] || return 0
     fi
+    : > "$_wb_stamp" 2>/dev/null || true
 }
 _sync_guest_prefix_dlls() {
     # Host wine_prefix::sync_dlls manages prefixes that carry .lunet-dlls.json (/opt/lunet/prefix).
@@ -952,57 +920,51 @@ _patch_wow64_fex_reg() {
     if [ -f "$_wstamp" ] && [ "$(cat "$_wstamp" 2>/dev/null)" = "$_wwant" ]; then
         return 0
     fi
-    _upsert_wow64_sec() {
-        _sec="$1"
-        _val="$2"
-        _in=0
-        _found=0
-        _saw_def=0
-        _wtmp="$_wreg.lunet-w64"
-        : > "$_wtmp" 2>/dev/null || return 0
-        while IFS= read -r _wl || [ -n "$_wl" ]; do
-            case "$_wl" in
-                "$_sec"*)
-                    _in=1
-                    _found=1
-                    printf '%s\n' "$_wl" >> "$_wtmp"
-                    continue
-                    ;;
-            esac
-            if [ "$_in" -eq 1 ]; then
-                case "$_wl" in
-                    ""|'['*)
-                        [ "$_saw_def" -eq 0 ] && printf '@="%s"\n' "$_val" >> "$_wtmp"
-                        _in=0
-                        printf '%s\n' "$_wl" >> "$_wtmp"
-                        ;;
-                    '@='*)
-                        printf '@="%s"\n' "$_val" >> "$_wtmp"
-                        _saw_def=1
-                        ;;
-                    *)
-                        printf '%s\n' "$_wl" >> "$_wtmp"
-                        ;;
-                esac
-            else
-                printf '%s\n' "$_wl" >> "$_wtmp"
-            fi
-        done < "$_wreg"
-        if [ "$_in" -eq 1 ] && [ "$_saw_def" -eq 0 ]; then
-            printf '@="%s"\n' "$_val" >> "$_wtmp"
-        fi
-        if [ "$_found" -eq 0 ]; then
-            printf '\n%s 1\n@="%s"\n' "$_sec" "$_val" >> "$_wtmp"
-        fi
-        mv -f "$_wtmp" "$_wreg" 2>/dev/null || rm -f "$_wtmp"
-    }
-    [ -n "${HODLL64:-}" ] && _upsert_wow64_sec '[Software\\Microsoft\\Wow64\\amd64]' "$HODLL64"
-    [ -n "${HODLL:-}" ] && _upsert_wow64_sec '[Software\\Microsoft\\Wow64\\x86]' "$HODLL"
-    printf '%s\n' "$_wwant" > "$_wstamp.tmp" 2>/dev/null && mv -f "$_wstamp.tmp" "$_wstamp" 2>/dev/null || rm -f "$_wstamp.tmp"
+    # Preserve literal backslashes in Wine section names and DLL paths.
+    _wtmp="$_wreg.lunet-w64"
+    if LC_ALL=C AMD64_KEY='[Software\\Microsoft\\Wow64\\amd64]' X86_KEY='[Software\\Microsoft\\Wow64\\x86]' \
+       HODLL64="${HODLL64:-}" HODLL="${HODLL:-}" awk '
+        BEGIN {
+            section[1] = ENVIRON["AMD64_KEY"]
+            section[2] = ENVIRON["X86_KEY"]
+            dll[1] = ENVIRON["HODLL64"]
+            dll[2] = ENVIRON["HODLL"]
+        }
+        function finish() {
+            if (active && !written[active]) printf "@=\"%s\"\n", dll[active]
+        }
+        /^$/ || /^\[/ {
+            finish()
+            active = 0
+            for (i = 1; i <= 2; i++) {
+                if (dll[i] != "" && index($0, section[i]) == 1) {
+                    active = i
+                    found[i] = 1
+                }
+            }
+        }
+        active && /^@=/ {
+            $0 = "@=\"" dll[active] "\""
+            written[active] = 1
+        }
+        { print }
+        END {
+            finish()
+            for (i = 1; i <= 2; i++)
+                if (dll[i] != "" && !found[i]) printf "\n%s 1\n@=\"%s\"\n", section[i], dll[i]
+        }
+    ' "$_wreg" > "$_wtmp" && mv -f "$_wtmp" "$_wreg"; then
+        printf '%s\n' "$_wwant" > "$_wstamp.tmp" 2>/dev/null && mv -f "$_wstamp.tmp" "$_wstamp" 2>/dev/null || rm -f "$_wstamp.tmp"
+    else
+        rm -f "$_wtmp"
+    fi
+}
+_registry_lacks_section() {
+    LC_ALL=C SECTION="$2" awk 'index($0, ENVIRON["SECTION"]) == 1 { exit 1 }' "$1"
 }
 # Link system/CJK fonts into drive_c/windows/Fonts and register FontLink + Wine Font Replacements
 # so Chinese/Japanese/Korean visual novels, RPG Maker, Kirikiri, and indie titles never render
-# tofu boxes or fail glyph metrics. Pure POSIX sh; idempotent via .lunet-cjk-fonts.stamp.
+# tofu boxes or fail glyph metrics. Idempotent via .lunet-cjk-fonts.stamp.
 _setup_prefix_cjk_fonts() {
     [ -n "${WINEPREFIX:-}" ] || return 0
     _freg="$WINEPREFIX/system.reg"
@@ -1030,16 +992,7 @@ _setup_prefix_cjk_fonts() {
         done
     done
     if [ -n "$_cjk_file" ] && [ -n "$_cjk_face" ]; then
-        _saw_fl=0
-        while IFS= read -r _fl || [ -n "$_fl" ]; do
-            case "$_fl" in
-                '[Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]'*)
-                    _saw_fl=1
-                    break
-                    ;;
-            esac
-        done < "$_freg"
-        if [ "$_saw_fl" -eq 0 ]; then
+        if _registry_lacks_section "$_freg" '[Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]'; then
             cat >> "$_freg" 2>/dev/null <<CJK_REG_EOF
 
 [Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink] 1
@@ -1063,16 +1016,7 @@ CJK_REG_EOF
         fi
         _ureg="$WINEPREFIX/user.reg"
         if [ -f "$_ureg" ]; then
-            _saw_fr=0
-            while IFS= read -r _ul || [ -n "$_ul" ]; do
-                case "$_ul" in
-                    '[Software\\Wine\\Fonts\\Replacements]'*)
-                        _saw_fr=1
-                        break
-                        ;;
-                esac
-            done < "$_ureg"
-            if [ "$_saw_fr" -eq 0 ]; then
+            if _registry_lacks_section "$_ureg" '[Software\\Wine\\Fonts\\Replacements]'; then
                 cat >> "$_ureg" 2>/dev/null <<CJK_UREG_EOF
 
 [Software\\Wine\\Fonts\\Replacements] 1
@@ -1137,18 +1081,7 @@ _setup_prefix_winegstreamer() {
         return 0
     fi
     _wg_reg="$WINEPREFIX/system.reg"
-    _wg_has_clsid=0
-    if [ -f "$_wg_reg" ]; then
-        while IFS= read -r _wgl || [ -n "$_wgl" ]; do
-            case "$_wgl" in
-                *1[fF]1[eE]273[dD]-12[cC]0-4[bB]3[aA]-8[eE]9[bB]-1933[cC]2498[aA][eE][aA]*)
-                    _wg_has_clsid=1
-                    break
-                    ;;
-            esac
-        done < "$_wg_reg"
-    fi
-    if [ "$_wg_has_clsid" -eq 1 ]; then
+    if [ -f "$_wg_reg" ] && LC_ALL=C grep -Fqi '1f1e273d-12c0-4b3a-8e9b-1933c2498aea' "$_wg_reg"; then
         printf '%s\n' "$_wg_want" > "$_wg_stamp.tmp" 2>/dev/null && mv -f "$_wg_stamp.tmp" "$_wg_stamp" 2>/dev/null || rm -f "$_wg_stamp.tmp"
         if _media_trace_enabled; then
             printf 'winegstreamer: clsid already in system.reg\n' >> "$_media_trace_log" 2>/dev/null || true
@@ -1180,16 +1113,7 @@ _seed_prefix_redist_markers() {
     _rstamp="$WINEPREFIX/.lunet-redist.stamp"
     [ -f "$_rreg" ] || return 0
     [ ! -f "$_rstamp" ] || return 0
-    _saw_vc=0
-    while IFS= read -r _rl || [ -n "$_rl" ]; do
-        case "$_rl" in
-            '[Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]'*)
-                _saw_vc=1
-                break
-                ;;
-        esac
-    done < "$_rreg"
-    if [ "$_saw_vc" -eq 0 ]; then
+    if _registry_lacks_section "$_rreg" '[Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]'; then
         cat >> "$_rreg" 2>/dev/null <<'REDIST_REG_EOF'
 
 [Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64] 1
@@ -1314,7 +1238,13 @@ if [ -n "${WINEPREFIX:-}" ] && [ -z "${LUNET_WINE_BOOTSTRAPPING:-}" ]; then
                         "$emu" "$wine" wineboot -u >/dev/null 2>&1 || true
                         [ -n "${WINESERVER:-}" ] && "$emu" "$WINESERVER" -w >/dev/null 2>&1 || true
                     else
-                        "$wine" wineboot -u >/dev/null 2>&1 || true
+                        # Wine starts wineboot --init for a new prefix. Forcing -u
+                        # immediately repeats both the native and WoW64 installs.
+                        if [ "$is_arm64_wine" = 1 ] && [ ! -f "$WINEPREFIX/system.reg" ]; then
+                            "$wine" wineboot >/dev/null 2>&1 || true
+                        else
+                            "$wine" wineboot -u >/dev/null 2>&1 || true
+                        fi
                         [ -n "${WINESERVER:-}" ] && "$WINESERVER" -w >/dev/null 2>&1 || true
                     fi
                     if [ -n "$_tpl_dir" ] && [ ! -f "$_tpl_dir/.update-timestamp" ] &&
@@ -2014,35 +1944,49 @@ mod script_contract_tests {
     }
 
     #[test]
-    fn epic_cold_boot_repairs_missing_wow64_before_the_first_msi() {
+    fn wineboot_initializes_arm64_once_and_repairs_missing_wow64_before_epic_msi() {
         let start = WINE_SHIM.find("_check_wow64=1").unwrap();
         let end = WINE_SHIM[start..].find("\n            _patch_winebus_reg").unwrap();
         let boot = &WINE_SHIM[start..start + end];
         let probe = r#"
             dir=. wine=boot emu= WINESERVER= WINEPREFIX=. LUNET_NO_PREFIX_TEMPLATE=1
+            is_arm64_wine=1 LUNET_EPIC_LAUNCHER=0
             mkdir -p lib/wine/i386-windows drive_c/windows/syswow64
+            : > calls
+            case "$SCENARIO" in
+                epic-*) LUNET_EPIC_LAUNCHER=1 ;;
+                repair) echo existing > system.reg ;;
+                ready) touch .update-timestamp system.reg; echo builtin > drive_c/windows/syswow64/kernel32.dll ;;
+                other-native) is_arm64_wine=0 ;;
+            esac
             _sync_guest_prefix_dlls() { :; }
             _detect_arm64ec_fex() { :; }
             _patch_wow64_fex_reg() { echo fex > system.reg; }
             boot() {
-                echo boot >> count
+                echo "$*" >> calls
                 [ ! -e .update-timestamp ] || return 1
                 touch .update-timestamp system.reg
-                if [ -s system.reg ] && [ "$REPAIR" = 1 ]; then
+                if [ -s system.reg ] && [ "$SCENARIO" = epic-repaired ]; then
                     echo builtin > drive_c/windows/syswow64/kernel32.dll
                 fi
             }
         "#;
-        for (epic, repair, code, boots) in [("1", "1", 0, 2), ("1", "0", 126, 2), ("0", "0", 0, 1)] {
+        for (scenario, code, calls) in [
+            ("fresh", 0, "wineboot\n"),
+            ("ready", 0, ""),
+            ("repair", 0, "wineboot -u\n"),
+            ("other-native", 0, "wineboot -u\n"),
+            ("epic-repaired", 0, "wineboot\nwineboot -u\n"),
+            ("epic-missing", 126, "wineboot\nwineboot -u\n"),
+        ] {
             let dir = crate::tests::scratch();
             let run = shell()
                 .current_dir(&dir)
-                .env("LUNET_EPIC_LAUNCHER", epic)
-                .env("REPAIR", repair)
+                .env("SCENARIO", scenario)
                 .args(["-c", &format!("{probe}\n{boot}\nexit 0")])
                 .output().unwrap();
-            assert_eq!(run.status.code(), Some(code), "{run:?}");
-            assert_eq!(std::fs::read_to_string(dir.join("count")).unwrap().lines().count(), boots);
+            assert_eq!(run.status.code(), Some(code), "{scenario}: {run:?}");
+            assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), calls, "{scenario}");
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -2461,6 +2405,50 @@ mod script_contract_tests {
         assert!(WINE_SHIM.contains("PROTON_EAC_RUNTIME"));
         assert!(WINE_SHIM.contains("LUNET_DXVK_MODERN_DIR"));
         assert!(WINE_SHIM.contains("LUNET_D3D12_APPIDS"));
+    }
+
+    #[test]
+    fn wine_shim_updates_only_the_requested_system_registry_values() {
+        let start = WINE_SHIM.find("_patch_winebus_reg() {").unwrap();
+        let end = WINE_SHIM.find("_patch_wine_winver_reg() {").unwrap();
+        let helpers = &WINE_SHIM[start..end];
+        let dir = crate::tests::scratch();
+        let reg = dir.join("system.reg");
+        let original = r#"WINE REGISTRY Version 2
+
+[System\\ControlSet001\\Services\\WineBus] 2
+"disablehidraw"=dword:00000000
+"Keep"="游戏"
+[Software\\Microsoft\\Wow64\\amd64] 9
+@="old.dll"
+
+[Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64] 3
+"Installed"=dword:00000001
+
+[Other] 5
+@="untouched""#;
+        std::fs::write(&reg, original).unwrap();
+        let script = dir.join("test-prefix.sh");
+        let run = r#"
+            is_arm64_wine=1 HODLL64=libarm64ecfex.dll HODLL=libwow64fex.dll
+            _patch_winebus_reg
+            _patch_wow64_fex_reg
+            _seed_prefix_redist_markers
+        "#;
+        std::fs::write(&script, format!("{helpers}\n{run}\n{run}")).unwrap();
+        let result = shell().arg(&script).env("WINEPREFIX", &dir).output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let expected = original
+            .replace(r#""disablehidraw"=dword:00000000"#, r#""DisableHidraw"=dword:00000001"#)
+            .replace("\"Keep\"=\"游戏\"", "\"Keep\"=\"游戏\"\n\"DisableUdevd\"=dword:00000001")
+            .replace("old.dll", "libarm64ecfex.dll");
+        assert_eq!(
+            std::fs::read_to_string(&reg).unwrap(),
+            format!("{expected}\n\n[Software\\\\Microsoft\\\\Wow64\\\\x86] 1\n@=\"libwow64fex.dll\"\n")
+        );
+        assert!(dir.join(".lunet-winebus.stamp").is_file());
+        assert_eq!(std::fs::read_to_string(dir.join(".lunet-wow64fex.stamp")).unwrap(), "libarm64ecfex.dll|libwow64fex.dll\n");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -31,7 +31,7 @@ impl Tool {
         };
         match (tool, op) {
             (_, "status" | "route" | "install" | "enable" | "auto")
-            | (Self::Overlay, "dependencies" | "restore" | "setup") => Ok((tool, op)),
+            | (Self::Overlay, "recommend" | "dependencies" | "restore" | "setup") => Ok((tool, op)),
             _ => Err("未知的兼容工具操作".into()),
         }
     }
@@ -53,7 +53,7 @@ impl Tool {
     fn dependencies(self, steam: &Path) -> Result<Vec<u32>, String> {
         match self {
             Self::Overlay => payload::dependencies(steam),
-            Self::Mobile => Ok(Vec::new()),
+            Self::Mobile => payload::mobile_dependencies(steam),
         }
     }
 }
@@ -228,6 +228,40 @@ fn install(
     payload::install(steam, &tree)
 }
 
+/// Inspect just the selected title, off the UI thread. Leave mixed Linux/Windows
+/// installs to Steam and never interpret a filename alone as a Windows executable.
+fn recommend(files: &Path, steam: &Path, game: u32) -> Option<&'static str> {
+    use lunet_components::{direct_launch, library};
+    use std::io::Read;
+
+    if let Some(tool) = launch_tool(files, steam, game) {
+        return Some(tool);
+    }
+    let (dir, _) = library::installed_game(steam, u64::from(game))?;
+    let target = direct_launch::find_target(&dir)?;
+    if target.anti_cheat.is_some() {
+        return None;
+    }
+    for entry in dir.read_dir().ok()? {
+        let entry = entry.ok()?;
+        if !entry.file_type().ok()?.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if matches!(ext, "x86" | "x86_64" | "aarch64" | "sh" | "run") {
+            return None;
+        }
+        if ext.is_empty() {
+            let mut magic = [0; 4];
+            if File::open(&path).ok()?.read(&mut magic).ok()? == 4 && &magic == b"\x7fELF" {
+                return None;
+            }
+        }
+    }
+    Some(mobile::TOOL)
+}
+
 pub(crate) fn handle(
     store: &Store,
     dir: &str,
@@ -255,8 +289,15 @@ pub(crate) fn handle(
         })
         .transpose()?;
     let paths = CompatPaths::new(steam, &files.join("guest/steam-compat"));
+    if mode == "recommend" {
+        return Ok(json!({"tool": game.and_then(|id| recommend(files, steam, id))}));
+    }
     if mode == "dependencies" {
-        return Ok(json!({"missing": payload::dependencies(steam)?}));
+        let selected = match game.and_then(|id| launch_tool(files, steam, id)) {
+            Some(mobile::TOOL) => Tool::Mobile,
+            _ => Tool::Overlay,
+        };
+        return Ok(json!({"missing": selected.dependencies(steam)?}));
     }
     if matches!(mode, "status" | "route") {
         let configured = accessible_config(steam)?;

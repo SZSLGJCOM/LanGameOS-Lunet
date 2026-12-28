@@ -7,7 +7,7 @@
 set -euo pipefail
 SO=$1 LOCK=$2 OUT=$3
 PROFILE=${PROFILE:-g615-v11-csf}
-EXPECT_SO=${EXPECT_SO:-1b57d135e3b60f8ca898233fc0ff6ed3d25fe40aad220f60948aa0839feafc2f}
+EXPECT_SO=${EXPECT_SO:-b4722ca551b43f40d4580e227b18c9db6e53f3f8a0e94c4e93d5c608d94fad4b}
 echo "$EXPECT_SO  $SO" | sha256sum -c -
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 here=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -21,7 +21,7 @@ cat > "$W/c/README" <<R
 PanVK-kbase for the Lunet Linux guest (ARM64 glibc)
 Mesa 5a07217f + zenithblue-oss/panvk-kbase-android cf70e02b, profile $PROFILE
 Stripped ICD SHA-256 before RUNPATH adjustment: $EXPECT_SO
-Development only. Distribution is pending license review.
+See the release notices for Mesa, kbase, Lunet and the bundled runtime libraries.
 R
 tar --sort=name --mtime=@1793404800 --owner=0 --group=0 --numeric-owner -C "$W/c" -cf "$W/c.tar" .
 zstd -q -19 -f "$W/c.tar" -o "$OUT"

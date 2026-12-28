@@ -158,7 +158,7 @@ fn desktop_profile_needs_only_its_rootfs_and_pins_only_rootfs_and_vulkan() {
         vec![Slot::RootfsDesktop]
     );
     assert_eq!(
-        SetupProfile::Desktop.required_slots(),
+        SetupProfile::Desktop.required_slots(None),
         vec![Slot::RootfsDesktop]
     );
     assert_eq!(

@@ -11,6 +11,16 @@ class ComponentSetupPlanTest {
     private val rootfs = SetupItem("rootfsSteam", "steam-rootfs", "1", 3L * 1048576)
     private val driver = SetupItem("vulkanDriver", "turnip", "2", 512L * 1024)
 
+    @Test fun spaceUsesPublishedTreeSizesAndEstimatesOnlyUnknownArchives() {
+        val tool = SetupItem("steamProton", "mobile", "11", 160, downloaded = 40, unpackedSize = 1154)
+        val driver = SetupItem("vulkanDriver", "driver", "1", 4)
+        val space = SetupSpace.of(listOf(tool, driver), 1000)
+        assertEquals(124L, space.downloadBytes)
+        assertEquals(280L, space.installBytes)
+        assertEquals(1290L, space.requiredBytes)
+        assertEquals(290L, space.shortfall)
+    }
+
     @Test
     fun readyAndUnsupportedWinOverEverythingElse() {
         assertEquals(SetupPlan.Ready, SetupPlan.decide("ready", false, listOf(rootfs), emptyList()))

@@ -100,7 +100,7 @@ fn classify_turnip_assemble(
     "assemble_incomplete"
 }
 
-const COLLECT_REPORT_NAME: &str = "turnip-collect.txt";
+pub(crate) const COLLECT_REPORT_NAME: &str = "turnip-collect.txt";
 
 /// Only the selected guest driver can supply a Turnip measurement.
 fn load_turnip_collection_for_package(
