@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="setup_label_value">%1$s：%2$s</string>
-    <string name="setup_install_detail">%1$s（%2$s，%3$s）</string>
+    <string name="setup_install_detail">%1$s · %2$s</string>
     <string name="setup_copying">复制中：%1$s / %2$s（%3$d%%）</string>
     <string name="setup_downloading">下载中：%1$s / %2$s（%3$d%%）</string>
     <string name="setup_copy_complete">复制完成，正在校验并安装…</string>
@@ -12,7 +12,7 @@
     <string name="setup_profile_windows">本机 Windows 游戏</string>
     <string name="setup_debug_override">（调试覆盖）</string>
     <string name="setup_offline_copy">从安装包复制，无需联网</string>
-    <string name="setup_resumable">下载中断后可以续传</string>
+    <string name="setup_auto_match">启动游戏时自动匹配所需组件</string>
     <string name="setup_components_info">%1$s%2$s · %3$s</string>
     <string name="setup_rollback">恢复上次组件版本</string>
     <string name="setup_rollback_desc">使用更新前保留的清单和安装包</string>
@@ -29,19 +29,17 @@
     <string name="setup_pinned">%1$s · 已固定</string>
     <string name="setup_in_use">%1$s · 使用中</string>
     <string name="setup_unpin">解除固定 %1$s</string>
-    <string name="setup_unpin_desc">允许安装其他版本</string>
+    <string name="setup_unpin_desc">点按解除固定，允许更新</string>
     <string name="setup_unpin_title">解除固定</string>
-    <string name="setup_pin">固定 %1$s 当前版本</string>
-    <string name="setup_pin_desc">之后拒绝安装其他版本</string>
+    <string name="setup_pin_desc">点按固定此版本，暂停更新</string>
     <string name="setup_pin_title">固定版本</string>
     <string name="setup_installed">已安装 · 点按切换</string>
     <string name="setup_switch">切换组件</string>
-    <string name="setup_unpin_first">请先解除当前版本的固定状态</string>
+    <string name="setup_available_version">可用版本 %1$s</string>
     <string name="setup_source_missing">暂时无法下载</string>
     <string name="setup_upgrade">从 %1$s 更新</string>
     <string name="setup_install_offline">离线安装</string>
-    <string name="setup_in_package">安装包内</string>
-    <string name="setup_can_resume">支持断点续传</string>
+    <string name="setup_download_install">下载并安装</string>
     <string name="setup_unpin_requirement">解除固定后才能安装或切换到其他版本</string>
     <string name="setup_source">手动配置</string>
     <string name="setup_change_config_desc">从文件导入其他配置，保留已安装内容</string>

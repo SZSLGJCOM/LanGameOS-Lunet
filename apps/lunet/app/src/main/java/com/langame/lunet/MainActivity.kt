@@ -313,7 +313,9 @@ class MainActivity : LunetActivity(), SurfaceHolder.Callback {
             .action(HomeUiText.virtualController, description = uiText(R.string.main_controller_description, layout), icon = R.drawable.ic_input_pad) { showControllerOptions() }
             .action(HomeUiText.localGameControls, description = uiText(R.string.main_controls_description), icon = R.drawable.ic_touch) { InputProfileSheet.show(this, null) }
             .action(HomeUiText.settingsStorage, description = HomeUiText.settingsStorageDescription, icon = R.drawable.ic_folder) { StorageScreen(this).show() }
-            .action(uiText(R.string.update_center), description = uiText(R.string.update_scope), icon = R.drawable.ic_download) { LunetUpdates.show(this) }
+            .action(uiText(R.string.update_center), description = home.updateNotice ?: uiText(R.string.update_scope), icon = R.drawable.ic_download) {
+                LunetUpdates.show(this, home.updateNotice)
+            }
             .action(HomeUiText.developerOptions, description = HomeUiText.developerOptionsDesc, icon = R.drawable.ic_settings) { showDeveloperOptions() }
             .show()
         if (focusLanguage) language.post { language.requestFocus() }

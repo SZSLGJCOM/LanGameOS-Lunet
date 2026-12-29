@@ -29,6 +29,7 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     private val touchAxes = IntArray(6)
     private val physicalAxes = IntArray(6)
     private val sticks = FloatArray(4)
+    private val sent = IntArray(4)
     private val gyroAxes = IntArray(2)
     private var ltActive = false
     var onLeftTriggerChanged: ((Boolean) -> Unit)? = null
@@ -37,8 +38,8 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     private val controls = mutableListOf<ControllerButton>()
     private val protocolButtons = mutableMapOf<Int, ControllerButton>()
     private val directionPad = ControllerDirectionPad(context, { index, pressed -> button(index, pressed, 8) }, ::haptic)
-    private val leftStick = ControllerStick(context, "L", { x, y -> axis(0, x); axis(1, y) }, ::haptic)
-    private val rightStick = ControllerStick(context, "R", { x, y -> axis(2, x); axis(3, y) }, ::haptic)
+    private val leftStick = ControllerStick(context, "L", { x, y -> stick(0, touchAxes, x, y) }, ::haptic)
+    private val rightStick = ControllerStick(context, "R", { x, y -> stick(2, touchAxes, x, y) }, ::haptic)
     private val leftTrigger = trigger("LT", 4)
     private val rightTrigger = trigger("RT", 5)
 
@@ -62,7 +63,7 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     }
 
     private fun trigger(label: String, index: Int): ControllerButton =
-        ControllerButton(context, label, uiText(R.string.controls_gamepad_button, label), { axis(index, if (it) 32767 else 0) }, ::haptic)
+        ControllerButton(context, label, uiText(R.string.controls_gamepad_button, label), { trigger(index, if (it) 32767 else 0) }, ::haptic)
             .also { controls.add(it); addView(it) }
 
     private fun haptic(view: View) {
@@ -75,20 +76,10 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
         if ((before != 0) != (held[index] != 0)) actions.button(index, held[index] != 0)
     }
 
-    private fun currentAxis(index: Int): Int {
-        if (index >= 4) return maxOf(physicalAxes[index], touchAxes[index])
-        val base = if (physicalAxes[index] != 0) physicalAxes[index] else touchAxes[index]
-        return when (index) {
-            2 -> (base + gyroAxes[0]).coerceIn(-32767, 32767)
-            3 -> (base + gyroAxes[1]).coerceIn(-32767, 32767)
-            else -> base
-        }
-    }
-
-    private fun axis(index: Int, value: Int, owner: IntArray = touchAxes) {
-        val before = currentAxis(index)
+    private fun trigger(index: Int, value: Int, owner: IntArray = touchAxes) {
+        val before = maxOf(physicalAxes[index], touchAxes[index])
         owner[index] = value
-        val after = currentAxis(index)
+        val after = maxOf(physicalAxes[index], touchAxes[index])
         if (before != after) actions.axis(index, after)
         if (index == 4) {
             val active = after > 8192
@@ -99,15 +90,32 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
         }
     }
 
+    private fun IntArray.magnitudeSquared(i: Int) = this[i] * this[i] + this[i + 1] * this[i + 1]
+
+    private fun stick(i: Int, owner: IntArray, x: Int, y: Int) {
+        if (owner[i] == x && owner[i + 1] == y) return
+        owner[i] = x
+        owner[i + 1] = y
+        publishStick(i)
+    }
+
+    // Select a complete pair, then add gyro aim. A resting thumb cannot steer the other axis.
+    private fun publishStick(i: Int) {
+        val base = if (touchAxes.magnitudeSquared(i) >= physicalAxes.magnitudeSquared(i)) touchAxes else physicalAxes
+        val x = if (i == 0) base[i] else (base[i] + gyroAxes[0]).coerceIn(-32767, 32767)
+        val y = if (i == 0) base[i + 1] else (base[i + 1] + gyroAxes[1]).coerceIn(-32767, 32767)
+        // The stream sends individual axes. Clear the old vertical direction before a horizontal turn.
+        if (y == 0 && sent[i + 1] != 0) actions.axis(i + 1, 0)
+        if (x != sent[i]) actions.axis(i, x)
+        if (y != 0 && y != sent[i + 1]) actions.axis(i + 1, y)
+        sent[i] = x
+        sent[i + 1] = y
+    }
+
     fun setGyroStick(rx: Int, ry: Int) {
-        val beforeX = currentAxis(2)
-        val beforeY = currentAxis(3)
         gyroAxes[0] = rx.coerceIn(-32767, 32767)
         gyroAxes[1] = ry.coerceIn(-32767, 32767)
-        val afterX = currentAxis(2)
-        val afterY = currentAxis(3)
-        if (beforeX != afterX) actions.axis(2, afterX)
-        if (beforeY != afterY) actions.axis(3, afterY)
+        publishStick(2)
     }
 
     fun reloadPreferences() = applyConfiguration(preferences.read())
@@ -133,12 +141,13 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
         controls.forEach { it.resetTouch() }
         leftStick.resetTouch(); rightStick.resetTouch()
         for (index in held.indices) button(index, false, 1)
-        for (index in touchAxes.indices) axis(index, 0)
+        trigger(4, 0)
+        trigger(5, 0)
     }
 
     fun cancel() {
         devices.clear()
-        held.fill(0); touchAxes.fill(0); physicalAxes.fill(0); gyroAxes.fill(0)
+        held.fill(0); touchAxes.fill(0); physicalAxes.fill(0); gyroAxes.fill(0); sent.fill(0)
         if (ltActive) {
             ltActive = false
             onLeftTriggerChanged?.invoke(false)
@@ -150,7 +159,8 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     override fun onDetachedFromWindow() { cancel(); super.onDetachedFromWindow() }
 
     fun dispatch(event: KeyEvent): Boolean {
-        if (!event.isFromSource(InputDevice.SOURCE_GAMEPAD) && !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false
+        if (!event.isFromSource(InputDevice.SOURCE_GAMEPAD) && !event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
+            !event.isFromSource(InputDevice.SOURCE_DPAD)) return false
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L2 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
             val device = devices.getOrPut(event.deviceId) { PhysicalPad() }
@@ -211,15 +221,11 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
         }
         for (i in held.indices) if (buttons and (1 shl i) == 0) button(i, false, 2)
         for (i in held.indices) if (buttons and (1 shl i) != 0) button(i, true, 2)
-        for (i in physicalAxes.indices) {
-            val pressure = when (i) {
-                4 -> lt
-                5 -> rt
-                else -> sticks[i]
-            }
-            val value = (pressure * 32767).roundToInt()
-            if (physicalAxes[i] != value) axis(i, value, physicalAxes)
+        for (i in 0..2 step 2) {
+            stick(i, physicalAxes, (sticks[i] * 32767).roundToInt(), (sticks[i + 1] * 32767).roundToInt())
         }
+        trigger(4, (lt * 32767).roundToInt(), physicalAxes)
+        trigger(5, (rt * 32767).roundToInt(), physicalAxes)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

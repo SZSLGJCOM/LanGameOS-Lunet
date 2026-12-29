@@ -33,6 +33,24 @@ class AppLanguageTest {
     }
 
     @Test
+    fun settingsHighlightsAnUpgradeUntilItIsInstalledWithoutFlaggingFirstRunSetup() {
+        val file = UpdateFile(100, "digest", listOf("https://example.org/app.apk"))
+        val app = AppRelease("2.0", 20, file)
+        val release = UpdateRelease("stable", 2, "revision", "", app, file.copy(urls = listOf("https://example.org/setup.json")))
+        val report = UpdateRepository.Report(release, newSetup = true, partial = true)
+        assertEquals("发现新版本 2.0", report.notice(19, hasCatalog = true))
+        assertNull(report.notice(20, hasCatalog = false))
+        assertEquals(uiText(R.string.update_components_available), report.notice(20, hasCatalog = true))
+        assertNull(report.copy(newSetup = false).notice(20, hasCatalog = true))
+        val components = report.copy(release = release.copy(app = null))
+        assertNull(components.notice(19, hasCatalog = false))
+        withUiStrings(XmlUiStrings(AppLanguage.English)) {
+            assertEquals("New version 2.0 available", report.notice(19, hasCatalog = false))
+            assertEquals(uiText(R.string.update_components_available), components.notice(19, hasCatalog = true))
+        }
+    }
+
+    @Test
     fun translationsMatchKeysAndNumberedFormatArguments() {
         val base = XmlUiStrings().values
         val english = XmlUiStrings(AppLanguage.English).values

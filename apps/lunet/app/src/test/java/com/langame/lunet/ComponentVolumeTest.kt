@@ -1,8 +1,10 @@
 package com.langame.lunet
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.IOException
@@ -92,6 +94,24 @@ class ComponentVolumeTest {
                 "ab".byteInputStream(), { false }) { _, _ -> }
         }
         assertEquals(false, DownloadRetry.retryable(failure))
+    }
+
+    @Test fun aCancelledVolumeKeepsItsPrefixForAnIndependentResume() = withPart { part ->
+        val prefix = part.readBytes()
+        val data = ByteArray(160 * 1024) { (it * 31).toByte() }
+        val total = prefix.size.toLong() + data.size
+        val input = data.inputStream()
+        var cancelled = false
+        assertThrows(DownloadCancelled::class.java) {
+            ComponentVolume(0, total, part.length(), total).receive(part, "append", data.size.toLong(),
+                input, { cancelled }) { _, _ -> cancelled = true }
+        }
+        val offset = part.length()
+        assertTrue(offset > prefix.size && offset < total)
+        assertEquals(total - offset, input.available().toLong())
+        ComponentVolume(0, total, offset, total).receive(part, "append", total - offset,
+            input, { false }) { _, _ -> }
+        assertArrayEquals(prefix + data, part.readBytes())
     }
 
     @Test fun cancellationAndInvalidResponsesCannotWritePastVolume() = withPart { part ->

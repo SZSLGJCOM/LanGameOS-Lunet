@@ -18,6 +18,8 @@ const MAX_CLAMP_DT_US: u64 = 120_000;
 pub const MAX_ACTIVE_BASE_DT_US: u64 = 100_000;
 /// Bypass synthesis near the panel refresh rate, where few slots remain.
 const MAX_BASE_TO_DISPLAY_RATIO: f64 = 0.92;
+/// Retry a measured GPU overrun on every eighth eligible synthesis.
+const GPU_BACKOFF_FRAMES: u8 = 7;
 /// Default assumed display refresh rate when the host has not yet reported one.
 pub const DEFAULT_DISPLAY_HZ: u32 = 60;
 
@@ -288,9 +290,11 @@ pub fn record_host_present_timing(is_synth: bool, present_ns: u64) {
     }
     let mut w = PRESENT_RATE.lock().unwrap_or_else(|e| e.into_inner());
     if w.window_start_ns == 0 || present_ns < w.window_start_ns {
+        // The first timestamp starts the interval. Count the frames which
+        // finish after it, just as we do for every subsequent window.
         w.window_start_ns = present_ns;
-        w.real_count = u32::from(!is_synth);
-        w.synth_count = u32::from(is_synth);
+        w.real_count = 0;
+        w.synth_count = 0;
         return;
     }
     if is_synth {
@@ -507,13 +511,18 @@ impl FrameGenPacer {
         *self = Self::new();
     }
 
-    /// An adaptive session needs history only when the panel has room for
-    /// another frame. Keep the pair across fractional slots and missed deadlines.
-    pub fn needs_history(&self, panel_max_hz: u32) -> bool {
+    fn has_display_headroom(&self, panel_max_hz: u32) -> bool {
         panel_max_hz >= 30
             && self.stable_frames != 0
             && 1_000_000.0 / (self.ema_dt_us as f64)
                 < f64::from(panel_max_hz.min(240)) * MAX_BASE_TO_DISPLAY_RATIO
+    }
+
+    /// Keep fractional frame pairs, but skip full-screen copies during GPU
+    /// backoff. Seed a fresh pair one frame before the next timed attempt.
+    pub fn needs_history(&self, panel_max_hz: u32) -> bool {
+        self.has_display_headroom(panel_max_hz)
+            && matches!(self.missed_gpu_budget, 0 | GPU_BACKOFF_FRAMES)
     }
 
     pub fn ema_base_fps(&self) -> f32 {
@@ -545,6 +554,7 @@ impl FrameGenPacer {
         if raw_dt_us == 0 || raw_dt_us > MAX_ACTIVE_BASE_DT_US {
             self.stable_frames = 0;
             self.spare_panel_budget_us = 0;
+            self.missed_gpu_budget = 0;
             return FrameGenPlan::passthrough(self.ema_dt_us);
         }
 
@@ -561,11 +571,13 @@ impl FrameGenPacer {
             // new scene so the very next frame pairs cleanly without stale-scene mixing.
             self.stable_frames = 1;
             self.spare_panel_budget_us = 0;
+            self.missed_gpu_budget = 0;
             return FrameGenPlan::passthrough(self.ema_dt_us);
         }
 
-        if !mode.is_enabled() || self.stable_frames < 2 || !self.needs_history(panel_max_hz) {
+        if !mode.is_enabled() || self.stable_frames < 2 || !self.has_display_headroom(panel_max_hz) {
             self.spare_panel_budget_us = 0;
+            self.missed_gpu_budget = 0;
             return FrameGenPlan::passthrough(self.ema_dt_us);
         }
         let panel_hz_u32 = panel_max_hz.min(240);
@@ -653,7 +665,9 @@ impl FrameGenPacer {
 
         // If even one flow pass cannot finish in time, favour the real frame. A bounded
         // re-sample is essential: with synthesis disabled no new GPU timings arrive.
-        if u64::from(gpu_synth_us) >= synth_deadlines_us[0] && self.missed_gpu_budget < 7 {
+        if u64::from(gpu_synth_us) >= synth_deadlines_us[0]
+            && self.missed_gpu_budget < GPU_BACKOFF_FRAMES
+        {
             self.missed_gpu_budget += 1;
             return FrameGenPlan::passthrough(self.ema_dt_us);
         }
@@ -860,12 +874,36 @@ mod tests {
     }
 
     #[test]
+    fn overloaded_gpu_skips_history_until_the_frame_before_the_next_probe() {
+        for mode in [FrameGenMode::X2, FrameGenMode::Adaptive] {
+            let mut pacer = FrameGenPacer::new();
+            for i in 0..3 {
+                pacer.on_real_frame(i * 25_000, mode, 120, false, 1_000);
+            }
+            for i in 3..11 {
+                let plan = pacer.on_real_frame(i * 25_000, mode, 120, false, 20_000);
+                assert_eq!(plan.active, i == 10);
+                assert_eq!(pacer.needs_history(120), i >= 9);
+            }
+            // A pause resets both the budget and the pair of source frames.
+            pacer.on_real_frame(275_000, mode, 120, false, 20_000);
+            assert!(!pacer.needs_history(120));
+            pacer.on_real_frame(500_000, mode, 120, false, 1_000);
+            assert!(!pacer.needs_history(120));
+            pacer.on_real_frame(525_000, mode, 120, false, 1_000);
+            assert!(pacer.needs_history(120));
+            assert!(pacer.on_real_frame(550_000, mode, 120, false, 1_000).active);
+        }
+    }
+
+    #[test]
     fn pacer_skips_synthesis_when_already_near_panel_refresh() {
         let mut pacer = FrameGenPacer::new();
         pacer.on_real_frame(0, FrameGenMode::X2, 60, false, 1_000);
         pacer.on_real_frame(16_666, FrameGenMode::X2, 60, false, 1_000);
         let p = pacer.on_real_frame(33_333, FrameGenMode::X2, 60, false, 1_000);
         assert!(!p.active);
+        assert!(!pacer.needs_history(60));
 
         let p120 = pacer.on_real_frame(50_000, FrameGenMode::X2, 120, false, 1_000);
         assert!(p120.active);
@@ -974,10 +1012,16 @@ mod tests {
         let snap = snapshot_stats();
         assert_eq!(snap.gpu_synth_us, 1_500);
         assert_eq!(snap.dropped_late_synth, 2);
-        assert!((snap.presented_real_fps() - 31.0).abs() <= 1.5);
-        assert!((snap.presented_synth_fps() - 30.0).abs() <= 1.5);
+        assert_eq!(snap.presented_real_fps(), 31.0);
+        assert_eq!(snap.presented_synth_fps(), 29.0);
         assert!(snap.last_real_present_ns >= base_ns + 1_000_000_000);
         assert!(snap.last_synth_present_ns > base_ns);
+        for i in 1..=60u64 {
+            record_host_present_timing(false, base_ns + 1_000_000_000 + i * 1_000_000_000 / 60);
+        }
+        let direct = snapshot_stats();
+        assert_eq!(direct.presented_real_fps(), 60.0);
+        assert_eq!(direct.presented_synth_fps(), 0.0);
         reset_stats();
     }
 }

@@ -123,8 +123,6 @@ internal object DesktopInstaller {
         if (!running) return
         pauseRequested = pause
         cancelRequested = true
-        // Download: the transfer loop sees the flag; pre-unpack: [install]'s poll loop cancels.
-        if (step == DesktopInstallStep.Download) ComponentManager.cancel()
     }
 
     private fun close(watcher: Watcher) {
@@ -168,7 +166,7 @@ internal object DesktopInstaller {
         if (initial !is DesktopInstallState.NotInstalled) return initial
         if (cancelRequested) throw DownloadCancelled()
         plan.installId?.let { id ->
-            ComponentManager.downloadAndInstall(context, id, desktop = kit, progress = { bytes, total ->
+            ComponentManager.downloadAndInstall(context, id, desktop = kit, cancelled = { cancelRequested }, progress = { bytes, total ->
                 publish(DesktopInstallState.Installing(DesktopInstallStep.Download, DesktopInstallModel.percent(bytes, total),
                     bytes, total, bundled = kit != null))
             }, installing = {

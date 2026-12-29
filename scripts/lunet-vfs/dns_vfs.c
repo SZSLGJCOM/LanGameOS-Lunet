@@ -509,10 +509,21 @@ static pthread_mutex_t content_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static bool steam_content_host(const char *host)
 {
+	/* SteamPipe also assigns regional CDN names directly. Match those
+	 * exactly; the Steam client still chooses the host and Android its DNS. */
+	static const char *const regional[] = {
+		"dl.steam.clngaa.com", "st.dl.eccdnx.com", "xz.pphimalayanrt.com"
+	};
 	const char suffix[] = ".steamcontent.com";
 	size_t len = strlen(host);
-	return len >= sizeof(suffix) && len < sizeof(content_cache[0].host) &&
-	       !strcasecmp(host + len - (sizeof(suffix) - 1), suffix) && lunet_vfs_is_steam();
+	if (len >= sizeof(content_cache[0].host) || !lunet_vfs_is_steam())
+		return false;
+	if (len >= sizeof(suffix) && !strcasecmp(host + len - (sizeof(suffix) - 1), suffix))
+		return true;
+	for (size_t i = 0; i < sizeof(regional) / sizeof(*regional); i++)
+		if (!strcasecmp(host, regional[i]))
+			return true;
+	return false;
 }
 
 static int content_lookup(const char *host, uint16_t type, const struct stat *resolver,

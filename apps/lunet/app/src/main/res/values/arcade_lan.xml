@@ -16,7 +16,6 @@
     <string name="arcade_lan_select">选中机台</string>
     <string name="arcade_lan_take_host">1P　入座开房</string>
     <string name="arcade_lan_take_guest">2P　加入对战</string>
-    <string name="arcade_lan_seeking">正在寻找附近房间…</string>
     <string name="arcade_lan_empty">还没有空房间</string>
     <string name="arcade_lan_empty_tip">朋友在同一局域网建房后，会显示在这里</string>
     <string name="arcade_lan_no_scan">无法搜索附近房间</string>
@@ -25,7 +24,6 @@
     <string name="arcade_lan_search">搜索游戏名或文件名</string>
     <string name="arcade_lan_no_results">没有找到匹配的游戏</string>
     <string name="arcade_lan_switch">换游戏</string>
-    <string name="arcade_lan_open_seat">1 / 2　可加入</string>
     <string name="arcade_lan_other_version">本机未找到相同游戏</string>
     <string name="arcade_lan_pick_copy">请先导入相同游戏。如果只是压缩包不同，也可以手动选择本机版本验证。</string>
     <string name="arcade_lan_create">创建房间</string>

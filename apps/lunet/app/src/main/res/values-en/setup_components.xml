@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="setup_label_value">%1$s: %2$s</string>
-    <string name="setup_install_detail">%1$s (%2$s, %3$s)</string>
+    <string name="setup_install_detail">%1$s · %2$s</string>
     <string name="setup_copying">Copying %1$s / %2$s (%3$d%%)</string>
     <string name="setup_downloading">Downloading %1$s / %2$s (%3$d%%)</string>
     <string name="setup_copy_complete">Copy complete. Verifying and installing…</string>
@@ -12,7 +12,7 @@
     <string name="setup_profile_windows">Local Windows games</string>
     <string name="setup_debug_override">\u0020(debug override)</string>
     <string name="setup_offline_copy">Copy from the app package without a network connection</string>
-    <string name="setup_resumable">Interrupted downloads can resume</string>
+    <string name="setup_auto_match">Lunet picks the files each game needs at launch</string>
     <string name="setup_components_info">%1$s%2$s · %3$s</string>
     <string name="setup_rollback">Restore previous versions</string>
     <string name="setup_rollback_desc">Use the catalog and packages saved before the update</string>
@@ -29,19 +29,17 @@
     <string name="setup_pinned">%1$s · Pinned</string>
     <string name="setup_in_use">%1$s · In use</string>
     <string name="setup_unpin">Unpin %1$s</string>
-    <string name="setup_unpin_desc">Allow installation of other versions</string>
+    <string name="setup_unpin_desc">Tap to unpin and allow updates</string>
     <string name="setup_unpin_title">Unpin version</string>
-    <string name="setup_pin">Pin current version of %1$s</string>
-    <string name="setup_pin_desc">Block installation of other versions</string>
+    <string name="setup_pin_desc">Tap to pin this version and pause updates</string>
     <string name="setup_pin_title">Pin version</string>
     <string name="setup_installed">Installed · Tap to switch</string>
     <string name="setup_switch">Switch component</string>
-    <string name="setup_unpin_first">Unpin the current version first</string>
+    <string name="setup_available_version">Version %1$s available</string>
     <string name="setup_source_missing">Download unavailable</string>
     <string name="setup_upgrade">Update from %1$s</string>
     <string name="setup_install_offline">Install offline</string>
-    <string name="setup_in_package">Bundled</string>
-    <string name="setup_can_resume">Resumable</string>
+    <string name="setup_download_install">Download and install</string>
     <string name="setup_unpin_requirement">Unpin before installing or switching to another version</string>
     <string name="setup_source">Manual setup</string>
     <string name="setup_change_config_desc">Import another configuration from a file and keep installed components</string>

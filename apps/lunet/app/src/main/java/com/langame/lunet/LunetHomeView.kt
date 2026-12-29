@@ -268,6 +268,8 @@ internal class LunetHomeView(
         },
     )
 
+    val updateNotice get() = systemHeader.updateNotice
+
     fun safeInsets(left: Int, top: Int, right: Int, bottom: Int) {
         val gutter = if (resources.configuration.screenWidthDp < 720) dp(16) else dp(28)
         body.setPadding(left + gutter, top + dp(6), right + gutter, bottom + dp(6))
@@ -653,7 +655,7 @@ internal class LunetHomeView(
             return
         }
         val page = content.addScrollPage().apply { setPadding(0, 0, 0, 0) }
-        addReturnBand(page)
+        showcase.hasReturnBand = addReturnBand(page)
         (showcase.parent as? android.view.ViewGroup)?.removeView(showcase)
         page.addView(showcase, RowParams(-1, dp(HomeWall.HERO_MIN_DP), 1f))
         wallHeroShown = true
@@ -1562,10 +1564,10 @@ internal class LunetHomeView(
             .show()
     }
 
-    private fun addReturnBand(page: LinearLayout) {
+    private fun addReturnBand(page: LinearLayout): Boolean {
         if (sessionLive()) {
             addResumeButton(page)
-            return
+            return true
         }
         val directory = activity.noBackupFilesDir
         val saved = try {
@@ -1573,11 +1575,11 @@ internal class LunetHomeView(
         } catch (e: java.io.IOException) {
             android.util.Log.w("LunetHome", "Could not read suspended game", e)
             null
-        } ?: return
+        } ?: return false
         val steam = if (saved.source == "steam")
             saved.findSteam(steamGames, GuestRuntimeFiles.defaultSteamDir(activity)) else null
         val row = TitleSource.fromId(saved.source)?.let { saved.findTitle(titleScans[it]?.rows.orEmpty()) }
-        val name = steam?.title ?: row?.title ?: return
+        val name = steam?.title ?: row?.title ?: return false
         val reopen = LunetStyle.button(activity, uiText(R.string.library_reopen, name)) {
             LunetSheet(activity, name)
                 .text(uiText(R.string.library_reopen_hint))
@@ -1604,6 +1606,7 @@ internal class LunetHomeView(
             tooltipText = text
         }
         page.addView(reopen, RowParams(-2, dp(LunetStyle.TOOL_DP)))
+        return true
     }
 
     private fun addResumeButton(page: LinearLayout) {

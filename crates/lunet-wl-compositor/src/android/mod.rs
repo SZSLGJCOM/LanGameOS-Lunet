@@ -1,35 +1,21 @@
 //! Android presentation glue: the `ANativeWindow` handed over from the app's `SurfaceView` and
 //! the Vulkan/EGL presenters that import guest LINEAR dma-buf frames (AHB path preferred).
 
-#[cfg(target_os = "android")]
 pub mod ahb;
-#[cfg(target_os = "android")]
 pub mod log;
-#[cfg(target_os = "android")]
 pub mod vk_present;
-#[cfg(target_os = "android")]
 mod vk_ahb;
-#[cfg(target_os = "android")]
 mod vk_sync;
-#[cfg(target_os = "android")]
 pub mod vk_import_probe;
-#[cfg(target_os = "android")]
 pub mod egl_present;
-#[cfg(target_os = "android")]
 pub mod ahb_direct_layer;
-#[cfg(target_os = "android")]
 pub mod ahb_gpu_host;
-#[cfg(target_os = "android")]
 pub mod guest_ahb_scanout;
-#[cfg(target_os = "android")]
+mod surface_control;
 pub mod host_ahb_pool;
-#[cfg(target_os = "android")]
 pub mod framegen;
-#[cfg(target_os = "android")]
 mod framegen_spv;
-#[cfg(target_os = "android")]
 mod framegen_vk;
-#[cfg(target_os = "android")]
 mod gralloc_mapper;
 pub mod gralloc_helper;
 

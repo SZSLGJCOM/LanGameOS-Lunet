@@ -18,6 +18,8 @@ internal fun homeHeading(activity: Activity, text: String, size: Float) =
 
 /** The entire strip remains interactive even when the artwork or its trailer is late. */
 internal class HomeShowcase(activity: Activity, private val actions: View) : LinearLayout(activity) {
+    var hasReturnBand = false
+
     private val source = LunetStyle.text(activity, "", 13f, LunetStyle.accent).apply {
         typeface = Typeface.create(Typeface.DEFAULT, 600, false)
         letterSpacing = 0.035f
@@ -54,10 +56,13 @@ internal class HomeShowcase(activity: Activity, private val actions: View) : Lin
         val h = MeasureSpec.getSize(heightMeasureSpec)
         val compact = h < dp(166)
         val widthSpec = MeasureSpec.getSize(widthMeasureSpec)
+        // Choose the same title size before and after the resume/reopen row takes its space.
+        // The actual height still controls the margins and the space left for the actions.
+        val titleArea = if (hasReturnBand) h else h - dp(LunetStyle.TOOL_DP)
         val titleSize = when {
-            h < dp(126) -> 22
-            compact -> 30
-            h > dp(225) -> 44
+            titleArea < dp(126) -> 22
+            titleArea < dp(166) -> 30
+            titleArea > dp(225) -> 44
             else -> 40
         }
         val scale = resources.configuration.fontScale.coerceAtLeast(1f)
@@ -71,14 +76,21 @@ internal class HomeShowcase(activity: Activity, private val actions: View) : Lin
         problem.visibility = if (problem.text.isNotEmpty()) VISIBLE else GONE
         info.visibility = if (h >= dp(108)) VISIBLE else GONE
         title.visibility = if (h >= dp(HomeWall.HERO_MIN_DP)) VISIBLE else GONE
-        // Measure the action row before fitting the title on short displays.
+        val infoHeight = if (info.visibility == GONE) 0 else {
+            measureChildWithMargins(info, widthMeasureSpec, 0, heightMeasureSpec, 0)
+            info.measuredHeight
+        }
+        val actionRow = (actions.layoutParams as LayoutParams).apply {
+            topMargin = dp(if (tight) 1 else if (compact) 4 else 10)
+        }
         (title.layoutParams as LayoutParams).apply {
             this.width = (widthSpec * if (widthSpec > dp(610)) 0.69f else 0.85f).toInt()
-            height = if (compact) 0 else -2
-            weight = if (compact) 1f else 0f
             topMargin = if (tight) 0 else dp(4)
+            // WRAP_CONTENT would inherit the previous auto-sized text height. Keep room for
+            // the controls and cap the row at one line including CJK fallback metrics.
+            val remaining = (h - infoHeight - topMargin - actionRow.height - actionRow.topMargin).coerceAtLeast(0)
+            height = if (compact) remaining else minOf(remaining, dp(max) * 3 / 2)
         }
-        (actions.layoutParams as LayoutParams).topMargin = dp(if (tight) 1 else if (compact) 4 else 10)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

@@ -90,7 +90,7 @@ internal object UpdateSources {
             val name = runCatching { UpdateProtocol.fileName(urls.first()) }.getOrNull() ?: return urls
             return (listOf("$custom/$name") + urls).distinct()
         }
-        return routes.order(urls, network, Locale.getDefault().country)
+        return routes.order(urls, network, GuestLanguage.systemLocale(context).country)
     }
 
     fun allowed(context: Context, config: UpdateConfig, address: String): Boolean {

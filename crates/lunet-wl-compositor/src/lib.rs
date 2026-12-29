@@ -39,8 +39,6 @@ pub mod present_cpu_stats;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod diag_log;
 pub mod ahb_direct_contract;
-pub mod banner_ahb_v1;
-pub mod banner_ahb_dispatch;
 #[cfg(any(test, target_os = "linux", target_os = "android"))]
 mod windowed_rate;
 

@@ -282,7 +282,7 @@ internal object ComponentSetupFlow {
                 }
                 update(job, step, { ComponentSetupText.connecting }, before)
                 var lastUi = 0L
-                ComponentManager.downloadAndInstall(app, item.id, progress = { bytes, total ->
+                ComponentManager.downloadAndInstall(app, item.id, cancelled = { job.cancelled }, progress = { bytes, total ->
                     val now = SystemClock.uptimeMillis()
                     if (now - lastUi >= 200 || bytes == total) {
                         lastUi = now
@@ -336,7 +336,6 @@ internal object ComponentSetupFlow {
             .text(ComponentSetupText.background)
             .action(ComponentSetupText.cancel, description = ComponentSetupText.cancelDesc) {
                 job.cancelled = true
-                ComponentManager.cancel()
             }
             .show()
         val view = ProgressView(dialog, step, detail, bar)

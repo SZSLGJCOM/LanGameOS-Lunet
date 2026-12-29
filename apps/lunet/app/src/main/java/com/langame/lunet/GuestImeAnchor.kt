@@ -175,7 +175,7 @@ private open class GuestImeConnection(
         if (start !in 0..text.length || end !in 0..text.length) return false
         if (text.splitsSurrogate(start) || text.splitsSurrogate(end)) return false
         val composing = getComposingSpanStart(text)
-        if (composing >= 0) {
+        if (composing >= 0 && sequence.preedit.isNotEmpty()) {
             val span = composing..getComposingSpanEnd(text)
             if (start !in span || end !in span) return false
         } else {
@@ -190,7 +190,41 @@ private open class GuestImeConnection(
         return changed
     }
 
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+        val local = editable ?: return false
+        val left = minOf(start, end)
+        val right = maxOf(start, end)
+        if (left < 0 || right > local.length || local.splitsSurrogate(left) || local.splitsSurrogate(right)) return false
+        if (left == right) return finishComposingText()
+        if (left == getComposingSpanStart(local) && right == getComposingSpanEnd(local)) return true
+        if (sequence.preedit.isNotEmpty() && !finishComposingText()) return false
+        // A finish in this batch is still replaceable. Do not mark a different range as that word.
+        val pending = sequence.unsyncedAccepted
+        if (pending.isNotEmpty() && (left != pendingStart || right != left + pending.length)) return false
+        return super.setComposingRegion(left, right)
+    }
+
+    /** An IME may reselect an already committed word. Marking it alone must leave the game untouched. */
+    private fun prepareReplacement(): Boolean {
+        if (sequence.preedit.isNotEmpty() || sequence.unsyncedAccepted.isNotEmpty()) return true
+        val local = editable ?: return false
+        val left = getComposingSpanStart(local)
+        return left < 0 || deleteCommittedRange(left, getComposingSpanEnd(local))
+    }
+
+    protected fun deleteCommittedRange(left: Int, right: Int): Boolean {
+        val local = editable ?: return false
+        val cursor = Selection.getSelectionStart(local)
+        if (cursor !in left..right || cursor != Selection.getSelectionEnd(local)) return false
+        return left == right || deleteSurroundingText(cursor - left, right - cursor)
+    }
+
     override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        if (!prepareReplacement()) return false
+        if (sequence.unsyncedAccepted.isNotEmpty() && getComposingSpanStart(editable ?: return false) >= 0) {
+            if (!apply(sequence.commitText(""))) return false
+            pendingStart = -1
+        }
         val local = super.setComposingText(view.mirror(text ?: ""), newCursorPosition)
         apply(sequence.setComposingText(text))
         return local
@@ -243,7 +277,7 @@ private open class GuestImeConnection(
             val char = event.unicodeChar
             if (char in 0x20..0x7e) return !down || commitText(char.toChar().toString(), 1)
         }
-        return emitMapped(event.keyCode, down, modifiers)
+        return emitMapped(key ?: return false, down, modifiers)
     }
 
     private fun arrow(step: Int): Boolean {
@@ -272,9 +306,9 @@ private open class GuestImeConnection(
         val b = Selection.getSelectionEnd(text)
         val left = minOf(a, b)
         val right = maxOf(a, b)
-        val composing = getComposingSpanStart(text)
+        val composing = if (sequence.preedit.isEmpty()) -1 else getComposingSpanStart(text)
         val edit = guestImeDeletion(text, left, right, before, after, codePoints,
-            composing, getComposingSpanEnd(text)) ?: return false
+            composing, if (composing < 0) -1 else getComposingSpanEnd(text)) ?: return false
         if (edit.before != 0 || edit.after != 0) {
             if (!apply(sequence.delete(edit.before, edit.after))) return false
         }
@@ -289,6 +323,7 @@ private open class GuestImeConnection(
     }
 
     override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+        if (!prepareReplacement()) return false
         // Empty commits cancel preedit in both engines. A rejected submission must
         // not leave the IME believing it can delete text the guest never received.
         val replace = sequence.unsyncedAccepted
@@ -364,9 +399,8 @@ private open class GuestImeConnection(
         }
     }
 
-    private fun emitMapped(keyCode: Int, pressed: Boolean, modifiers: Int): Boolean {
+    private fun emitMapped(key: RemoteKey, pressed: Boolean, modifiers: Int): Boolean {
         if (!output.ready()) return false
-        val key = remoteKey(keyCode) ?: return false
         try {
             output.key(key, pressed, modifiers)
         } catch (_: IllegalStateException) {
@@ -396,12 +430,7 @@ private class GuestImeReplacementConnection(view: GuestImeAnchor, output: ImeOut
         val composing = getComposingSpanStart(local)
         if (composing >= 0) {
             if (left != composing || right != getComposingSpanEnd(local)) return false
-        } else {
-            // A guest has only relative edits. Never delete an unrelated range on a stale request.
-            val cursor = Selection.getSelectionStart(local)
-            if (cursor !in left..right || cursor != Selection.getSelectionEnd(local)) return false
-            if (left != right && !deleteSurroundingText(cursor - left, right - cursor)) return false
-        }
+        } else if (!deleteCommittedRange(left, right)) return false
         return commitText(text, newCursorPosition)
     }
 }

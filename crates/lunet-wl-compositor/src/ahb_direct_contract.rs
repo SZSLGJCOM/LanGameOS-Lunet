@@ -5,6 +5,8 @@
 //! `recvHandleFromUnixSocket`. Slot reuse requires a signalled release fence
 //! from `ASurfaceTransaction` onComplete, not just a queued present.
 
+use std::borrow::{Borrow, BorrowMut};
+
 pub const GPU_SAMPLED_IMAGE: u64 = 1 << 8;
 pub const GPU_FRAMEBUFFER: u64 = 1 << 9;
 pub const COMPOSER_OVERLAY: u64 = 1 << 11;
@@ -58,8 +60,12 @@ pub fn raw_single_fd_is_complete_ahb() -> bool {
 
 /// Pick a reusable slot that is not the one currently on screen and whose
 /// release/present fence has completed (or was never pending).
-pub fn pick_reusable(slots: &[DirectSlot], current_id: Option<u32>) -> Result<usize, PickError> {
-    for (i, s) in slots.iter().enumerate() {
+pub fn pick_reusable(
+    slots: &[impl Borrow<DirectSlot>],
+    current_id: Option<u32>,
+) -> Result<usize, PickError> {
+    for (i, slot) in slots.iter().enumerate() {
+        let s = slot.borrow();
         if !s.complete_handle {
             return Err(PickError::IncompleteHandle);
         }
@@ -88,10 +94,18 @@ pub fn note_release(slots: &mut [DirectSlot], id: u32) {
 }
 
 /// Resize invalidates every slot; they must not be reused without reallocating.
-pub fn invalidate_on_resize(slots: &mut [DirectSlot], width: u32, height: u32) -> bool {
-    let changed = slots.iter().any(|s| s.width != width || s.height != height);
+pub fn invalidate_on_resize(
+    slots: &mut [impl BorrowMut<DirectSlot>],
+    width: u32,
+    height: u32,
+) -> bool {
+    let changed = slots.iter().any(|slot| {
+        let s = slot.borrow();
+        s.width != width || s.height != height
+    });
     if changed {
-        for s in slots.iter_mut() {
+        for slot in slots {
+            let s = slot.borrow_mut();
             s.busy = true;
             s.release_signaled = false;
             s.complete_handle = false;
@@ -221,11 +235,14 @@ mod tests {
 
     #[test]
     fn resize_forbids_stale_reuse() {
-        let mut slots = [slot(1, false, false)];
+        let mut slots = [slot(1, false, false), slot(2, true, false)];
+        assert!(!invalidate_on_resize(&mut slots, 64, 32));
+        assert_eq!(pick_reusable(&slots, None), Ok(0));
         assert!(invalidate_on_resize(&mut slots, 128, 64));
+        assert!(slots.iter().all(|s| !s.complete_handle && s.busy && !s.release_signaled));
         assert_eq!(pick_reusable(&slots, None), Err(PickError::IncompleteHandle));
     }
-}
+
     #[test]
     fn dedicated_kind_excludes_vkcube_and_steam() {
         assert!(!is_dedicated_host_test_kind(None));
@@ -271,4 +288,4 @@ mod tests {
         assert_eq!(t.complete, 1);
         assert_ne!(t.attempt, t.apply_ok);
     }
-
+}

@@ -65,7 +65,7 @@ internal object WineLayerText {
 
     fun status(state: WineLayerState): String = when (state) {
         is WineLayerState.Ready -> uiText(R.string.setup_wine_ready,
-            state.active.entries.joinToString(uiText(R.string.update_list_separator)) { (key, id) -> "${slot(key)} $id" })
+            state.active.keys.joinToString(uiText(R.string.update_list_separator), transform = ::slot))
         is WineLayerState.Installable -> uiText(R.string.setup_wine_missing,
             state.items.joinToString(uiText(R.string.update_list_separator)) { slot(it.slot) }, StoragePolicy.size(state.downloadBytes))
         is WineLayerState.Blocked -> uiText(R.string.setup_wine_blocked,

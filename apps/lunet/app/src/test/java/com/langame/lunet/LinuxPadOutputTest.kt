@@ -94,6 +94,40 @@ class LinuxPadOutputTest {
         assertEquals("key $up false", events.last())
     }
 
+    @Test fun reversingTheHatOrMappedStickReleasesOldDirectionsFirst() {
+        val down = KeyEvent.KEYCODE_DPAD_DOWN
+        val left = KeyEvent.KEYCODE_DPAD_LEFT
+        val right = KeyEvent.KEYCODE_DPAD_RIGHT
+        pad.motion(3, emptyMap(), hatX = 1f, hatY = 1f)
+        pad.motion(3, emptyMap(), hatX = -1f, hatY = -1f)
+        assertEquals(listOf("key $down true", "key $right true", "key $down false", "key $right false",
+            "key $up true", "key $left true"), events)
+
+        pad.configure(PadProfile(leftWasd = true))
+        events.clear()
+        fun move(value: Float) = pad.stick(MotionEvent.AXIS_X, value, MotionEvent.AXIS_Y, value)
+        move(1f)
+        move(-1f)
+        move(-1f)
+        move(0f)
+        assertEquals(listOf("map S true", "map D true", "map S false", "map D false",
+            "map W true", "map A true", "map W false", "map A false"), events)
+    }
+
+    @Test fun rejectedHatDirectionsCanRetryWithoutReleasingAnotherSource() {
+        pad.button(up, true)
+        reject = true
+        pad.motion(3, emptyMap(), hatY = 1f)
+        reject = false
+        pad.motion(3, emptyMap(), hatY = 1f)
+        pad.motion(3, emptyMap(), hatY = -1f)
+        pad.releaseDevice(3, emptyMap())
+        val down = KeyEvent.KEYCODE_DPAD_DOWN
+        assertEquals(listOf("key $up true", "key $down true", "key $down true", "key $down false"), events)
+        pad.button(up, false)
+        assertEquals("key $up false", events.last())
+    }
+
     @Test fun unplugPreservesTheSecondDeviceAndTheTouchStick() {
         pad.physicalKey(a, a, true, 3)
         pad.physicalKey(a, a, true, 7)

@@ -3,6 +3,7 @@ package com.langame.lunet
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +35,34 @@ internal object LunetUpdates {
     @Suppress("DEPRECATION")
     private fun version(app: Context) = app.packageManager.getPackageInfo(app.packageName, 0)
 
+    private fun UpdateRepository.Report.notice(app: Context) =
+        notice(version(app).longVersionCode, File(ComponentManager.root(app), "setup.json").isFile)
+
+    fun restoreNotice(context: Context, render: (String?) -> Unit) {
+        val app = context.applicationContext
+        worker.execute {
+            val label = try {
+                UpdateSources.config(app)?.let { UpdateRepository(app, it) { false }.cachedReport()?.notice(app) }
+            } catch (failure: Exception) {
+                android.util.Log.w("LunetUpdates", "Could not read the last update check", failure)
+                null
+            }
+            main.post { render(label) }
+        }
+    }
+
+    fun observeNotice(context: Context, render: (String?) -> Unit): AutoCloseable {
+        val prefs = UpdateSources.prefs(context)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == "channel" || key == "source" || key.endsWith(".envelope")) {
+                restoreNotice(context, render)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        restoreNotice(context, render)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     fun automatic(activity: MainActivity) {
         val app = activity.applicationContext
         val prefs = UpdateSources.prefs(app)
@@ -45,9 +74,7 @@ internal object LunetUpdates {
             val config = runCatching { UpdateSources.config(app) }.getOrNull() ?: return@execute
             val report = runCatching { UpdateRepository(app, config) { false }.checkUpdates() }.getOrNull() ?: return@execute
             val release = report.release
-            // First launch prepares its own catalog. Notify only about an existing install or a newer APK.
-            val updatingComponents = report.newSetup && File(ComponentManager.root(app), "setup.json").isFile
-            if (release.newerThan(version(app).longVersionCode) == null && !updatingComponents) return@execute
+            if (report.notice(app) == null) return@execute
             main.post {
                 if (!usable(activity) || !activity.hasWindowFocus() || !activity.idleForUpdate() ||
                     !prefs.getBoolean("automatic", true) || UpdateSources.channel(app, config) != release.channel ||
@@ -59,7 +86,7 @@ internal object LunetUpdates {
         }
     }
 
-    fun show(activity: Activity) {
+    fun show(activity: Activity, notice: String? = null) {
         if (!usable(activity)) return
         val config = try {
             UpdateSources.config(activity)
@@ -67,10 +94,10 @@ internal object LunetUpdates {
             LunetSheet(activity, uiText(R.string.update_check_failed), compact = true).text(uiText(R.string.update_bad_config)).show()
             return
         }
-        center(activity, config)
+        center(activity, config, notice = notice)
     }
 
-    private fun center(activity: Activity, config: UpdateConfig?, checked: UpdateRepository.Report? = null) {
+    private fun center(activity: Activity, config: UpdateConfig?, checked: UpdateRepository.Report? = null, notice: String? = null) {
         val version = version(activity)
         val title = when {
             checked == null -> R.string.update_center
@@ -80,8 +107,13 @@ internal object LunetUpdates {
         val sheet = LunetSheet(activity, uiText(title), compact = true).text("LanGameOS Lunet  " + version.versionName)
         if (config != null) {
             val retry = checked?.partial == true
-            sheet.action(uiText(if (retry) R.string.action_retry else R.string.update_check),
-                description = uiText(if (retry) R.string.update_partial_desc else R.string.update_scope), icon = R.drawable.ic_download) {
+            val action = when {
+                retry -> R.string.action_retry
+                notice != null -> R.string.update_view
+                else -> R.string.update_check
+            }
+            sheet.action(uiText(action),
+                description = notice ?: uiText(if (retry) R.string.update_partial_desc else R.string.update_scope), icon = R.drawable.ic_download) {
                 manual(activity, config)
             }
             steamSetup(activity, sheet)
@@ -110,7 +142,7 @@ internal object LunetUpdates {
 
     private fun manual(activity: Activity, config: UpdateConfig) {
         val cancelled = AtomicBoolean()
-        val dialog = LunetSheet(activity, uiText(R.string.update_checking), compact = true).text(uiText(R.string.update_checking_versions))
+        val dialog = LunetSheet(activity, uiText(R.string.update_checking), compact = true).text(uiText(R.string.update_scope))
             .onClosing { cancelled.set(true) }.action(uiText(R.string.action_cancel)) {}.show()
         val app = activity.applicationContext
         worker.execute {
@@ -141,7 +173,7 @@ internal object LunetUpdates {
             }
         }
         if (report.newSetup) {
-            sheet.action(uiText(R.string.update_review), description = uiText(R.string.update_review_desc)) {
+            sheet.action(uiText(R.string.update_review), description = uiText(R.string.setup_auto_match)) {
                 review(activity, config, release)
             }
         }

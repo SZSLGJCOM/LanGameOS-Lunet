@@ -520,17 +520,21 @@ fn exit_code_signal(exit: GuestExit) -> Option<u8> {
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
 fn dispatch_memguard(runtime: &Path, action: &crate::memory_guard::MemGuardAction) -> bool {
-    use crate::memory_guard::{MEMGUARD_SIGNAL, catches_memguard_signal, write_cmd_file};
+    use crate::memory_guard::{MEMGUARD_SIGNAL, memguard_target_ready, write_cmd_file};
     unsafe extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
     }
     let Ok(cmd) = write_cmd_file(runtime, action) else {
         return false;
     };
-    // An exec between the scan and command publication resets caught signals.
-    let armed = std::fs::read_to_string(format!("/proc/{}/status", action.pid))
-        .is_ok_and(|status| catches_memguard_signal(&status));
-    // SAFETY: the scanner selects positive, same-UID Steam PIDs with the VFS mapped.
+    // Read the VFS mapping only for the selected target. An exec since the
+    // sample resets caught signals, so check status after the larger maps read.
+    let proc_dir = Path::new("/proc").join(action.pid.to_string());
+    let armed = std::fs::read_to_string(proc_dir.join("maps")).is_ok_and(|maps| {
+        std::fs::read_to_string(proc_dir.join("status"))
+            .is_ok_and(|status| memguard_target_ready(&status, &maps))
+    });
+    // SAFETY: the scanner selected a positive, same-UID Steam PID.
     if armed
         && crate::memory_guard::start_ticks(action.pid) == Some(action.start_ticks)
         && unsafe { kill(action.pid, MEMGUARD_SIGNAL) } == 0

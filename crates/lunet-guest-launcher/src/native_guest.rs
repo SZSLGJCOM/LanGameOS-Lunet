@@ -289,6 +289,8 @@ fn build_native_with_device(
     let mut env = BTreeMap::new();
     // Skip Wine's static preloader, which bypasses the VFS shim.
     env.insert("WINELOADERNOEXEC".into(), "1".into());
+    // Android may deny rseq(2). Native Wine and Steam can use glibc's normal heap padding.
+    env.insert("GLIBC_TUNABLES".into(), "glibc.pthread.rseq=0".into());
     let synthetic_localtime = configure_guest_env(
         spec, device, &mut env, &join_path(&spec.runtime_dir, guest_locale::RUNTIME_ZONEINFO_DIR),
     )?;
@@ -621,6 +623,7 @@ mod tests {
         assert_eq!(plan.env.get("LUNET_VFS_ROOTFS").map(String::as_str), Some("/data/app/rootfs"));
         assert_eq!(plan.env.get("LUNET_VFS_SELF_EXE").map(String::as_str), Some("/usr/bin/vkcube"));
         assert_eq!(plan.env.get("WINELOADERNOEXEC").map(String::as_str), Some("1"));
+        assert_eq!(plan.env["GLIBC_TUNABLES"], "glibc.pthread.rseq=0");
         assert!(!plan.env.contains_key("LUNET_VFS_EXEC_HELPER"));
         let preload = plan.env.get("LD_PRELOAD").expect("LD_PRELOAD");
         assert!(preload.ends_with(":/data/app/lib/arm64/liblunet-vfs.so"));

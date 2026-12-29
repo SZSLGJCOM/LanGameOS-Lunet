@@ -218,6 +218,20 @@ fi
         (self.tool / MANIFEST).write_text("different build")
         self.assertNotEqual(path(), original)
 
+    def test_cache_follows_the_game_started_inside_steam(self):
+        base = Path("/opt/lunet/cache/fex")
+
+        def path(scope, app="570"):
+            env = self.launch(app=app, FEX_DISKCACHE="1", LUNET_FEX_CACHE_DIR=str(base / scope))
+            return Path(env["FEX_APP_CACHE_LOCATION"])
+
+        direct = path("game-570")
+        self.assertEqual(direct.parent, base / "game-570")
+        self.assertEqual(path("steam"), direct)
+        self.assertEqual(path("game-730"), direct)
+        self.assertEqual(path("game-570", app="730").parent, base / "game-730")
+        self.assertEqual(path("game-570", app="0").parent, base / "steam")
+
     def test_custom_cache_and_game_config_are_not_replaced(self):
         config = self.root / "custom.json"
         write(config, '{"Config":{"DiskCache":"1","DiskCacheAnonCaching":"1"}}')

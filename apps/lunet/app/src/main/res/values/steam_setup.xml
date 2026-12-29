@@ -22,10 +22,8 @@
     <string name="steam_space_required">空间不足。需要 %1$s，当前剩余 %2$s。</string>
     <string name="steam_manifest_http">获取 Valve 安装清单失败（HTTP %1$s）</string>
     <string name="steam_manifest_unavailable">无法获取 Valve 安装清单</string>
-    <string name="steam_invalid_offset">断点续传偏移无效，正在重新下载</string>
     <string name="steam_invalid_range">服务器返回的续传区间不匹配，将重新下载</string>
     <string name="steam_download_http">Steam 下载失败（HTTP %1$s）</string>
-    <string name="steam_download_failed">Steam 启动包下载失败</string>
     <string name="steam_incomplete">网络连接中断，下载未完成（%1$s / %2$s）</string>
     <string name="steam_dns">找不到 Steam 下载服务器，请检查网络后重试。</string>
     <string name="steam_timeout">连接 Steam 超时，请稍后重试。</string>
@@ -144,7 +142,6 @@
     <string name="steam_preview_layout">在 Steam 中预览布局</string>
     <string name="steam_launch_via">通过 Steam 启动</string>
     <string name="steam_tool_missing">安装包中没有此兼容工具。</string>
-    <string name="steam_tool_unavailable">当前组件清单没有可用的 %1$s。请在组件管理中更新签名安装配置。</string>
     <string name="steam_wait">请稍候…</string>
     <string name="steam_tool_failed">无法准备兼容工具</string>
     <string name="steam_tool_retry">请检查 Steam 和组件库后重试。</string>
@@ -173,7 +170,6 @@
     <string name="steam_sign_in">请先登录 Steam</string>
     <string name="steam_sign_in_hint">登录完成后，退出 Steam 会话并再次启动游戏。</string>
     <string name="steam_kept_settings">已沿用你在 Steam 中的兼容性设置</string>
-    <string name="steam_installing_version">正在安装 %1$s</string>
     <string name="steam_choice_changed">Steam 兼容性设置已变化，已保留你的选择。请重新启动游戏。</string>
     <string name="steam_enable_tool">启用 %1$s</string>
     <string name="steam_prepare_runtime">准备游戏运行环境</string>

@@ -1,17 +1,5 @@
-//! Proactive zRAM MemoryGuard for SteamOS + heavy 3D / UE5 guest sessions.
-//!
-//! Under Android 12–15 (`lmkd`), launching a heavy 3D/D3D12 title such as *ELDEN RING NIGHTREIGN*
-//! from SteamOS Big Picture leaves `steam` + `steamwebhelper` (CEF) holding 1.2–1.6 GiB of
-//! resident anonymous RAM behind the game, frequently tripping `REASON_LOW_MEMORY`.
-//!
-//! This module implements a pure, host-testable policy engine paired with an async-signal-safe
-//! `MADV_PAGEOUT` / `MADV_WILLNEED` handler inside `liblunet-vfs.so` (RT signal 62):
-//! - Monitors `/proc/meminfo` (`MemTotal`, `MemAvailable`, `SwapFree`) and `/proc/vmstat` (`pswpin`).
-//! - While a Windows/Linux game process is active and available RAM crosses the soft floor or drops
-//!   rapidly, instructs hidden `steam`/`steamwebhelper` processes mapping the VFS and catching signal 62
-//!   to losslessly compress cold private anonymous pages into Android's zRAM via `MADV_PAGEOUT`.
-//! - Backs off automatically if `pswpin` swap-in rate rises (anti-thrash guard).
-//! - Sends `MADV_WILLNEED` when the game exits so returning to SteamOS Big Picture feels instant.
+//! Ask the Steam UI to release cold anonymous pages under memory pressure while
+//! a game runs. Back off during heavy swap-in and prefetch on return to Steam.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -138,27 +126,32 @@ pub fn classify_guest_proc(comm: &str, cmdline: &str) -> (bool, bool) {
     let comm_l = comm.trim().to_ascii_lowercase();
     let cmd_l = cmdline.to_ascii_lowercase();
 
-    let is_reclaimable_ui = comm_l == "steam"
-        || comm_l == "steamwebhelper"
-        || comm_l.starts_with("steamweb")
-        || cmd_l.contains("/steamwebhelper")
-        || cmd_l.contains("/steamrtarm64/steam");
+    // NativeDirect runs ld.so --argv0 <guest name> <host binary>. Other
+    // arguments can refer to Steam libraries even in an active game.
+    let mut args = cmd_l.split('\0');
+    let first = args.next().unwrap_or_default();
+    let program = if first.ends_with("ld-linux-aarch64.so.1") || first.ends_with("liblunet-native-exec.so") {
+        args.find(|arg| *arg == "--argv0").and_then(|_| args.nth(1)).unwrap_or(first)
+    } else {
+        first
+    };
+    let is_reclaimable_ui = matches!(comm_l.as_str(), "steam" | "steamwebhelper")
+        || program.ends_with("/steamwebhelper")
+        || program.ends_with("/steamrtarm64/steam");
     if is_reclaimable_ui {
         return (false, true);
     }
 
-    // Detect active Windows/Wine/FEX/Proton games (exclude Wine background daemons and
-    // Lunet's own Steamworks helper agent so idle keepalives don't count as an active game).
-    let is_helper_exe = cmd_l.contains("lunet-steam-agent.exe")
-        || cmd_l.contains("wineserver")
-        || cmd_l.contains("services.exe")
-        || cmd_l.contains("winedevice.exe")
-        || cmd_l.contains("plugplay.exe")
-        || cmd_l.contains("svchost.exe")
-        || cmd_l.contains("rpcss.exe")
-        || cmd_l.contains("explorer.exe")
-        || cmd_l.contains("tabtip.exe")
-        || cmd_l.contains("conhost.exe");
+    // Steam's D3D probes start Wine at sign-in. Daemons can outlive the game.
+    let helper = |name: &str| matches!(name,
+        "fexserver" | "wineserver" | "wineboot" | "wineboot.exe" | "steam.exe"
+        | "d3ddriverquery.exe" | "d3ddriverquery64.exe" | "lunet-steam-agent.exe"
+        | "services.exe" | "winedevice.exe" | "plugplay.exe" | "svchost.exe"
+        | "rpcss.exe" | "explorer.exe" | "tabtip.exe" | "conhost.exe"
+    );
+    let is_helper_exe = helper(&comm_l) || cmd_l.split('\0').any(|arg| {
+        helper(arg.trim_matches('"').rsplit(['/', '\\']).next().unwrap_or_default())
+    });
 
     let is_game = !is_helper_exe
         && (cmd_l.contains(".exe")
@@ -412,7 +405,7 @@ pub fn catches_memguard_signal(status: &str) -> bool {
         .is_some_and(|mask| mask & (1u64 << (MEMGUARD_SIGNAL - 1)) != 0)
 }
 
-fn memguard_target_ready(status: &str, maps: &str) -> bool {
+pub fn memguard_target_ready(status: &str, maps: &str) -> bool {
     catches_memguard_signal(status) && maps.contains("liblunet-vfs.so")
 }
 
@@ -445,20 +438,15 @@ pub fn scan_guest_procs() -> Vec<GuestProc> {
         };
         let comm = comm_raw.trim().to_owned();
         let cmdline_bytes = std::fs::read(proc_dir.join("cmdline")).unwrap_or_default();
-        let cmdline: String = cmdline_bytes
-            .iter()
-            .map(|&b| if b == 0 { ' ' } else { b as char })
-            .collect();
+        let cmdline = String::from_utf8_lossy(&cmdline_bytes);
         let (is_game, is_reclaimable_ui) = classify_guest_proc(&comm, &cmdline);
         if !is_game && !is_reclaimable_ui {
             continue;
         }
         let Some(start_ticks) = start_ticks(pid) else { continue };
         let status = std::fs::read_to_string(proc_dir.join("status")).unwrap_or_default();
-        if is_reclaimable_ui
-            && !std::fs::read_to_string(proc_dir.join("maps"))
-                .is_ok_and(|maps| memguard_target_ready(&status, &maps))
-        {
+        // Only read a process's full memory map if we are about to signal it.
+        if is_reclaimable_ui && !catches_memguard_signal(&status) {
             continue;
         }
         let rss_kib = parse_status_vm_rss_kib(&status).unwrap_or(0);
@@ -581,6 +569,28 @@ SwapFree:        4100000 kB
             (false, false)
         );
         assert_eq!(classify_guest_proc("wineserver", "/opt/wine/bin/wineserver"), (false, false));
+    }
+
+    #[test]
+    fn steam_probes_and_background_services_do_not_count_as_running_games() {
+        for (comm, command) in [
+            ("FEXServer", "/opt/lunet/fex/bin/FEXServer\0-f\0"),
+            ("wineboot.exe", "C:\\windows\\system32\\wineboot.exe\0--init\0"),
+            ("wine", "wine\0/opt/steam/bin/d3ddriverquery64.exe\0"),
+            ("steam.exe", "C:\\Program Files (x86)\\Steam\\steam.exe\0"),
+        ] {
+            assert_eq!(classify_guest_proc(comm, command), (false, false), "{comm}");
+        }
+    }
+
+    #[test]
+    fn classifies_the_native_loader_target_without_matching_library_paths_or_game_arguments() {
+        let loader = "/usr/lib/ld-linux-aarch64.so.1\0--library-path\0/opt/steam/steamrtarm64\0--argv0\0";
+        let cef = format!("{loader}steamwebhelper\0/data/steam/linuxarm64/steamwebhelper\0--type=renderer\0");
+        assert_eq!(classify_guest_proc("ld-linux-aarch6", &cef), (false, true));
+        let game = format!("{loader}wine\0/opt/wine/bin/wine\0/game.exe\0/opt/steam/steamrtarm64/steamclient.so\0");
+        assert_eq!(classify_guest_proc("wine", &game), (true, false));
+        assert_eq!(classify_guest_proc("FEX", "FEX\0/steamapps/common/Platformer/game"), (true, false));
     }
 
     #[test]

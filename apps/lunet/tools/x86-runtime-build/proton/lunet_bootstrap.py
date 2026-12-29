@@ -182,7 +182,13 @@ def configure_fex_cache(proton, env):
     # direct Wine launches. Include this tool's actual binaries and Steam's
     # per-game overrides. FEX adds machine, bitness and codegen buckets.
     data = Path(env["STEAM_COMPAT_DATA_PATH"])
-    root = Path(env.get("LUNET_FEX_CACHE_DIR") or env.get("FEX_APP_CACHE_LOCATION") or data)
+    managed = env.get("LUNET_FEX_CACHE_DIR")
+    root = Path(managed or env.get("FEX_APP_CACHE_LOCATION") or data)
+    # Steam can start another title without restarting the guest. Match the
+    # store's per-game cache accounting using the verified compatdata ID.
+    if managed and root.parent == Path("/opt/lunet/cache/fex") and (
+            root.name == "steam" or root.name.startswith("game-")):
+        root = root.with_name("steam" if data.name == "0" else f"game-{data.name}")
     options = {k: v for k, v in env.items() if k == "STEAM_COMPAT_FEX_CONFIG"
                or (k.startswith(("FEX_", "STEAM_FEX_")) and not k.endswith("_LOCATION"))}
     # A reader with a zero write budget must still find the warmed cache.

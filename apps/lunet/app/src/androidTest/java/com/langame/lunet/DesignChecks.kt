@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -82,6 +84,49 @@ internal fun verifyLunetDesign(instrumentation: Instrumentation) {
             check(activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
         }
         check(activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        instrumentation.onMainChecked("Home title before and after returning from a game") {
+            val actions = View(activity)
+            val hero = HomeShowcase(activity, actions)
+            val game = HomeWall.steamCard(SteamGame("1", "示例游戏"))
+            fun exact(dp: Int) = View.MeasureSpec.makeMeasureSpec(activity.dp(dp), View.MeasureSpec.EXACTLY)
+            fun show(card: WallCard = game, returning: Boolean = false): Float {
+                hero.hasReturnBand = returning
+                hero.bind(card, null, changed = false)
+                // The scroll page measures the minimum height before distributing its remaining space.
+                hero.measure(exact(800), exact(HomeWall.HERO_MIN_DP))
+                hero.measure(exact(800), exact(208 - if (returning) LunetStyle.TOOL_DP else 0))
+                hero.layout(0, 0, hero.measuredWidth, hero.measuredHeight)
+                check(hero.title.bottom <= actions.top && actions.bottom <= hero.height)
+                return hero.title.textSize
+            }
+            val before = show()
+            val resumed = show(game.copy(lastPlayedMs = System.currentTimeMillis()), returning = true)
+            check(resumed == before) { "The resume action resized the title from $before to $resumed px" }
+            check(show() == before)
+            check(show(game.copy(title = game.title.repeat(12))) < before)
+            check(show() == before)
+        }
+        instrumentation.onMainChecked("Settings shows and clears an available update without moving the controls") {
+            val header = views().filterIsInstance<HomeHeader>().single()
+            val button = views().single { it.tag == "open-settings" }
+            val previous = header.updateNotice
+            val notice = uiText(R.string.update_version_available, "2.0")
+            val pixels = Bitmap.createBitmap(button.width, button.height, Bitmap.Config.ARGB_8888)
+            try {
+                header.showUpdateNotice(notice)
+                button.draw(Canvas(pixels))
+                check(pixels.getPixel(button.width - button.dp(11), button.dp(11)) == LunetStyle.success)
+                check(button.tooltipText.toString().contains(notice))
+                if (android.os.Build.VERSION.SDK_INT >= 30) check(button.stateDescription == notice)
+                else check(button.contentDescription.toString().contains(notice))
+                header.showUpdateNotice(null)
+                check(button.foreground == null && button.contentDescription == HomeUiText.settings)
+                check(button.tooltipText == HomeUiText.settings && button.isClickable && button.isFocusable)
+            } finally {
+                header.showUpdateNotice(previous)
+                pixels.recycle()
+            }
+        }
         instrumentation.onMainChecked("OS brand remains visible") {
             val brand = views().filterIsInstance<LanGameBrand>().single()
             check(brand.contentDescription == "LanGameOS Lunet")
@@ -275,9 +320,13 @@ internal fun verifyLunetDesign(instrumentation: Instrumentation) {
         instrumentation.onMainChecked("Select the paired computer") {
             home.renderSavedHosts(listOf(SavedHost(fixture.hostId, "书房电脑", fixture.endpoint)), fixture.hostId, busy = false)
         }
-        awaitActions("paired computer", "stream-add-host", "stream-connect", "stream-host-details")
-        instrumentation.onMainChecked("Connect is enabled for the selected computer") {
-            check(views().single { it.tag == "stream-connect" }.isEnabled)
+        // The activity can refresh the host list between frames. Check one rendered state.
+        instrumentation.awaitUi("Paired computer is visible and can connect") {
+            val actions = views()
+            listOf("stream-add-host", "stream-connect", "stream-host-details").all { tag ->
+                val action = actions.singleOrNull { it.tag == tag } ?: return@all false
+                fullyVisible(action) && (tag != "stream-connect" || action.isEnabled)
+            }
         }
         capture("stream-paired-landscape.png")
         instrumentation.onMainChecked("Return to the empty computer list") {

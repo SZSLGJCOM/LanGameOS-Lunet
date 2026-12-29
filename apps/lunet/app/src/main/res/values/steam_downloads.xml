@@ -1,0 +1,6 @@
+<resources>
+    <string name="steam_record_title">Steam 下载记录 · %1$s</string>
+    <string name="steam_record_sources">分配了 %1$d 个下载源</string>
+    <string name="steam_record_timeouts">连接超时 %1$d 次</string>
+    <string name="steam_record_hint">可在 Steam「设置 → 下载」中选择附近的下载地区，并检查限速。</string>
+</resources>

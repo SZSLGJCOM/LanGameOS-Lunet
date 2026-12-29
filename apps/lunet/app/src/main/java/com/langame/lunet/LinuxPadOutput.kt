@@ -139,14 +139,8 @@ internal class LinuxPadOutput(
         val left = axisX == MotionEvent.AXIS_X && axisY == MotionEvent.AXIS_Y
         when {
             left && profile.leftWasd -> {
-                val next = padDirections(x, y)
-                for (i in WASD.indices) {
-                    val bit = 1 shl i
-                    if ((wasd xor next) and bit == 0) continue
-                    val down = next and bit != 0
-                    if (mappings.set(PadBinding.keyboard(WASD[i]), WASD_OWNER, down) || !down) {
-                        wasd = wasd xor bit
-                    }
+                wasd = updateDirections(wasd, padDirections(x, y)) { i, down ->
+                    mappings.set(PadBinding.keyboard(WASD[i]), WASD_OWNER, down)
                 }
             }
             !left && profile.rightMouse && !physicalMouse -> mouseVelocity(x, y)
@@ -244,17 +238,25 @@ internal class LinuxPadOutput(
     }
 
     private fun physicalHat(next: Int, remap: Map<Int, Int>) {
+        hat = updateDirections(hat, next) { i, down ->
+            val code = KeyEvent.KEYCODE_DPAD_UP + i
+            if (down) hatTargets[i] = remap[code] ?: code
+            pad.set(hatTargets[i], HAT_OWNER - i, down)
+        }
+    }
+
+    /** Release opposite directions before pressing their replacements. Retry rejected presses on the next sample. */
+    private inline fun updateDirections(held: Int, next: Int, send: (Int, Boolean) -> Boolean): Int {
+        if (held == next) return held
+        var accepted = held and next
+        for (i in 0..3) {
+            if ((held and next.inv()) and (1 shl i) != 0) send(i, false)
+        }
         for (i in 0..3) {
             val bit = 1 shl i
-            if ((hat xor next) and bit == 0) continue
-            val code = KeyEvent.KEYCODE_DPAD_UP + i
-            val down = next and bit != 0
-            val target = if (down) remap[code] ?: code else hatTargets[i]
-            if (pad.set(target, HAT_OWNER - i, down) || !down) {
-                hatTargets[i] = if (down) target else 0
-                hat = hat xor bit
-            }
+            if ((next and held.inv()) and bit != 0 && send(i, true)) accepted = accepted or bit
         }
+        return accepted
     }
 
     private fun physicalTriggers(left: Float, right: Float) {

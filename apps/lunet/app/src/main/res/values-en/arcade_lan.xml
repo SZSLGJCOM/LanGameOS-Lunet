@@ -16,7 +16,6 @@
     <string name="arcade_lan_select">Selected cabinet</string>
     <string name="arcade_lan_take_host">1P · Host</string>
     <string name="arcade_lan_take_guest">2P · Join</string>
-    <string name="arcade_lan_seeking">Finding nearby rooms…</string>
     <string name="arcade_lan_empty">No open rooms</string>
     <string name="arcade_lan_empty_tip">Rooms appear when friends host on the same LAN</string>
     <string name="arcade_lan_no_scan">Cannot find nearby rooms</string>
@@ -25,7 +24,6 @@
     <string name="arcade_lan_search">Search games or file names</string>
     <string name="arcade_lan_no_results">No matching games</string>
     <string name="arcade_lan_switch">Change game</string>
-    <string name="arcade_lan_open_seat">1 / 2 · Open</string>
     <string name="arcade_lan_other_version">Matching game not found</string>
     <string name="arcade_lan_pick_copy">Import the same game first. If only the archive differs, choose your local copy to verify it.</string>
     <string name="arcade_lan_create">Create room</string>

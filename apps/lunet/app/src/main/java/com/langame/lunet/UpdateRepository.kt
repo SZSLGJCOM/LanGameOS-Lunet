@@ -29,12 +29,12 @@ internal class UpdateRepository(
     private val offline = UpdateSources.folder(app)
     private val automatic = UpdateSources.mode(app) == UpdateSources.AUTO
     private val useBundled = automatic && channel == "stable"
-    private val network = if (automatic) UpdateSources.network(app) else null
+    private val network by lazy { if (automatic) UpdateSources.network(app) else null }
     private val transfer = UpdateTransfer({ UpdateSources.allowed(app, config, it) }, cancelled,
         autoSwitch = automatic)
     private val cache = File(app.cacheDir, "updates")
     private val endpoints = config.feeds.getValue(channel)
-    private val addresses = UpdateSources.order(app, endpoints, network)
+    private val addresses by lazy { UpdateSources.order(app, endpoints, network) }
 
     private fun decode(text: String) = UpdateProtocol.release(text, config, channel, abi) { publicKey, manifest, signature ->
         val request = JSONObject().put("op", "verifyUpdate").put("root", ComponentManager.root(app).absolutePath)
@@ -76,13 +76,31 @@ internal class UpdateRepository(
         }
     }
 
-    data class Report(val release: UpdateRelease, val newSetup: Boolean, val partial: Boolean)
+    data class Report(val release: UpdateRelease, val newSetup: Boolean, val partial: Boolean) {
+        // A fresh install prepares its first catalog when a game needs it.
+        fun notice(installedCode: Long, hasCatalog: Boolean): String? {
+            val app = release.newerThan(installedCode)
+            return when {
+                app != null -> uiText(R.string.update_version_available, app.version)
+                newSetup && hasCatalog -> uiText(R.string.update_components_available)
+                else -> null
+            }
+        }
+    }
+
+    private fun cachedRelease() = preferences.getString("$key.envelope", null)?.let(::decode)
+
+    /** Recheck the signed record against the installed files without contacting either service. */
+    fun cachedReport(): Report? = cachedRelease()?.let {
+        requireCurrent(it)
+        Report(it, hasNewSetup(it), partial = true)
+    }
 
     fun checkUpdates(installedCode: Long? = null): Report {
         val results = query()
         if (results.isEmpty() && installedCode != null && offline == null && !cancelled()) {
             // Retry only a downloaded app. A cached catalog must never claim the device is up to date.
-            val saved = preferences.getString("$key.envelope", null)?.let(::decode)
+            val saved = cachedRelease()
             if (saved != null && transfer.hasDownloadedApp(cache, saved, installedCode)) {
                 requireCurrent(saved)
                 return Report(saved, newSetup = false, partial = true)
@@ -102,7 +120,7 @@ internal class UpdateRepository(
                 preferences.getLong("$key.code", 0L), preferences.getString("$key.apk", null))
             val editor = preferences.edit().putLong(key, best.revision).putString("$key.digest", best.fingerprint)
             editor.putString("$key.setup", best.components?.sha256)
-            editor.putString("$key.envelope", best.app?.let { results.first { it.release == best }.envelope })
+            editor.putString("$key.envelope", results.first { it.release == best }.envelope)
             best.app?.let { editor.putLong("$key.code", it.code).putString("$key.apk", it.file.sha256) }
             check(editor.commit()) { uiText(R.string.update_record_failed) }
             results.filter { it.index >= 0 && it.release == best }.minByOrNull { it.elapsed }?.let {

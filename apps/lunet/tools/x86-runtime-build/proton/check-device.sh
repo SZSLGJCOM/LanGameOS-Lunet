@@ -31,7 +31,7 @@ guest() {
     /system/bin/env -i HOME=/root USER=root LANG=C.UTF-8 PATH=/usr/bin:/bin \
         TMPDIR="${probe_tmp:-/tmp}" XDG_RUNTIME_DIR=/run/lunet WAYLAND_DISPLAY="$display" \
         XDG_SESSION_TYPE=wayland XKB_CONFIG_ROOT=/usr/share/X11/xkb \
-        GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216 \
+        GLIBC_TUNABLES=glibc.pthread.rseq=0 \
         LUNET_VFS_ROOTFS="$C/root" LUNET_VFS_BINDS="$binds" LUNET_VFS_EXEC_HELPER="$H" \
         LUNET_VFS_LDSO="$L" LUNET_VFS_SELF_EXE="$g" LD_PRELOAD="$A/liblunet-vfs.so" \
         LD_LIBRARY_PATH="$C/root$M:$R/usr/lib:$R/usr/lib/pulseaudio" \

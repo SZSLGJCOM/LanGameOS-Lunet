@@ -1,14 +1,7 @@
-//! Host-allocated AHardwareBuffer presented with `ASurfaceTransaction_setBuffer`.
-//!
-//! This is the host engineering segment of DroidDeck's display path
-//! (`sc_layer_present_ahb` in DroidDeck `sc_layer.c`, which calls
-//! `ASurfaceTransaction_setBuffer` and recycles via
-//! `ASurfaceTransactionStats_getPreviousReleaseFenceFd` on `setOnComplete`).
-//! Guest zero-copy is a separate protocol (`banner_ahb_v1` attach +
-//! `AHardwareBuffer_recvHandleFromUnixSocket` in `ahb_swapchain.c`).
-//! This module does not implement that guest WSI and must not be reported as
-//! SharedNoCopy guest success.
+//! Show host-rendered test patterns through SurfaceControl. Guest scanout
+//! is handled separately by the Host Export pool and guest_ahb_scanout.
 
+use super::surface_control::{self, ARect, SurfaceControl, load_sym};
 use crate::ahb_direct_contract::{
     usage_host_direct_cpu_write, usage_host_direct_gpu_write, DirectSlot, PickError, PresentTotals,
     SLOT_BOUND, pick_reusable, note_presented, note_release, invalidate_on_resize,
@@ -16,11 +9,11 @@ use crate::ahb_direct_contract::{
 };
 use crate::android::log;
 use std::cell::Cell;
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_int, c_void, CString};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const FORMAT_RGBA8888: u32 = 1;
 const VISIBILITY_SHOW: i8 = 1;
@@ -43,14 +36,6 @@ struct AhbDesc {
     rfu1: u64,
 }
 
-#[repr(C)]
-struct ARect {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-}
-
 type AllocFn = unsafe extern "C" fn(*const AhbDesc, *mut *mut c_void) -> i32;
 type DescribeFn = unsafe extern "C" fn(*const c_void, *mut AhbDesc);
 type ReleaseAhbFn = unsafe extern "C" fn(*mut c_void);
@@ -58,20 +43,6 @@ type LockFn = unsafe extern "C" fn(*mut c_void, u64, i32, *const ARect, *mut *mu
 type UnlockFn = unsafe extern "C" fn(*mut c_void, *mut i32) -> i32;
 type SendHandleFn = unsafe extern "C" fn(*const c_void, c_int) -> i32;
 type RecvHandleFn = unsafe extern "C" fn(c_int, *mut *mut c_void) -> i32;
-type CreateFromWindowFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
-type ReleaseScFn = unsafe extern "C" fn(*mut c_void);
-type TxCreateFn = unsafe extern "C" fn() -> *mut c_void;
-type TxVoidFn = unsafe extern "C" fn(*mut c_void);
-type SetBufferFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, c_int);
-type SetZFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i32);
-type SetVisFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i8);
-type SetGeoFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *const ARect, *const ARect, i32);
-type SetOnCompleteFn = unsafe extern "C" fn(*mut c_void, *mut c_void, OnCompleteFn);
-type FenceFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
-type LatchFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i64;
-type ReparentFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
-type OnCompleteFn = unsafe extern "C" fn(*mut c_void, *mut c_void);
-
 #[derive(Clone, Copy)]
 struct Api {
     alloc: AllocFn,
@@ -81,20 +52,7 @@ struct Api {
     unlock: UnlockFn,
     send_handle: Option<SendHandleFn>,
     recv_handle: Option<RecvHandleFn>,
-    create_from_window: CreateFromWindowFn,
-    release_sc: ReleaseScFn,
-    tx_create: TxCreateFn,
-    tx_delete: TxVoidFn,
-    tx_apply: TxVoidFn,
-    set_buffer: SetBufferFn,
-    set_z: SetZFn,
-    set_vis: SetVisFn,
-    set_geo: SetGeoFn,
-    set_on_complete: SetOnCompleteFn,
-    prev_release: FenceFn,
-    present_fence: Option<FenceFn>,
-    latch_time: Option<LatchFn>,
-    reparent: Option<ReparentFn>,
+    surface: &'static SurfaceControl,
 }
 
 struct Slot {
@@ -103,13 +61,24 @@ struct Slot {
     release_fd: i32,
 }
 
+impl std::borrow::Borrow<DirectSlot> for Slot {
+    fn borrow(&self) -> &DirectSlot {
+        &self.meta
+    }
+}
+
+impl std::borrow::BorrowMut<DirectSlot> for Slot {
+    fn borrow_mut(&mut self) -> &mut DirectSlot {
+        &mut self.meta
+    }
+}
+
 struct Layer {
     sc: *mut c_void,
     win: *mut c_void,
     slots: Vec<Slot>,
     current_id: Option<u32>,
     next_id: u32,
-    pending_cb: u32,
     generation: u64,
     totals: PresentTotals,
     latch_of_unique: u64,
@@ -118,13 +87,6 @@ struct Layer {
     last_present_signal_ns: i64,
     pending_present: Vec<OwnedFd>,
     handle_ipc: Option<&'static str>,
-    last_apply: Option<Instant>,
-    apply_sum_us: u64,
-    apply_n: u64,
-    last_complete: Option<Instant>,
-    complete_sum_us: u64,
-    complete_n: u64,
-    shown: bool,
     last_stat_queued: u64,
 }
 
@@ -149,7 +111,6 @@ fn world() -> &'static Mutex<World> {
                 slots: Vec::new(),
                 current_id: None,
                 next_id: 1,
-                pending_cb: 0,
                 generation: 1,
                 totals: PresentTotals::default(),
                 latch_of_unique: 0,
@@ -158,13 +119,6 @@ fn world() -> &'static Mutex<World> {
                 last_present_signal_ns: 0,
                 pending_present: Vec::new(),
                 handle_ipc: None,
-                last_apply: None,
-                apply_sum_us: 0,
-                apply_n: 0,
-                last_complete: None,
-                complete_sum_us: 0,
-                complete_n: 0,
-                shown: false,
                 last_stat_queued: 0,
             },
         })
@@ -257,16 +211,6 @@ fn gpu_host_keepalive_loop() {
     }
 }
 
-unsafe fn load_sym<T>(lib: *mut c_void, name: &str) -> Option<T> {
-    let c = CString::new(name).ok()?;
-    let p = unsafe { libc::dlsym(lib, c.as_ptr()) };
-    if p.is_null() {
-        None
-    } else {
-        Some(unsafe { std::mem::transmute_copy(&p) })
-    }
-}
-
 unsafe fn open_lib(name: &str) -> *mut c_void {
     let c = CString::new(name).unwrap_or_default();
     let mut h = unsafe { libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD) };
@@ -282,10 +226,6 @@ fn load_api() -> Result<Api, String> {
         if nw.is_null() {
             return Err("dlopen(libnativewindow.so) failed".into());
         }
-        let andr = open_lib("libandroid.so");
-        if andr.is_null() {
-            return Err("dlopen(libandroid.so) failed".into());
-        }
         let missing = |n: &str| format!("symbol {n} missing");
         Ok(Api {
             alloc: load_sym(nw, "AHardwareBuffer_allocate").ok_or_else(|| missing("AHardwareBuffer_allocate"))?,
@@ -295,23 +235,7 @@ fn load_api() -> Result<Api, String> {
             unlock: load_sym(nw, "AHardwareBuffer_unlock").ok_or_else(|| missing("AHardwareBuffer_unlock"))?,
             send_handle: load_sym(nw, "AHardwareBuffer_sendHandleToUnixSocket"),
             recv_handle: load_sym(nw, "AHardwareBuffer_recvHandleFromUnixSocket"),
-            create_from_window: load_sym(andr, "ASurfaceControl_createFromWindow")
-                .ok_or_else(|| missing("ASurfaceControl_createFromWindow"))?,
-            release_sc: load_sym(andr, "ASurfaceControl_release").ok_or_else(|| missing("ASurfaceControl_release"))?,
-            tx_create: load_sym(andr, "ASurfaceTransaction_create").ok_or_else(|| missing("ASurfaceTransaction_create"))?,
-            tx_delete: load_sym(andr, "ASurfaceTransaction_delete").ok_or_else(|| missing("ASurfaceTransaction_delete"))?,
-            tx_apply: load_sym(andr, "ASurfaceTransaction_apply").ok_or_else(|| missing("ASurfaceTransaction_apply"))?,
-            set_buffer: load_sym(andr, "ASurfaceTransaction_setBuffer").ok_or_else(|| missing("ASurfaceTransaction_setBuffer"))?,
-            set_z: load_sym(andr, "ASurfaceTransaction_setZOrder").ok_or_else(|| missing("ASurfaceTransaction_setZOrder"))?,
-            set_vis: load_sym(andr, "ASurfaceTransaction_setVisibility").ok_or_else(|| missing("ASurfaceTransaction_setVisibility"))?,
-            set_geo: load_sym(andr, "ASurfaceTransaction_setGeometry").ok_or_else(|| missing("ASurfaceTransaction_setGeometry"))?,
-            set_on_complete: load_sym(andr, "ASurfaceTransaction_setOnComplete")
-                .ok_or_else(|| missing("ASurfaceTransaction_setOnComplete"))?,
-            prev_release: load_sym(andr, "ASurfaceTransactionStats_getPreviousReleaseFenceFd")
-                .ok_or_else(|| missing("ASurfaceTransactionStats_getPreviousReleaseFenceFd"))?,
-            present_fence: load_sym(andr, "ASurfaceTransactionStats_getPresentFenceFd"),
-            latch_time: load_sym(andr, "ASurfaceTransactionStats_getLatchTime"),
-            reparent: load_sym(andr, "ASurfaceTransaction_reparent"),
+            surface: surface_control::load()?,
         })
     }
 }
@@ -378,43 +302,22 @@ extern "C" fn on_complete(ctx: *mut c_void, stats: *mut c_void) {
     let Some(api) = g.api else {
         return;
     };
-    if g.layer.pending_cb > 0 {
-        g.layer.pending_cb -= 1;
-    }
     if !callback_is_current(boxed.generation, g.layer.generation) {
         g.layer.totals.note_stale_callback();
-        if !stats.is_null() && !g.layer.sc.is_null() {
-            if let Some(pf) = api.present_fence {
-                let fd = unsafe { pf(stats, g.layer.sc) };
-                if fd >= 0 {
-                    unsafe { libc::close(fd) };
-                }
-            }
-            let rfd = unsafe { (api.prev_release)(stats, g.layer.sc) };
-            if rfd >= 0 {
-                unsafe { libc::close(rfd) };
-            }
-        }
+        // The replacement SurfaceControl does not belong to this transaction.
         return;
     }
     g.layer.totals.note_complete();
-    let now = Instant::now();
-    if let Some(prev) = g.layer.last_complete {
-        let us = u64::try_from(now.saturating_duration_since(prev).as_micros()).unwrap_or(0);
-        g.layer.complete_sum_us = g.layer.complete_sum_us.saturating_add(us);
-        g.layer.complete_n = g.layer.complete_n.saturating_add(1);
-    }
-    g.layer.last_complete = Some(now);
     if !stats.is_null() && !g.layer.sc.is_null() {
-        if let Some(latch) = api.latch_time {
-            let ns = unsafe { latch(stats, g.layer.sc) };
+        if let Some(latch) = api.surface.latch_time {
+            let ns = unsafe { latch(stats) };
             if ns > 0 {
                 g.layer.latch_of_unique = g.layer.latch_of_unique.saturating_add(1);
                 g.layer.last_latch_ns = ns;
             }
         }
-        if let Some(pf) = api.present_fence {
-            let fd = unsafe { pf(stats, g.layer.sc) };
+        if let Some(pf) = api.surface.present_fence {
+            let fd = unsafe { pf(stats) };
             if fd >= 0 {
                 // ASurfaceTransactionStats_getPresentFenceFd transfers ownership to the caller.
                 g.layer.pending_present.push(unsafe { OwnedFd::from_raw_fd(fd) });
@@ -422,14 +325,12 @@ extern "C" fn on_complete(ctx: *mut c_void, stats: *mut c_void) {
         }
         poll_pending_presents(&mut g.layer);
         if let Some(id) = boxed.prev_id {
-            let fd = unsafe { (api.prev_release)(stats, g.layer.sc) };
+            let fd = unsafe { (api.surface.prev_release)(stats, g.layer.sc) };
             if let Some(slot) = g.layer.slots.iter_mut().find(|s| s.meta.id == id) {
                 close_fd(&mut slot.release_fd);
                 slot.release_fd = fd;
-                note_release(std::slice::from_mut(&mut slot.meta), id);
                 if fd < 0 {
-                    slot.meta.release_signaled = true;
-                    slot.meta.busy = false;
+                    note_release(std::slice::from_mut(&mut slot.meta), id);
                 }
             } else if fd >= 0 {
                 unsafe { libc::close(fd) };
@@ -585,21 +486,18 @@ fn retire_locked(g: &mut World) {
     g.layer.generation = g.layer.generation.saturating_add(1);
     g.layer.pending_present.clear();
     if !g.layer.sc.is_null() {
-        let tx = unsafe { (api.tx_create)() };
+        let tx = unsafe { (api.surface.tx_create)() };
         if !tx.is_null() {
-            unsafe { (api.set_vis)(tx, g.layer.sc, VISIBILITY_HIDE) };
-            if let Some(reparent) = api.reparent {
-                unsafe { reparent(tx, g.layer.sc, std::ptr::null_mut()) };
-            }
+            unsafe { (api.surface.set_vis)(tx, g.layer.sc, VISIBILITY_HIDE) };
+            unsafe { (api.surface.reparent)(tx, g.layer.sc, std::ptr::null_mut()) };
             unsafe {
-                (api.tx_apply)(tx);
-                (api.tx_delete)(tx);
+                (api.surface.tx_apply)(tx);
+                (api.surface.tx_delete)(tx);
             }
         }
-        unsafe { (api.release_sc)(g.layer.sc) };
+        unsafe { (api.surface.release_sc)(g.layer.sc) };
         g.layer.sc = std::ptr::null_mut();
     }
-    // Late onComplete callbacks ignore missing slots and close leftover fence fds.
     for slot in &mut g.layer.slots {
         if slot.release_fd >= 0 {
             let mut p = libc::pollfd {
@@ -619,7 +517,6 @@ fn retire_locked(g: &mut World) {
     g.layer.slots.clear();
     g.layer.win = std::ptr::null_mut();
     g.layer.current_id = None;
-    g.layer.shown = false;
 }
 
 pub fn shutdown() {
@@ -667,8 +564,8 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
                     "ahb-direct: SurfaceControl API loaded sendHandle={} recvHandle={} latchTime={} presentFenceFd={}",
                     if api.send_handle.is_some() { "yes" } else { "ABSENT" },
                     if api.recv_handle.is_some() { "yes" } else { "ABSENT" },
-                    if api.latch_time.is_some() { "yes" } else { "ABSENT" },
-                    if api.present_fence.is_some() { "yes" } else { "ABSENT" },
+                    if api.surface.latch_time.is_some() { "yes" } else { "ABSENT" },
+                    if api.surface.present_fence.is_some() { "yes" } else { "ABSENT" },
                 ));
                 g.api = Some(api);
             }
@@ -686,16 +583,7 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
         log::warn("ahb-direct: window changed; retiring previous SurfaceControl");
         retire_locked(&mut g);
     }
-    let resized = invalidate_on_resize(
-        &mut g.layer.slots.iter_mut().map(|s| s.meta.clone()).collect::<Vec<_>>(),
-        win_w,
-        win_h,
-    );
-    // `invalidate_on_resize` above cloned; apply for real:
-    let need_realloc = g.layer.slots.iter().any(|s| s.meta.width != win_w || s.meta.height != win_h)
-        || g.layer.slots.is_empty();
-    if need_realloc && !g.layer.slots.is_empty() {
-        let _ = resized;
+    if invalidate_on_resize(&mut g.layer.slots, win_w, win_h) {
         g.layer.generation = g.layer.generation.saturating_add(1);
         log::info(&format!("ahb-direct: resize to {win_w}x{win_h}; reallocating pool"));
         // Keep SC; free buffers after short fence wait.
@@ -722,18 +610,13 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
     if g.layer.sc.is_null() {
         let api = g.api.unwrap();
         let name = CString::new("lunet_ahb_direct").unwrap_or_default();
-        let sc = unsafe { (api.create_from_window)(window, name.as_ptr()) };
+        let sc = unsafe { (api.surface.create_from_window)(window, name.as_ptr()) };
         if sc.is_null() {
             return Err("ASurfaceControl_createFromWindow failed".into());
         }
         g.layer.sc = sc;
         g.layer.win = window;
-        log::info(&format!(
-            "ahb-direct: SurfaceControl created {win_w}x{win_h} (host known-pixel path, NOT guest zero-copy)"
-        ));
-        log::info(&format!(
-            "ahb-direct: visibility layer: child SC from ASurfaceControl_createFromWindow on the SurfaceView ANativeWindow; set_z=1000000 is relative to that parent SC tree, not screen-global; src/dst origin 0,0 size {win_w}x{win_h}; Java setZOrderMediaOverlay(true) is applied for ximecho/ahb-direct-test only; ahb-gpu-host-test uses setZOrderOnTop(true) so screencap includes the window (SF already reported a full visibleRegion under MediaOverlay while later screencaps kept only a top GPU band over Activity chrome); vkcube/steam onCreate is unchanged. onComplete/apply_ok is not pixel-visible proof. Near-white screenshots with apply_ok after guest commits stop are consistent with the SurfaceView/BLAST parent buffer covering a child SC that is no longer refreshed."
-        ));
+        log::info(&format!("ahb-direct: host test layer {win_w}x{win_h} z={CHILD_SC_Z}"));
     }
     while g.layer.slots.len() < SLOT_BOUND {
         let api = g.api.unwrap();
@@ -767,12 +650,11 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
     for slot in &mut g.layer.slots {
         if slot.meta.busy && slot.release_fd >= 0 && fence_signaled(slot.release_fd) {
             close_fd(&mut slot.release_fd);
-            slot.meta.release_signaled = true;
-            slot.meta.busy = false;
+            let id = slot.meta.id;
+            note_release(std::slice::from_mut(&mut slot.meta), id);
         }
     }
-    let metas: Vec<DirectSlot> = g.layer.slots.iter().map(|s| s.meta.clone()).collect();
-    let idx = match pick_reusable(&metas, g.layer.current_id) {
+    let idx = match pick_reusable(&g.layer.slots, g.layer.current_id) {
         Ok(i) => i,
         Err(PickError::NoneReady) => {
             g.layer.totals.note_drop();
@@ -786,21 +668,6 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
         }
         Err(PickError::IncompleteHandle) => return Err("ahb-direct incomplete handle".into()),
     };
-    if g.layer.slots[idx].release_fd >= 0 {
-        let mut p = libc::pollfd {
-            fd: g.layer.slots[idx].release_fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        let r = unsafe { libc::poll(&mut p, 1, 80) };
-        if r <= 0 {
-            g.layer.totals.note_drop();
-            return Ok((win_w, win_h));
-        }
-        close_fd(&mut g.layer.slots[idx].release_fd);
-        g.layer.slots[idx].meta.release_signaled = true;
-        g.layer.slots[idx].meta.busy = false;
-    }
     let frame_n = g.layer.totals.apply_ok.saturating_add(1);
     let acquire = {
         let api = g.api.unwrap();
@@ -821,7 +688,7 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
     };
     let prev_id = g.layer.current_id;
     let api = g.api.unwrap();
-    let tx = unsafe { (api.tx_create)() };
+    let tx = unsafe { (api.surface.tx_create)() };
     if tx.is_null() {
         if acquire >= 0 {
             unsafe { libc::close(acquire) };
@@ -841,54 +708,38 @@ pub unsafe fn present_test_frame(window: *mut c_void, win_w: u32, win_h: u32) ->
         bottom: win_h as i32,
     };
     unsafe {
-        (api.set_buffer)(tx, g.layer.sc, g.layer.slots[idx].ahb, acquire);
-        (api.set_geo)(tx, g.layer.sc, &src, &dst, 0);
-        (api.set_z)(tx, g.layer.sc, CHILD_SC_Z);
-        (api.set_vis)(tx, g.layer.sc, VISIBILITY_SHOW);
+        (api.surface.set_buffer)(tx, g.layer.sc, g.layer.slots[idx].ahb, acquire);
+        (api.surface.set_geo)(tx, g.layer.sc, &src, &dst, 0);
+        (api.surface.set_z)(tx, g.layer.sc, CHILD_SC_Z);
+        (api.surface.set_vis)(tx, g.layer.sc, VISIBILITY_SHOW);
     }
     let ctx = Box::into_raw(Box::new(CompleteCtx {
         prev_id,
         generation: g.layer.generation,
     }));
-    unsafe { (api.set_on_complete)(tx, ctx.cast(), on_complete) };
-    g.layer.pending_cb = g.layer.pending_cb.saturating_add(1);
+    unsafe { (api.surface.set_on_complete)(tx, ctx.cast(), on_complete) };
     unsafe {
-        (api.tx_apply)(tx);
-        (api.tx_delete)(tx);
+        (api.surface.tx_apply)(tx);
+        (api.surface.tx_delete)(tx);
     }
     note_presented(std::slice::from_mut(&mut g.layer.slots[idx].meta), 0);
     g.layer.current_id = Some(g.layer.slots[idx].meta.id);
-    g.layer.shown = true;
     g.layer.totals.note_apply_ok();
-    let now = Instant::now();
-    if let Some(prev) = g.layer.last_apply {
-        let us = u64::try_from(now.saturating_duration_since(prev).as_micros()).unwrap_or(0);
-        g.layer.apply_sum_us = g.layer.apply_sum_us.saturating_add(us);
-        g.layer.apply_n = g.layer.apply_n.saturating_add(1);
-    }
-    g.layer.last_apply = Some(now);
     if g.layer.totals.apply_ok == 1 || g.layer.totals.apply_ok.saturating_sub(g.layer.last_stat_queued) >= 15 {
         g.layer.last_stat_queued = g.layer.totals.apply_ok;
-        let present_note = if g.layer.present_signal_of_unique == 0 {
-            "physical present 缺测 (no present_fence signal time yet)"
-        } else {
-            "present_fence signal times observed; not an fps figure"
-        };
         log::info(&format!(
-            "ahb-direct: totals attempt={} apply_ok={} complete={} drop={} stale_cb={} (cumulative, not present_pipe window) unique_token={} latch_of_unique={} last_latch_ns={} present_signal_of_unique={} last_present_signal_ns={} slot={} handle_ipc={} {} NOT guest zero-copy; BLAST ANativeWindow timestamp remains 缺测",
+            "ahb-direct: totals attempt={} apply_ok={} complete={} drop={} stale_cb={} latch_of_unique={} last_latch_ns={} present_signal_of_unique={} last_present_signal_ns={} slot={} handle_ipc={}",
             g.layer.totals.attempt,
             g.layer.totals.apply_ok,
             g.layer.totals.complete,
             g.layer.totals.drop,
             g.layer.totals.stale_callback,
-            g.layer.totals.apply_ok,
             g.layer.latch_of_unique,
             g.layer.last_latch_ns,
             g.layer.present_signal_of_unique,
             g.layer.last_present_signal_ns,
             g.layer.slots[idx].meta.id,
             g.layer.handle_ipc.unwrap_or("pending"),
-            present_note,
         ));
     }
     if gpu_host_requested()

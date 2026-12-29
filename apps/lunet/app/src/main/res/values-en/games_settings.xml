@@ -20,7 +20,7 @@
     <string name="games_follow_library_version">Use library version · %1$s</string>
     <string name="games_follow_library">Use library version</string>
     <string name="games_no_installed_version">%1$s · No installed versions</string>
-    <string name="games_unavailable_version">%1$s (unavailable)</string>
+    <string name="games_unavailable_version">Pinned version unavailable</string>
     <string name="games_follow_performance">Use performance mode</string>
     <string name="games_fsr">FSR 1 upscaling</string>
     <string name="games_cas">CAS sharpening</string>

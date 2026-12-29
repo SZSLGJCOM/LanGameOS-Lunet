@@ -48,14 +48,12 @@ pub struct Check {
     version: String,
     size: u64,
     notes: String,
-    source: String,
     newer: bool,
 }
 
 pub struct Pending {
     release: Release,
     urls: Vec<String>,
-    source: String,
     offline: Option<PathBuf>,
 }
 
@@ -67,7 +65,6 @@ impl Pending {
             size: self.release.doc.app.size,
             notes: self.release.doc.notes.clone(),
             newer: self.release.newer(),
-            source: self.source.clone(),
         }
     }
 }
@@ -150,7 +147,6 @@ fn check_sources(
         return Ok(Pending {
             release,
             urls: vec![],
-            source: "离线包".into(),
             offline: Some(file),
         });
     }
@@ -226,15 +222,9 @@ fn check_sources(
         config.url(&artifact)?;
         urls.insert(0, artifact);
     }
-    let source = config
-        .url(&sources[best.index])?
-        .domain()
-        .unwrap_or_default()
-        .to_owned();
     Ok(Pending {
         release: best.release,
         urls,
-        source,
         offline: None,
     })
 }

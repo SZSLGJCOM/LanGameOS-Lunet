@@ -2,6 +2,9 @@ package com.langame.lunet
 
 import android.content.Context
 import android.content.ContextWrapper
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Check Steam command handoff without starting the client or a game. */
 internal object SteamClientChecks {
@@ -31,7 +34,25 @@ internal object SteamClientChecks {
             check(mailbox.delete())
         }
         verifyLibrary(context)
-        return "Steam library, transfers and one-time command handoff passed.\n"
+        verifyQueuedCancellation(context)
+        return "Steam library, transfers, queued install cancellation and one-time command handoff passed.\n"
+    }
+
+    private fun verifyQueuedCancellation(context: Context) {
+        val untouched = object : ContextWrapper(context) {
+            override fun getFilesDir(): java.io.File = error("Cancelled install opened the component store")
+        }
+        val outcome = CompletableFuture<Throwable?>()
+        // Queue from the worker so cancellation always precedes the next job, even on a fast device.
+        ComponentManager.submit({
+            val cancelled = AtomicBoolean()
+            ComponentManager.submit({
+                ComponentManager.downloadAndInstall(untouched, "queued", { _, _ -> }, cancelled = cancelled::get)
+            }) { outcome.complete(it.exceptionOrNull()) }
+            cancelled.set(true)
+        }) { result -> result.onFailure { outcome.completeExceptionally(it) } }
+        val failure = outcome.get(5, TimeUnit.SECONDS)
+        check(failure is DownloadCancelled) { "Expected a cancelled install, got $failure" }
     }
 
     private fun verifyLibrary(context: Context) {

@@ -5,6 +5,7 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Locale
 import javax.net.ssl.SSLException
+import org.json.JSONArray
 
 /** User-facing copy of the first-run component setup ([ComponentSetupFlow]). */
 internal object ComponentSetupText {
@@ -90,6 +91,18 @@ internal object ComponentSetupText {
         uiQuantity(R.plurals.setup_summary, count, count, size(downloadBytes))
 
     fun itemLabel(item: SetupItem): String = "${slotLabel(item.slot)} ${item.version}"
+
+    /** Custom catalogs can offer two builds with the same version for a device. */
+    fun versions(candidates: JSONArray): Map<String, String> {
+        val versions = (0 until candidates.length()).associate { index ->
+            val item = candidates.getJSONObject(index)
+            item.getString("id") to item.getString("version")
+        }
+        val counts = versions.values.groupingBy { it }.eachCount()
+        return versions.mapValues { (id, version) ->
+            if (counts[version] == 1) version else "$version · $id"
+        }
+    }
 
     private fun partial(item: SetupItem): String =
         if (item.downloaded > 0) uiText(R.string.setup_partial, size(item.downloaded)) else ""

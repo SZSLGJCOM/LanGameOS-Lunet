@@ -617,6 +617,17 @@ static void test_steam_content_dns(int steam, struct mock_dns_server *server, st
 	assert(gethostbyname("cache.example.steamcontent.com.invalid"));
 	assert(gethostbyname("cache.example.steamcontent.com.invalid"));
 	assert(server->queries == queries + 2);
+	const char *regional[] = { "dl.steam.clngaa.com", "st.dl.eccdnx.com", "xz.pphimalayanrt.com" };
+	for (size_t i = 0; i < sizeof(regional) / sizeof(*regional); i++) {
+		queries = server->queries;
+		assert(gethostbyname(regional[i]));
+		assert(gethostbyname(regional[i]));
+		assert(server->queries == queries + 1 + !steam);
+	}
+	queries = server->queries;
+	assert(gethostbyname("other.dl.eccdnx.com"));
+	assert(gethostbyname("other.dl.eccdnx.com"));
+	assert(server->queries == queries + 2);
 	if (!steam)
 		return;
 
@@ -627,10 +638,12 @@ static void test_steam_content_dns(int steam, struct mock_dns_server *server, st
 	assert(!rename("/etc/resolv.conf", "/etc/resolv.saved"));
 	fp = fopen("/etc/resolv.conf", "w");
 	assert(fp && fputs("nameserver 127.0.0.2\nnameserver 127.0.0.1\n", fp) >= 0 && !fclose(fp));
-	assert(gethostbyname(host));
 	char packet[512];
-	assert(recv(stalled, packet, sizeof(packet), 0) > 0);
-	assert(recv(stalled, packet, sizeof(packet), 0) == -1 && errno == EAGAIN);
+	for (int i = 0; i < 2; i++) {
+		assert(gethostbyname(i ? "ST.DL.ECCDNX.COM" : host));
+		assert(recv(stalled, packet, sizeof(packet), 0) > 0);
+		assert(recv(stalled, packet, sizeof(packet), 0) == -1 && errno == EAGAIN);
+	}
 	close(stalled);
 	assert(!rename("/etc/resolv.saved", "/etc/resolv.conf"));
 	puts("PASS test_steam_content_dns");

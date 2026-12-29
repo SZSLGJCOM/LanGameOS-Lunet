@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 「Windows 兼容层」: shows whether [WineLayer] is complete and installs the missing parts after a
@@ -16,34 +17,28 @@ import android.os.StatFs
 internal class WineLayerScreen(private val activity: Activity) {
     private val main = Handler(Looper.getMainLooper())
     private val app = activity.applicationContext
-    @Volatile private var cancelled = false
 
-    fun show(onReady: (() -> Unit)? = null) {
+    fun show() {
         val checking = present(LunetSheet(activity, WineLayerText.TITLE).text(uiText(R.string.setup_wine_checking))) ?: return
         ComponentThreadGate.run({ load(app) to freeBytes(app) }, busy = {
             checking.dismiss()
             failed(StoragePolicy.INSTALLING)
         }) { result ->
             checking.dismiss()
-            result.fold({ (state, free) -> render(state, free, onReady) }) {
+            result.fold({ (state, free) -> render(state, free) }) {
                 failed(uiText(R.string.setup_wine_check_failed, it.message ?: it.javaClass.simpleName))
             }
         }
     }
 
-    private fun render(state: WineLayerState, free: Long, onReady: (() -> Unit)?) {
+    private fun render(state: WineLayerState, free: Long) {
         val sheet = LunetSheet(activity, WineLayerText.TITLE)
             .text(WineLayerText.ABOUT)
             .section(uiText(R.string.setup_wine_status)).text(WineLayerText.status(state))
         when (state) {
-            is WineLayerState.Ready -> {
-                sheet.text(WineLayerText.STEAM)
-                onReady?.let { ready ->
-                    sheet.action(uiText(R.string.action_continue), description = uiText(R.string.setup_wine_ready_desc)) { ready() }
-                }
-            }
+            is WineLayerState.Ready -> sheet.text(WineLayerText.STEAM)
             is WineLayerState.Installable -> sheet.action(uiText(R.string.setup_wine_install_missing),
-                description = uiText(R.string.setup_wine_download_size, StoragePolicy.size(state.downloadBytes))) { confirm(state, free, onReady) }
+                description = uiText(R.string.setup_wine_download_size, StoragePolicy.size(state.downloadBytes))) { confirm(state, free) }
             else -> Unit
         }
         sheet.action(HomeUiText.components, description = uiText(R.string.setup_wine_versions), icon = R.drawable.ic_settings) {
@@ -52,7 +47,7 @@ internal class WineLayerScreen(private val activity: Activity) {
         present(sheet)
     }
 
-    private fun confirm(state: WineLayerState.Installable, free: Long, onReady: (() -> Unit)?) {
+    private fun confirm(state: WineLayerState.Installable, free: Long) {
         val space = SetupSpace.of(state.items, free)
         val effect = RepairStep.InstallWineLayer.effect
         val sheet = LunetSheet(activity, uiText(R.string.setup_wine_install, WineLayerText.TITLE))
@@ -67,29 +62,28 @@ internal class WineLayerScreen(private val activity: Activity) {
             sheet.text(uiText(R.string.setup_wine_shortfall, StoragePolicy.size(space.installShortfall)))
                 .action(StorageScreen.TITLE) { StorageScreen(activity).show() }
         } else {
-            sheet.action(uiText(R.string.setup_wine_start)) { install(state.items, onReady) }
+            sheet.action(uiText(R.string.setup_wine_start)) { install(state.items) }
         }
         sheet.action(uiText(R.string.action_cancel)) {}
         present(sheet)
     }
 
-    private fun install(items: List<SetupItem>, onReady: (() -> Unit)?) {
+    private fun install(items: List<SetupItem>) {
         if (StorageScreen.sessionLive()) return failed(StoragePolicy.SESSION_LIVE)
-        cancelled = false
+        val cancelled = AtomicBoolean()
         val line = LunetStyle.text(activity, ComponentSetupText.connecting, 13f, LunetStyle.secondary)
         val progress = present(LunetSheet(activity, uiText(R.string.setup_wine_install, WineLayerText.TITLE)).view(line)
             .action(uiText(R.string.setup_wine_cancel), description = uiText(R.string.setup_wine_cancel_desc)) {
-                cancelled = true
-                ComponentManager.cancel()
+                cancelled.set(true)
             }) ?: return
         fun say(text: String) = main.post { line.text = text }
         ComponentThreadGate.run({
             check(SetupSpace.of(items, freeBytes(app)).installShortfall == 0L) { uiText(R.string.setup_wine_no_space) }
             items.forEachIndexed { index, item ->
-                if (cancelled) throw DownloadCancelled()
+                if (cancelled.get()) throw DownloadCancelled()
                 val step = "${index + 1}/${items.size} ${WineLayerText.slot(item.slot)}"
                 say(uiText(R.string.setup_wine_connecting, step))
-                ComponentManager.downloadAndInstall(app, item.id, progress = { bytes, total ->
+                ComponentManager.downloadAndInstall(app, item.id, cancelled = cancelled::get, progress = { bytes, total ->
                     say(uiText(R.string.setup_label_value, step, "${StoragePolicy.size(bytes)} / ${StoragePolicy.size(total)}"))
                 }, installing = { say(uiText(R.string.setup_wine_verifying, step)) })
             }
@@ -103,7 +97,6 @@ internal class WineLayerScreen(private val activity: Activity) {
                 if (state is WineLayerState.Ready) {
                     val sheet = LunetSheet(activity, uiText(R.string.setup_wine_installed, WineLayerText.TITLE))
                         .text(WineLayerText.status(state)).text(WineLayerText.STEAM)
-                    onReady?.let { ready -> sheet.action(uiText(R.string.action_continue)) { ready() } }
                     present(sheet.action(uiText(R.string.action_done)) {})
                 } else {
                     failed(uiText(R.string.setup_wine_incomplete, WineLayerText.status(state)))

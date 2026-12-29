@@ -22,10 +22,8 @@
     <string name="steam_space_required">Not enough storage. Required: %1$s. Available: %2$s.</string>
     <string name="steam_manifest_http">Could not fetch Valve’s installation manifest (HTTP %1$s)</string>
     <string name="steam_manifest_unavailable">Could not fetch Valve’s installation manifest</string>
-    <string name="steam_invalid_offset">Invalid resume offset. Restarting the download.</string>
     <string name="steam_invalid_range">The server returned an unexpected byte range. Restarting the download.</string>
     <string name="steam_download_http">Steam download failed (HTTP %1$s)</string>
-    <string name="steam_download_failed">Steam bootstrap download failed</string>
     <string name="steam_incomplete">The connection was interrupted before the download finished (%1$s / %2$s).</string>
     <string name="steam_dns">Could not find the Steam download server. Check your connection and try again.</string>
     <string name="steam_timeout">The connection to Steam timed out. Try again later.</string>
@@ -146,7 +144,6 @@
     <string name="steam_preview_layout">Preview layout in Steam</string>
     <string name="steam_launch_via">Launch via Steam</string>
     <string name="steam_tool_missing">This compatibility tool is missing from the app package.</string>
-    <string name="steam_tool_unavailable">No version of %1$s is available in the current catalog. Update the signed setup configuration in Components.</string>
     <string name="steam_wait">Please wait…</string>
     <string name="steam_tool_failed">Could not prepare compatibility tool</string>
     <string name="steam_tool_retry">Check Steam and the component library, then try again.</string>
@@ -175,7 +172,6 @@
     <string name="steam_sign_in">Sign in to Steam first</string>
     <string name="steam_sign_in_hint">After signing in, exit the Steam session and start the game again.</string>
     <string name="steam_kept_settings">Kept your Steam compatibility settings</string>
-    <string name="steam_installing_version">Installing %1$s</string>
     <string name="steam_choice_changed">Steam compatibility settings changed. Your choice was kept. Restart the game.</string>
     <string name="steam_enable_tool">Enable %1$s</string>
     <string name="steam_prepare_runtime">Prepare game runtime</string>

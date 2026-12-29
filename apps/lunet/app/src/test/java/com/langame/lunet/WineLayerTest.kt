@@ -14,7 +14,7 @@ class WineLayerTest {
     fun readyWhenEverySlotIsActive() {
         val state = WineLayer.decide("ready", true, mapOf("wine" to "wine-a", "dxvk" to "dxvk-a", "x86Emulator" to "fex-a"), emptyList(), emptyList())
         assertEquals(WineLayerState.Ready(mapOf("wine" to "wine-a", "dxvk" to "dxvk-a", "x86Emulator" to "fex-a")), state)
-        assertTrue(WineLayerText.status(state).startsWith("已就绪"))
+        assertEquals("已就绪：Wine、DXVK、x86 转译（FEX）", WineLayerText.status(state))
     }
 
     @Test
@@ -32,7 +32,7 @@ class WineLayerTest {
         val noSource = WineLayer.decide("needsComponents", true, emptyMap(), listOf(wine, fex), listOf(SetupBlock("dxvk", "noSource"),
             SetupBlock("rootfs", "noSource")))
         assertEquals(WineLayerState.Blocked(listOf(SetupBlock("dxvk", "noSource"))), noSource)
-        assertEquals("暂时装不上：DXVK：没有配置下载源", WineLayerText.status(noSource))
+        assertEquals("暂时无法安装。DXVK：暂时无法下载，请检查更新", WineLayerText.status(noSource))
         val uncovered = WineLayer.decide("needsComponents", true, emptyMap(), listOf(wine), emptyList())
         assertEquals(WineLayerState.Blocked(listOf(SetupBlock("dxvk", "noCandidate"), SetupBlock("x86Emulator", "noCandidate"))), uncovered)
     }

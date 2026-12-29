@@ -85,14 +85,17 @@ internal fun LunetSheet.componentChoice(
         .firstOrNull { it.getString("slot") == slotName }
     val active = slot?.opt("active") as? String
     val pinned = config.optJSONObject("components")?.opt(slotName) as? String
+    val candidates = slot?.getJSONArray("candidates")
+    val versions = candidates?.let(ComponentSetupText::versions).orEmpty()
     val options = buildList<Pair<String?, String>> {
-        add(null to (active?.let { uiText(R.string.games_follow_library_version, it) } ?: uiText(R.string.games_follow_library)))
-        val candidates = slot?.getJSONArray("candidates") ?: return@buildList
+        val current = active?.let(versions::get)
+        add(null to (current?.let { uiText(R.string.games_follow_library_version, it) } ?: uiText(R.string.games_follow_library)))
+        if (candidates == null) return@buildList
         for (index in 0 until candidates.length()) {
             val item = candidates.getJSONObject(index)
             if (item.getBoolean("installed")) {
                 val id = item.getString("id")
-                add(id to id)
+                add(id to versions.getValue(id))
             }
         }
     }
@@ -100,7 +103,7 @@ internal fun LunetSheet.componentChoice(
         text(uiText(R.string.games_no_installed_version, label))
         return
     }
-    choice(label, pinned, options, uiText(R.string.games_unavailable_version, pinned)) { id -> save { it.pinComponent(slotName, id) } }
+    choice(label, pinned, options, uiText(R.string.games_unavailable_version)) { id -> save { it.pinComponent(slotName, id) } }
 }
 
 private fun JSONObject.pinComponent(slot: String, id: String?) {

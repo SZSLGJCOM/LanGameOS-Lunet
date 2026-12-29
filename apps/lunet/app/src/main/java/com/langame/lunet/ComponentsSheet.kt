@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import com.langame.lunet.ComponentSetupText.size
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Shows active components for the device GPU. [ComponentManager] owns installation,
@@ -71,7 +72,7 @@ internal object ComponentsSheet {
         val tier = tierLabel(status.getString("tier"))
         val devTier = if (status.optBoolean("devTier")) uiText(R.string.setup_debug_override) else ""
         val sourceLabel = when (source) {
-            Source.NETWORK -> R.string.setup_resumable
+            Source.NETWORK -> R.string.setup_auto_match
             Source.FOLDER -> R.string.update_folder
             Source.BUNDLED -> R.string.setup_offline_copy
         }
@@ -125,9 +126,12 @@ internal object ComponentsSheet {
             val active = slot.optString("active").takeIf { !slot.isNull("active") }
             val candidates = slot.getJSONArray("candidates")
             if (candidates.length() == 0 && !slot.getBoolean("fallback")) continue
-            sheet.section(ComponentSetupText.slotLabel(slotName))
+            val name = ComponentSetupText.slotLabel(slotName)
+            val versions = ComponentSetupText.versions(candidates)
+            sheet.section(name)
             if (slot.getBoolean("fallback")) {
-                sheet.text(if (active == null) uiText(R.string.setup_select_again) else uiText(R.string.setup_using_fallback, active))
+                sheet.text(if (active == null) uiText(R.string.setup_select_again)
+                    else uiText(R.string.setup_using_fallback, versions.getValue(active)))
             }
             for (j in 0 until candidates.length()) {
                 val c = candidates.getJSONObject(j)
@@ -135,44 +139,34 @@ internal object ComponentsSheet {
                 val installed = c.getBoolean("installed")
                 val upgradeFrom = if (installed || c.isNull("installedVersion")) null else c.getString("installedVersion")
                 val held = c.optBoolean("held")
-                val version = "$id ${c.getString("version")}"
+                val version = versions.getValue(id)
                 val label = if (held) uiText(R.string.setup_pinned, version) else version
                 when {
-                    installed && id == active -> {
-                        sheet.text(uiText(R.string.setup_in_use, label))
-                        if (held) {
-                            sheet.action(uiText(R.string.setup_unpin, id), description = uiText(R.string.setup_unpin_desc)) {
-                                run(activity, uiText(R.string.setup_unpin_title), returnTo = id) { ComponentManager.unhold(activity, id) }
-                            }
-                        } else {
-                            sheet.action(uiText(R.string.setup_pin, id), description = uiText(R.string.setup_pin_desc)) {
-                                run(activity, uiText(R.string.setup_pin_title), returnTo = id) { ComponentManager.hold(activity, id) }
-                            }
+                    installed && id == active -> sheet.action(uiText(R.string.setup_in_use, label),
+                        description = uiText(if (held) R.string.setup_unpin_desc else R.string.setup_pin_desc)) {
+                        val title = uiText(if (held) R.string.setup_unpin_title else R.string.setup_pin_title)
+                        run(activity, title, returnTo = id) {
+                            if (held) ComponentManager.unhold(activity, id) else ComponentManager.hold(activity, id)
                         }
                     }
                     installed -> sheet.action(label, description = uiText(R.string.setup_installed)) {
                         run(activity, uiText(R.string.setup_switch), returnTo = id) { ComponentManager.select(activity, slotName, id) }
                     }
-                    held -> sheet.action(label, enabled = false, description = uiText(R.string.setup_unpin_first)) {}
+                    held -> sheet.text(uiText(R.string.setup_available_version, version))
                     !c.getBoolean("sourceConfigured") -> sheet.action(label, enabled = false, description = uiText(R.string.setup_source_missing)) {}
                     else -> {
                         val action = when {
                             upgradeFrom != null -> uiText(R.string.setup_upgrade, upgradeFrom)
                             source != Source.NETWORK -> uiText(R.string.setup_install_offline)
-                            else -> uiText(R.string.update_install)
+                            else -> uiText(R.string.setup_download_install)
                         }
-                        val detail = uiText(when (source) {
-                            Source.NETWORK -> R.string.setup_can_resume
-                            Source.FOLDER -> R.string.update_folder
-                            Source.BUNDLED -> R.string.setup_in_package
-                        })
-                        sheet.action(label, description = uiText(R.string.setup_install_detail, action, size(c.getLong("size")), detail)) {
-                            install(activity, id, source != Source.NETWORK)
+                        sheet.action(label, description = uiText(R.string.setup_install_detail, action, size(c.getLong("size")))) {
+                            install(activity, id, "$name $version", source != Source.NETWORK)
                         }
                     }
                 }
-                if (held && !(installed && id == active)) {
-                    sheet.action(uiText(R.string.setup_unpin, id), description = uiText(R.string.setup_unpin_requirement)) {
+                if (held && id != active) {
+                    sheet.action(uiText(R.string.setup_unpin, upgradeFrom ?: version), description = uiText(R.string.setup_unpin_requirement)) {
                         run(activity, uiText(R.string.setup_unpin_title), returnTo = id) { ComponentManager.unhold(activity, id) }
                     }
                 }
@@ -208,17 +202,18 @@ internal object ComponentsSheet {
     }
 
     /** Transfer with live bytes/percent, then the (indeterminate) verify-and-unpack phase. */
-    private fun install(activity: Activity, id: String, offline: Boolean) {
+    private fun install(activity: Activity, id: String, name: String, offline: Boolean) {
         val progress = if (offline) R.string.setup_copying else R.string.setup_downloading
         val initial = if (offline) uiText(R.string.setup_reading_package) else ComponentSetupText.connecting
+        val cancelled = AtomicBoolean()
         val line = LunetStyle.text(activity, initial, 13f, LunetStyle.secondary)
-        val title = uiText(R.string.setup_install, id)
+        val title = uiText(R.string.setup_install, name)
         val sheet = LunetSheet(activity, title).view(line)
             .action(if (offline) uiText(R.string.setup_cancel_copy) else ComponentSetupText.cancel,
-                description = uiText(R.string.setup_cancel_desc)) { ComponentManager.cancel() }
+                description = uiText(R.string.setup_cancel_desc)) { cancelled.set(true) }
         var lastUi = 0L
         run(activity, title, sheet = sheet, returnTo = id) {
-            ComponentManager.downloadAndInstall(activity, id, progress = { bytes, total ->
+            ComponentManager.downloadAndInstall(activity, id, cancelled = cancelled::get, progress = { bytes, total ->
                 val now = SystemClock.uptimeMillis()
                 if (now - lastUi >= 200 || bytes == total) {
                     lastUi = now

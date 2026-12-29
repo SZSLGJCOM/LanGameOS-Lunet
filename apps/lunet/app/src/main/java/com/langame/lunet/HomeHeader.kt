@@ -3,6 +3,9 @@ package com.langame.lunet
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
@@ -22,6 +25,9 @@ internal class HomeHeader(
     private val settingsButton = LunetStyle.icon(activity, R.drawable.ic_settings, HomeUiText.settings, settings).apply {
         tag = "open-settings"
     }
+    private var updateWatch: AutoCloseable? = null
+    var updateNotice: String? = null
+        private set
     val libraryButton = LunetStyle.icon(activity, R.drawable.ic_library, HomeUiText.gameLibrary, openLibrary).apply {
         tag = "open-library"
     }
@@ -83,6 +89,27 @@ internal class HomeHeader(
         controller.visibility = if (connected) VISIBLE else GONE
     }
 
+    fun showUpdateNotice(notice: String?) {
+        if (updateNotice == notice) return
+        updateNotice = notice
+        val label = if (notice == null) HomeUiText.settings else "${HomeUiText.settings} · $notice"
+        settingsButton.tooltipText = label
+        if (Build.VERSION.SDK_INT >= 30) settingsButton.stateDescription = notice
+        else settingsButton.contentDescription = label
+        settingsButton.foreground = if (notice == null) null else {
+            val dot = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(LunetStyle.success)
+                setStroke(dp(1), LunetStyle.background)
+            }
+            LayerDrawable(arrayOf(dot)).apply {
+                setLayerSize(0, dp(10), dp(10))
+                setLayerGravity(0, Gravity.TOP or Gravity.END)
+                setLayerInsetRelative(0, 0, dp(6), dp(6), 0)
+            }
+        }
+    }
+
     fun select(tab: SystemTab, installing: Boolean) {
         val linux = tabButtons.getValue(SystemTab.Linux)
         val label = if (installing) SystemTab.Linux.label + " ·" else SystemTab.Linux.label
@@ -114,9 +141,18 @@ internal class HomeHeader(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         clock.post(clockTick)
+        updateWatch = LunetUpdates.observeNotice(context, ::showUpdateNotice)
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        // Applying a catalog changes the installed file without changing the signed release.
+        if (hasWindowFocus && updateNotice != null) LunetUpdates.restoreNotice(context, ::showUpdateNotice)
     }
 
     override fun onDetachedFromWindow() {
+        updateWatch?.close()
+        updateWatch = null
         clock.removeCallbacks(clockTick)
         super.onDetachedFromWindow()
     }

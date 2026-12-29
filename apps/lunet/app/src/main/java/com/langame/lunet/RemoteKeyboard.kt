@@ -5,13 +5,15 @@ import android.view.KeyEvent
 /** The Windows host expects Set 1 scan codes. */
 internal data class RemoteKey(val scanCode: Int, val extended: Boolean = false, val modifier: Int = 0)
 
+private val letters = intArrayOf(
+    0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17,
+    0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1f, 0x14,
+    0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c,
+).map { RemoteKey(it) }
+private val numpad = intArrayOf(0x52, 0x4f, 0x50, 0x51, 0x4b, 0x4c, 0x4d, 0x47, 0x48, 0x49).map { RemoteKey(it) }
+
 internal fun remoteKey(keyCode: Int): RemoteKey? {
-    if (keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) {
-        val scans = intArrayOf(0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17,
-            0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13, 0x1f, 0x14,
-            0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c)
-        return RemoteKey(scans[keyCode - KeyEvent.KEYCODE_A])
-    }
+    if (keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z) return letters[keyCode - KeyEvent.KEYCODE_A]
     if (keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9) return RemoteKey(keyCode - KeyEvent.KEYCODE_1 + 2)
     if (keyCode in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F10) return RemoteKey(keyCode - KeyEvent.KEYCODE_F1 + 0x3b)
     return when (keyCode) {
@@ -61,8 +63,7 @@ internal fun remoteKey(keyCode: Int): RemoteKey? {
         KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> RemoteKey(0x4a)
         KeyEvent.KEYCODE_NUMPAD_ADD -> RemoteKey(0x4e)
         KeyEvent.KEYCODE_NUMPAD_DOT -> RemoteKey(0x53)
-        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> RemoteKey(
-            intArrayOf(0x52, 0x4f, 0x50, 0x51, 0x4b, 0x4c, 0x4d, 0x47, 0x48, 0x49)[keyCode - KeyEvent.KEYCODE_NUMPAD_0])
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> numpad[keyCode - KeyEvent.KEYCODE_NUMPAD_0]
         else -> null // Android Back, Home, volume and power remain local system actions.
     }
 }

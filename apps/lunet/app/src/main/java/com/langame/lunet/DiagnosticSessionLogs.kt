@@ -163,9 +163,9 @@ internal class DiagnosticSessionLogs(private val runtimeDir: File, private val r
         fun isRealDirectory(file: File) = Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 
         fun tailText(file: File, maximumBytes: Int): String = RandomAccessFile(file, "r").use { input ->
-            val start = (input.length() - maximumBytes).coerceAtLeast(0)
-            input.seek(start)
-            val bytes = ByteArray((input.length() - start).toInt())
+            val length = input.length()
+            val bytes = ByteArray(minOf(length, maximumBytes.toLong()).toInt())
+            input.seek(length - bytes.size)
             input.readFully(bytes)
             String(bytes, Charsets.UTF_8)
         }

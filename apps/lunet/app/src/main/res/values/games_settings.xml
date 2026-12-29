@@ -20,7 +20,7 @@
     <string name="games_follow_library_version">跟随组件库 · %1$s</string>
     <string name="games_follow_library">跟随组件库</string>
     <string name="games_no_installed_version">%1$s · 暂无已安装版本</string>
-    <string name="games_unavailable_version">%1$s（不可用）</string>
+    <string name="games_unavailable_version">已指定的版本不可用</string>
     <string name="games_follow_performance">跟随性能模式</string>
     <string name="games_fsr">FSR 1 超分辨率</string>
     <string name="games_cas">CAS 锐化</string>

@@ -8,7 +8,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::adaptive_scanout::{self, Sample, Work};
-use crate::framegen_policy::{self, FrameGenMode, FrameGenPacer, display_max_hz};
+use crate::framegen_policy::{self, FrameGenPacer, display_max_hz};
 use crate::session_effects::current_generation;
 use crate::sync_file::{FenceStatus, fence_status, read_sync_file_signal_timestamp_ns};
 
@@ -20,6 +20,7 @@ use super::log as present_log;
 
 pub(super) const HISTORY_SLOTS: usize = 3;
 pub(super) const SYNTH_SLOTS: usize = 4;
+const TARGET_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn dup_fence_fd(fd: i32) -> i32 {
     if fd < 0 {
@@ -477,6 +478,7 @@ fn worker_loop(handle: &'static WorkerHandle) {
     let epoch = Instant::now();
     let mut pacer = FrameGenPacer::new();
     let mut history_target = None;
+    let mut retire_at: Option<Instant> = None;
     let mut ema_submit_us: u32 = 800;
     let mut pending_gpu_timings: VecDeque<PendingGpuTiming> = VecDeque::with_capacity(4);
     let mut last_stats_log_ms: u64 = 0;
@@ -486,10 +488,19 @@ fn worker_loop(handle: &'static WorkerHandle) {
         let mut frame = {
             let mut g = handle.queue.lock().unwrap_or_else(|e| e.into_inner());
             loop {
-                if g.reset_requested {
+                // Direct frames can arrive continuously without using any GPU
+                // targets. Never retire a prepared copy ring under a queued job.
+                let idle = retire_at.is_some_and(|at| at <= Instant::now())
+                    && (g.ready_copy.is_none() || g.next.is_none());
+                if g.reset_requested || idle {
+                    if g.reset_requested {
+                        pacer.reset();
+                        history_target = None;
+                    }
                     g.reset_requested = false;
+                    g.ready_copy = None;
+                    retire_at = None;
                     drop(g);
-                    pacer.reset();
                     pipe.reset_temporal_state();
                     pending_gpu_timings.clear();
                     g = handle.queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -512,6 +523,9 @@ fn worker_loop(handle: &'static WorkerHandle) {
                             false
                         }
                     };
+                    if ready {
+                        retire_at = Some(Instant::now() + TARGET_IDLE_TIMEOUT);
+                    }
                     g = handle.queue.lock().unwrap_or_else(|e| e.into_inner());
                     if g.prepare_copy == Some((width, height, sample)) {
                         g.prepare_copy = None;
@@ -519,16 +533,9 @@ fn worker_loop(handle: &'static WorkerHandle) {
                     }
                     continue;
                 }
-                // A losing probe should not pin several fullscreen images
-                // for the rest of a direct session. Keep them across a short
-                // periodic direct recheck, then retire them off the socket.
-                if g.ready_copy.is_some() {
-                    let (next, timeout) = handle.cv.wait_timeout(g, Duration::from_secs(2))
-                        .unwrap_or_else(|e| e.into_inner());
-                    g = next;
-                    if timeout.timed_out() && g.next.is_none() && g.ready_copy.take().is_some() {
-                        g.reset_requested = true;
-                    }
+                if let Some(at) = retire_at {
+                    g = handle.cv.wait_timeout(g, at.saturating_duration_since(Instant::now()))
+                        .unwrap_or_else(|e| e.into_inner()).0;
                 } else {
                     g = handle.cv.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
@@ -537,6 +544,7 @@ fn worker_loop(handle: &'static WorkerHandle) {
 
         if let Work::Copy(sample) = frame.work {
             frame.copy_for_scanout(&mut pipe, sample);
+            retire_at = Some(Instant::now() + TARGET_IDLE_TIMEOUT);
             continue;
         }
         let target = (frame.window.target, frame.width, frame.height);
@@ -567,7 +575,7 @@ fn worker_loop(handle: &'static WorkerHandle) {
 
         // Decide before allocating or copying full-screen images. On returning
         // to synthesis, the first ingested image seeds a new pair.
-        if mode == FrameGenMode::Adaptive && !pacer.needs_history(panel) {
+        if !pacer.needs_history(panel) {
             pipe.invalidate_history();
             frame.present_direct();
             framegen_policy::publish_stats(mode, base_fps, base_fps, 0, 0, prev_gpu_cut, now_ms);
@@ -577,6 +585,7 @@ fn worker_loop(handle: &'static WorkerHandle) {
             frame.present_direct();
             return disable_worker(handle, &error);
         }
+        retire_at = Some(Instant::now() + TARGET_IDLE_TIMEOUT);
         if let Err(error) = pipe.ensure_targets(frame.width, frame.height) {
             present_log::warn(&format!(
                 "lunet-fg: target alloc failed ({error}); passthrough"

@@ -133,19 +133,14 @@ fn targets_are_redistributable_families_never_font_files() {
             assert!(!lower.contains(bad), "{t}");
         }
     }
-    // The module never names a commercial font file.
-    let source = include_str!("wine_fonts.rs").to_ascii_lowercase();
-    for file in [
-        "simsun.ttc",
-        "msyh.ttc",
-        "msgothic.ttc",
-        "mingliu.ttc",
-        "gulim.ttc",
-        "batang.ttc",
-        "malgun.ttf",
-        "simhei.ttf",
-    ] {
-        assert!(!source.contains(file), "{file}");
+    let (registry, _) = merge(None, REPLACEMENTS, NOW).unwrap();
+    let mappings = values(&registry);
+    assert_eq!(mappings.len(), REPLACEMENTS.len());
+    for (name, targets) in mappings {
+        assert!(!targets.is_empty(), "{name}");
+        for target in targets {
+            assert!(TARGET_FAMILIES.contains(&target.as_str()), "{name}: {target}");
+        }
     }
 }
 

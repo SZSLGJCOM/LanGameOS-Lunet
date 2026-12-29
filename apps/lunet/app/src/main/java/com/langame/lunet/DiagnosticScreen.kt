@@ -39,7 +39,10 @@ internal class DiagnosticScreen(
     private var include: Set<String> = DiagnosticPackage.ALL_CATEGORIES
     private val app = activity.applicationContext
 
-    private class Overview(val local: LocalDiagnosticReports, val sessions: List<SessionLog>, val exit: Pair<Long, Triage>?)
+    private class Overview(val local: LocalDiagnosticReports, history: LunetDiagnostics.SessionHistory?, val exit: Pair<Long, Triage>?) {
+        val sessions = history?.logs.orEmpty()
+        val steam = history?.steam
+    }
 
     private enum class Source { Exit, Session, Desktop, Report }
 
@@ -54,9 +57,9 @@ internal class DiagnosticScreen(
         LunetDiagnostics.listReports(DiagnosticKeep.reports(app)) { result ->
             if (closed) return@listReports
             result.fold({ local ->
-                LunetDiagnostics.listSessionLogs(app) { sessions ->
+                LunetDiagnostics.sessionHistory(app) { history ->
                     LunetDiagnostics.lastExit(app) { exit ->
-                        if (!closed) showList(Overview(local, sessions.getOrDefault(emptyList()), exit.getOrNull()))
+                        if (!closed) showList(Overview(local, history.getOrNull(), exit.getOrNull()))
                     }
                 }
             }) { failure ->
@@ -106,6 +109,15 @@ internal class DiagnosticScreen(
             sheet.action(TriageAction.ShareLogs.label, description = uiText(R.string.diag_share_hint), icon = R.drawable.ic_info) {
                 createPackage(desktop)
             }
+        }
+        overview.steam?.let { record ->
+            val details = listOfNotNull(
+                record.bytesPerSecond?.let { SteamBootstrap.formatSpeed(it).ifEmpty { "0 B/s" } },
+                record.sources?.let { uiText(R.string.steam_record_sources, it) },
+                if (record.timeouts > 0) uiText(R.string.steam_record_timeouts, record.timeouts) else null,
+            )
+            sheet.section(uiText(R.string.steam_record_title, record.at)).text(details.joinToString(" · "))
+            if (record.sources == 0 || record.timeouts > 0) sheet.text(uiText(R.string.steam_record_hint))
         }
         sheet.section(uiText(R.string.diag_desktop_install)).text(desktop.status)
             .action(uiText(R.string.diag_create_package), description = uiText(R.string.diag_create_hint), icon = R.drawable.ic_info) {

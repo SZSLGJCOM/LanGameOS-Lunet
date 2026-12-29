@@ -29,7 +29,6 @@ import java.util.concurrent.Executors
  */
 internal object ComponentManager {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "lunet-components") }
-    @Volatile private var cancelled = false
     @Volatile private var offlinePublicKey: String? = null
 
     fun root(context: Context): File = File(context.filesDir, "components")
@@ -221,8 +220,6 @@ internal object ComponentManager {
         }
         check(reply.getString("selected") == id && reply.getString("sha256") == proof.getString("sha256"))
     }
-
-    fun cancel() { cancelled = true }
 
     /** Hold [id] at its installed build: installs of another build are refused until released. */
     fun hold(context: Context, id: String) { request(context, "hold", id) }
@@ -478,7 +475,8 @@ internal object ComponentManager {
      *
      * Connection failures are retried a bounded number of times ([DownloadRetry]), each time
      * from the bytes already on disk and, when `sources.json` lists mirrors, from the next
-     * source; [retrying] is told before each wait. Cancellation ([cancel]) is never retried.
+     * source; [retrying] is told before each wait. The caller owns [cancelled] from the moment
+     * the job is queued through its last volume. Once the store starts committing, it finishes.
      */
     fun downloadAndInstall(
         context: Context,
@@ -487,20 +485,21 @@ internal object ComponentManager {
         installing: () -> Unit = {},
         retrying: (RetryNotice) -> Unit = {},
         desktop: OfflineDesktop? = null,
+        cancelled: () -> Boolean = { false },
     ) {
-        cancelled = false
+        if (cancelled()) throw DownloadCancelled()
         request(context, "recover", desktop = desktop)
         var mirrors: ComponentMirrors? = null
         var network: Long? = null
         while (true) {
-            if (cancelled) throw DownloadCancelled()
+            if (cancelled()) throw DownloadCancelled()
             val plan = request(context, "offset", id, desktop = desktop)
             // An APK read never enters the network retry or mirror-selection loop.
             if (plan.has("offlineSha256")) {
                 OfflineComponent.transfer(
                     plan.get("offlineSha256") as? String ?: error(uiText(R.string.setup_missing_sha)),
                     File(plan.getString("part")), plan.getLong("offset"), plan.getLong("size"),
-                    open = { context.assets.open(it) }, cancelled = { cancelled }, progress = progress,
+                    open = { context.assets.open(it) }, cancelled = cancelled, progress = progress,
                 )
                 break
             }
@@ -514,7 +513,7 @@ internal object ComponentManager {
                 if (verified && UpdateSources.fromFolder(
                         context, primary, File(plan.getString("part")), offset, total,
                         if (plan.isNull("partSize")) null else plan.getLong("partSize"),
-                        { cancelled }, progress,
+                        cancelled, progress,
                     )) break
                 val automatic = verified && UpdateSources.mode(context) == UpdateSources.AUTO
                 if (automatic && primary.size > 1) network = UpdateSources.network(context)
@@ -523,17 +522,17 @@ internal object ComponentManager {
                 mirrors = ComponentMirrors(ordered, automatic)
             }
             try {
-                transfer(context, id, plan, mirrors, verified, progress)
+                transfer(context, id, plan, mirrors, verified, cancelled, progress)
                 if (plan.getLong("volumeStart") + plan.getLong("volumeSize") == total) break
                 mirrors.nextVolume()
             } catch (failure: Exception) {
-                if (cancelled) throw DownloadCancelled()
+                if (cancelled()) throw DownloadCancelled()
                 val notice = mirrors.retry(failure) ?: continue
                 retrying(notice)
-                waitUnlessCancelled(notice.delayMs)
+                waitUnlessCancelled(notice.delayMs, cancelled)
             }
         }
-        if (cancelled) throw DownloadCancelled()
+        if (cancelled()) throw DownloadCancelled()
         installing()
         request(context, "install", id, desktop = desktop)
         mirrors?.let { UpdateSources.routes.remember(network, it.urls[it.index], downloaded = true) }
@@ -541,7 +540,7 @@ internal object ComponentManager {
 
     /** Fetch one volume. Rust derives the URL suffix and validates ranges relative to this volume. */
     private fun transfer(context: Context, id: String, plan: JSONObject, mirrors: ComponentMirrors, verified: Boolean,
-                         progress: (Long, Long) -> Unit) {
+                         cancelled: () -> Boolean, progress: (Long, Long) -> Unit) {
         val proxy = proxyOf(plan)
         val urls = mirrors.urls
         val volume = ComponentVolume(plan.getLong("volumeStart"), plan.getLong("volumeSize"),
@@ -550,7 +549,7 @@ internal object ComponentManager {
             ComponentDownload.reviewedOrigin(it, urls) || verified && (
                 DefaultSetupSource.allowsCdnRedirect(context, urls, it) || UpdateSources.allowsRedirect(context, urls, it))
         }) { target ->
-            if (cancelled) throw DownloadCancelled()
+            if (cancelled()) throw DownloadCancelled()
             val opened = if (proxy != null) target.openConnection(proxy) else target.openConnection()
             (opened as HttpURLConnection).apply {
                 connectTimeout = 15_000
@@ -569,7 +568,7 @@ internal object ComponentManager {
             DownloadRetry.networkRead { connection.inputStream }.use { input ->
                 val window = if (mirrors.monitorSpeed) DownloadRateWindow() else null
                 volume.receive(File(plan.getString("part")), decision, connection.contentLengthLong, input,
-                    { cancelled }, window, progress)
+                    cancelled, window, progress)
             }
         } finally {
             connection.disconnect()
@@ -582,12 +581,12 @@ internal object ComponentManager {
         return Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.getString("host"), proxy.getInt("port")))
     }
 
-    private fun waitUnlessCancelled(delayMs: Long) {
+    private fun waitUnlessCancelled(delayMs: Long, cancelled: () -> Boolean) {
         val until = SystemClock.uptimeMillis() + delayMs
         while (SystemClock.uptimeMillis() < until) {
-            if (cancelled) throw DownloadCancelled()
+            if (cancelled()) throw DownloadCancelled()
             Thread.sleep(100)
         }
-        if (cancelled) throw DownloadCancelled()
+        if (cancelled()) throw DownloadCancelled()
     }
 }

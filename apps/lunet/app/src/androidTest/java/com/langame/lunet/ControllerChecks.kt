@@ -110,6 +110,15 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
                 "A batched D-pad tap or trigger pull was lost: $events"
             }
             pad.releaseDevice(404)
+            events.clear()
+            val dpadRight = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT,
+                0, 0, 404, 0, 0, InputDevice.SOURCE_DPAD)
+            check(pad.dispatch(dpadRight))
+            joystick(404) { setAxisValue(MotionEvent.AXIS_HAT_X, 1f) }
+            check(pad.dispatch(KeyEvent.changeAction(dpadRight, KeyEvent.ACTION_UP)))
+            check(events == listOf("button:13:true"))
+            pad.releaseDevice(404)
+            check(events == listOf("button:13:true", "button:13:false"))
             val a = button("A")
             events.clear()
             one(a, MotionEvent.ACTION_DOWN)
@@ -203,6 +212,20 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
             val afterRelease = events.toList()
             one(stick, MotionEvent.ACTION_MOVE, 7, 0f); one(stick, MotionEvent.ACTION_UP, 7)
             check(events == afterRelease && events.last() == "axis:0:0") { "Stick ownership transferred after the first finger lifted" }
+
+            events.clear()
+            joystick(408) { setAxisValue(MotionEvent.AXIS_Y, .75f) }
+            one(stick, MotionEvent.ACTION_DOWN, x = stick.width.toFloat())
+            joystick(408) { setAxisValue(MotionEvent.AXIS_Y, .5f) }
+            check(events == listOf("axis:1:-24575", "axis:1:0", "axis:0:32767")) {
+                "A touch and a physical stick created a diagonal: $events"
+            }
+            one(stick, MotionEvent.ACTION_UP)
+            check(events.takeLast(2) == listOf("axis:0:0", "axis:1:-16383")) {
+                "Lifting the thumb did not restore the physical direction: $events"
+            }
+            pad.releaseDevice(408)
+            check(events.last() == "axis:1:0")
 
             physical(KeyEvent.KEYCODE_BUTTON_A, true)
             one(lt, MotionEvent.ACTION_DOWN)

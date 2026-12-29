@@ -278,12 +278,16 @@ internal object LunetDiagnostics {
         )
     }
 
-    /** Archives first when no session is live, then lists (newest first). */
-    fun listSessionLogs(context: Context, done: (Result<List<SessionLog>>) -> Unit) {
+    class SessionHistory(val logs: List<SessionLog>, val steam: SteamDownloadRecord?)
+
+    /** The Steam summary stays on this screen, outside the archived logs and export. */
+    fun sessionHistory(context: Context, done: (Result<SessionHistory>) -> Unit) {
         val application = context.applicationContext
         request(done) {
             maintainLocal(application)
-            DiagnosticSessionLogs.forApp(application).list()
+            val logs = DiagnosticSessionLogs.forApp(application).list()
+            val steam = GuestRuntimeFiles.defaultSteamDir(application)?.let(SteamDownloadRecord::read)
+            SessionHistory(logs, steam)
         }
     }
 

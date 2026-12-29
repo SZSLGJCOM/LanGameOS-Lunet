@@ -13,7 +13,7 @@
     <string name="update_installed">Manage components</string>
     <string name="update_installed_desc">Update, switch or pin versions</string>
     <string name="update_checking">Checking for updates</string>
-    <string name="update_checking_versions">Looking for new versions…</string>
+    <string name="update_view">View update</string>
     <string name="update_version_available">New version %1$s available</string>
     <string name="update_components_available">New component catalog available</string>
     <string name="update_current">No updates available</string>
@@ -22,16 +22,15 @@
     <string name="update_install">Install update</string>
     <string name="update_install_desc">%1$s · Confirm installation in Android</string>
     <string name="update_review">Review driver and component updates</string>
-    <string name="update_review_desc">With the new catalog, Lunet selects the files each game needs at launch</string>
     <string name="update_later">Later</string>
     <string name="update_back">Back to updates</string>
     <string name="update_components_check">Check component updates</string>
     <string name="update_verifying">Checking driver and component compatibility…</string>
     <string name="update_confirm_catalog">Update the component catalog?</string>
-    <string name="update_catalog_notice">Catalog verified. Games may need new components next time they launch. Use Manage components for manual updates or to restore the previous configuration.</string>
+    <string name="update_catalog_notice">Your next game may need to download new files. You can restore the previous setup in Manage components.</string>
     <string name="update_catalog_sources">Download addresses in this file</string>
     <string name="update_accept_catalog">Update catalog</string>
-    <string name="update_catalog_saved">Catalog updated. Lunet will install components as needed when you launch a game.</string>
+    <string name="update_catalog_saved">Component catalog updated</string>
     <string name="update_saving_catalog">Saving component catalog</string>
     <string name="update_checking_installed">Checking installed versions…</string>
     <string name="update_allow_install">Allow updates</string>

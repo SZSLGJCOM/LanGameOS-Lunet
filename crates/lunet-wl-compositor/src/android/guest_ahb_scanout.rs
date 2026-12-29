@@ -2,10 +2,10 @@
 //! The presenter owns the per-window import failure state. Host exports keep
 //! their full vendor handle and do not depend on single-plane imports.
 
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::c_void;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::allocator::Buffer as _;
@@ -13,6 +13,7 @@ use smithay::backend::allocator::Buffer as _;
 use super::ahb::{AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY, AHardwareBuffer, AhbFns, ImportPlane};
 use super::host_ahb_pool::{self, WindowTarget};
 use super::log as present_log;
+use super::surface_control::{self, ARect, SurfaceControl};
 use crate::adaptive_scanout::Sample;
 use crate::ahb_blit::RetainedAhb;
 use crate::host_export_server::SCANOUT_HANDOFF;
@@ -32,59 +33,9 @@ const DMA_BUF_SYNC_READ: u32 = 1 << 0;
 const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: libc::c_ulong = 0xC008_6202;
 
 #[repr(C)]
-struct ARect {
-    left: i32,
-    top: i32,
-    right: i32,
-    bottom: i32,
-}
-
-#[repr(C)]
 struct DmaBufExportSyncFile {
     flags: u32,
     fd: i32,
-}
-
-type CreateFromWindowFn = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
-type ReleaseScFn = unsafe extern "C" fn(*mut c_void);
-type TxCreateFn = unsafe extern "C" fn() -> *mut c_void;
-type TxVoidFn = unsafe extern "C" fn(*mut c_void);
-type ReparentFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
-type SetBufferFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, c_int);
-type SetZFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i32);
-type SetVisFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i8);
-type SetBufferTransparencyFn = unsafe extern "C" fn(*mut c_void, *mut c_void, i8);
-type SetFrameRateStrategyFn = unsafe extern "C" fn(*mut c_void, *mut c_void, f32, i8, i8);
-type SetFrameRateFn = unsafe extern "C" fn(*mut c_void, *mut c_void, f32, i8);
-type SetGeoFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *const ARect, *const ARect, i32);
-type SetOnCompleteFn = unsafe extern "C" fn(*mut c_void, *mut c_void, OnCompleteFn);
-type FenceFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
-type LatchTimeFn = unsafe extern "C" fn(*mut c_void) -> i64;
-type PresentFenceFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type OnCompleteFn = unsafe extern "C" fn(*mut c_void, *mut c_void);
-type WinDimFn = unsafe extern "C" fn(*mut c_void) -> i32;
-
-#[derive(Clone, Copy)]
-struct Api {
-    create_from_window: CreateFromWindowFn,
-    release_sc: ReleaseScFn,
-    tx_create: TxCreateFn,
-    tx_delete: TxVoidFn,
-    tx_apply: TxVoidFn,
-    set_buffer: SetBufferFn,
-    reparent: ReparentFn,
-    set_z: SetZFn,
-    set_vis: SetVisFn,
-    set_buffer_transparency: Option<SetBufferTransparencyFn>,
-    set_frame_rate_strategy: Option<SetFrameRateStrategyFn>,
-    set_frame_rate: Option<SetFrameRateFn>,
-    set_geo: SetGeoFn,
-    set_on_complete: SetOnCompleteFn,
-    prev_release: FenceFn,
-    latch_time: Option<LatchTimeFn>,
-    present_fence: Option<PresentFenceFn>,
-    win_width: Option<WinDimFn>,
-    win_height: Option<WinDimFn>,
 }
 
 enum PresentedKind {
@@ -136,11 +87,11 @@ impl Release {
 struct Layer {
     sc: *mut c_void,
     generation: u64,
-    api: Api,
+    api: &'static SurfaceControl,
 }
 
 impl Layer {
-    fn create(api: Api, window: *mut c_void) -> Result<Arc<Self>, String> {
+    fn create(api: &'static SurfaceControl, window: *mut c_void) -> Result<Arc<Self>, String> {
         let sc = unsafe { (api.create_from_window)(window, c"lunet-guest-scanout".as_ptr()) };
         if sc.is_null() {
             return Err("ASurfaceControl_createFromWindow failed".into());
@@ -164,7 +115,7 @@ unsafe impl Send for Layer {}
 unsafe impl Sync for Layer {}
 
 struct State {
-    api: Api,
+    api: &'static SurfaceControl,
     ahb_fns: AhbFns,
     layer: Arc<Layer>,
     target: WindowTarget,
@@ -254,71 +205,6 @@ pub(crate) fn push_composer_release(buffer_id: u32, fd: i32) {
         .push(release);
 }
 
-unsafe fn load_sym<T>(lib: *mut c_void, name: &str) -> Option<T> {
-    let c = CString::new(name).ok()?;
-    let p = unsafe { libc::dlsym(lib, c.as_ptr()) };
-    if p.is_null() {
-        None
-    } else {
-        Some(unsafe { std::mem::transmute_copy(&p) })
-    }
-}
-
-fn load_api() -> Result<Api, String> {
-    static API: OnceLock<Result<Api, String>> = OnceLock::new();
-    API.get_or_init(load_symbols).clone()
-}
-
-fn load_symbols() -> Result<Api, String> {
-    unsafe {
-        let c = CString::new("libandroid.so").unwrap();
-        let mut andr = libc::dlopen(c.as_ptr(), libc::RTLD_NOW | libc::RTLD_NOLOAD);
-        if andr.is_null() {
-            andr = libc::dlopen(c.as_ptr(), libc::RTLD_NOW);
-        }
-        if andr.is_null() {
-            return Err("dlopen(libandroid.so) failed".into());
-        }
-        let miss = |n: &str| format!("symbol {n} missing");
-        Ok(Api {
-            create_from_window: load_sym(andr, "ASurfaceControl_createFromWindow")
-                .ok_or_else(|| miss("ASurfaceControl_createFromWindow"))?,
-            release_sc: load_sym(andr, "ASurfaceControl_release")
-                .ok_or_else(|| miss("ASurfaceControl_release"))?,
-            tx_create: load_sym(andr, "ASurfaceTransaction_create")
-                .ok_or_else(|| miss("ASurfaceTransaction_create"))?,
-            tx_delete: load_sym(andr, "ASurfaceTransaction_delete")
-                .ok_or_else(|| miss("ASurfaceTransaction_delete"))?,
-            tx_apply: load_sym(andr, "ASurfaceTransaction_apply")
-                .ok_or_else(|| miss("ASurfaceTransaction_apply"))?,
-            set_buffer: load_sym(andr, "ASurfaceTransaction_setBuffer")
-                .ok_or_else(|| miss("ASurfaceTransaction_setBuffer"))?,
-            reparent: load_sym(andr, "ASurfaceTransaction_reparent")
-                .ok_or_else(|| miss("ASurfaceTransaction_reparent"))?,
-            set_z: load_sym(andr, "ASurfaceTransaction_setZOrder")
-                .ok_or_else(|| miss("ASurfaceTransaction_setZOrder"))?,
-            set_vis: load_sym(andr, "ASurfaceTransaction_setVisibility")
-                .ok_or_else(|| miss("ASurfaceTransaction_setVisibility"))?,
-            set_buffer_transparency: load_sym(andr, "ASurfaceTransaction_setBufferTransparency"),
-            set_frame_rate_strategy: load_sym(
-                andr,
-                "ASurfaceTransaction_setFrameRateWithChangeStrategy",
-            ),
-            set_frame_rate: load_sym(andr, "ASurfaceTransaction_setFrameRate"),
-            set_geo: load_sym(andr, "ASurfaceTransaction_setGeometry")
-                .ok_or_else(|| miss("ASurfaceTransaction_setGeometry"))?,
-            set_on_complete: load_sym(andr, "ASurfaceTransaction_setOnComplete")
-                .ok_or_else(|| miss("ASurfaceTransaction_setOnComplete"))?,
-            prev_release: load_sym(andr, "ASurfaceTransactionStats_getPreviousReleaseFenceFd")
-                .ok_or_else(|| miss("ASurfaceTransactionStats_getPreviousReleaseFenceFd"))?,
-            latch_time: load_sym(andr, "ASurfaceTransactionStats_getLatchTime"),
-            present_fence: load_sym(andr, "ASurfaceTransactionStats_getPresentFenceFd"),
-            win_width: load_sym(andr, "ANativeWindow_getWidth"),
-            win_height: load_sym(andr, "ANativeWindow_getHeight"),
-        })
-    }
-}
-
 fn surface_rect(rect: lunet_pc_runtime::compositor::DstRect) -> ARect {
     ARect {
         left: rect.x,
@@ -341,7 +227,7 @@ fn export_acquire_sync_file(dmabuf_fd: i32) -> Option<i32> {
     }
 }
 
-fn apply_scanout_frame_rate(api: Api, tx: *mut c_void, state: &mut State) {
+fn apply_scanout_frame_rate(api: &'static SurfaceControl, tx: *mut c_void, state: &mut State) {
     let target_hz = crate::framegen_policy::effective_output_fps_target(
         crate::host_export_server::fps_limit(),
         crate::session_effects::current_generation(),
@@ -447,7 +333,7 @@ fn scanout_state(
         return Err(ScanoutError::Retired);
     }
     if guard.is_none() {
-        let api = load_api().map_err(|e| {
+        let api = surface_control::load().map_err(|e| {
             present_log::warn(&format!("lunet-present: scanout API load failed: {e}"));
             ScanoutError::Failed(e)
         })?;
@@ -584,7 +470,7 @@ fn monotonic_time_ns() -> u64 {
     }
 }
 
-fn observe_present_time_ns(api: Api, stats: *mut c_void) -> u64 {
+fn observe_present_time_ns(api: &'static SurfaceControl, stats: *mut c_void) -> u64 {
     if !stats.is_null() {
         if let Some(get_pf) = api.present_fence {
             let pf = unsafe { get_pf(stats) };
@@ -606,7 +492,7 @@ fn observe_present_time_ns(api: Api, stats: *mut c_void) -> u64 {
     monotonic_time_ns()
 }
 
-fn detach_buffer(api: Api, tx: *mut c_void, sc: *mut c_void) {
+fn detach_buffer(api: &'static SurfaceControl, tx: *mut c_void, sc: *mut c_void) {
     // Removing the layer releases its previous buffer on completion. The NDK
     // requires a non-null AHardwareBuffer for setBuffer.
     unsafe { (api.reparent)(tx, sc, std::ptr::null_mut()) };
@@ -710,13 +596,17 @@ pub(super) unsafe fn present_owned_ahb(
 
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let state = scanout_state(&mut guard, target, sample).map_err(unsent)?;
-    let kind = sample.map(PresentedKind::Adaptive).or(match owner {
-        SlotOwner::Host { is_synth: true, .. } => Some(PresentedKind::HostSynth),
-        SlotOwner::Host {
-            is_synth: false, ..
-        } => Some(PresentedKind::HostReal),
+    let kind = match (sample, &owner) {
+        (Some(sample), _) => Some(PresentedKind::Adaptive(sample)),
+        (_, SlotOwner::Host { is_synth: true, .. }) => Some(PresentedKind::HostSynth),
+        (_, SlotOwner::Host { .. }) => Some(PresentedKind::HostReal),
+        // The frame-generation worker can send the original image directly
+        // to SurfaceFlinger. It still contributes to the measured real rate.
+        (_, SlotOwner::Guest(_)) if super::framegen::is_routing_active() => {
+            Some(PresentedKind::HostReal)
+        }
         _ => None,
-    });
+    };
     let buffer = unsafe { state.ahb_fns.retain(ahb) };
     submit_buffer(
         state,

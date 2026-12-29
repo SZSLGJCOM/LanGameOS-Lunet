@@ -151,7 +151,7 @@ internal fun verifyGameDisplay(test: Instrumentation): String {
 
 private fun checkDriverSelection(test: Instrumentation, activity: Activity) {
     val status = JSONObject("""{"slots":[{"slot":"vulkanDriver","active":"current","candidates":[
-        {"id":"current","installed":true},{"id":"other","installed":false}]}]}""")
+        {"id":"current","version":"26.3","installed":true},{"id":"other","version":"27.0","installed":false}]}]}""")
     val current = JSONObject("""{"components":{"vulkanDriver":"removed","dxvk":"pinned"},"env":{"A":"custom"}}""")
     val config = JSONObject("""{"dxvk":false,"env":{"A":"default","B":"suggested"}}""")
     keepGameOverrides(config, current)
@@ -163,14 +163,14 @@ private fun checkDriverSelection(test: Instrumentation, activity: Activity) {
         sheet.show()
     }
     test.awaitUi("The removed pin is visible") {
-        focusedWindowViews().any { it.contentDescription == "Vulkan 驱动，removed（不可用）" }
+        focusedWindowViews().any { it.contentDescription == "Vulkan 驱动，已指定的版本不可用" }
     }
     clickLunetDialog(test, "Vulkan 驱动")
     test.awaitUi("Only installed drivers can be selected") {
         focusedWindowViews().filter { it.isClickable }.mapNotNull { it.contentDescription?.toString() }
-            .filterNot { it == HomeUiText.close } == listOf("跟随组件库 · current", "current")
+            .filterNot { it == HomeUiText.close } == listOf("跟随组件库 · 26.3", "26.3")
     }
-    clickLunetDialog(test, "跟随组件库 · current")
+    clickLunetDialog(test, "跟随组件库 · 26.3")
     val pins = config.getJSONObject("components")
     check(!pins.has("vulkanDriver") && pins.getString("dxvk") == "pinned")
 }

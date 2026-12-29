@@ -48,12 +48,8 @@ pub const SHM_DIR_NAME: &str = "shm";
 pub const PROOT_COMPAT_FLAGS: [&str; 2] = ["--link2symlink", "--sysvipc"];
 const GUEST_HOME: &str = "/root";
 const GUEST_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-/// Default glibc tunables for Linux guests under PRoot on Android:
-/// - `glibc.pthread.rseq=0`: skips per-thread `rseq(2)` registration (denied/ENOSYS on Android).
-/// - `glibc.malloc.top_pad=16777216`: keeps 16 MiB top pad to slash `brk(2)` (`FILTER_SYSEXIT`
-///   double-ptrace trap in PRoot) churn during Steam/CEF, FEX and Wine allocations.
-///
-/// Overridable via `ProotSpec::extra_env`.
+/// PRoot traps both sides of `brk(2)`. Trade heap space for fewer ptrace stops
+/// there, and leave native guests free to return unused pages to the kernel.
 pub const DEFAULT_GLIBC_TUNABLES: &str = "glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216";
 
 /// Env keys owned by this launcher in addition to [`RESERVED_ENV`].
@@ -165,7 +161,6 @@ fn configure_guest_env(
     env.insert("WAYLAND_DISPLAY".into(), spec.wayland_display.clone());
     env.insert("HOME".into(), GUEST_HOME.into());
     env.insert("PATH".into(), GUEST_PATH.into());
-    env.insert("GLIBC_TUNABLES".into(), DEFAULT_GLIBC_TUNABLES.into());
     let rootfs = guest_locale::HostRootfs::new(&spec.paths.guest_root);
     env.extend(guest_locale::guest_env(device, &rootfs));
 
@@ -256,6 +251,7 @@ fn build_proot(
         join(&spec.paths.native_lib_dir, &spec.loader_name),
     );
     env.insert("PROOT_TMP_DIR".into(), spec.tmp_dir.clone());
+    env.insert("GLIBC_TUNABLES".into(), DEFAULT_GLIBC_TUNABLES.into());
     // Opt into Lunet PRoot's seccomp fast-IPC & fstat bypass (Wayland/X11/Mojo/wineserver/
     // host-export socket I/O and link2symlink fstat skip ptrace traps). Overridable via extra_env.
     env.insert("PROOT_LUNET_FAST_IPC".into(), "1".into());

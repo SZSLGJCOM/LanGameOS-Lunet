@@ -2,20 +2,19 @@
 <resources>
     <string name="setup_wine_ready">已就绪：%1$s</string>
     <string name="setup_wine_missing">还缺 %1$s，需要下载 %2$s。</string>
-    <string name="setup_wine_blocked">暂时装不上：%1$s</string>
+    <string name="setup_wine_blocked">暂时无法安装。%1$s</string>
     <string name="setup_wine_separator">；</string>
     <string name="setup_wine_title">Windows 兼容层</string>
-    <string name="setup_wine_about">Windows 游戏通过 Wine 运行，还需要 DXVK（把 D3D9–11 画面转成 Vulkan）和 x86 转译（FEX）。没有手动选择版本时，Lunet 会自动使用已安装的最合适版本。</string>
+    <string name="setup_wine_about">在手机上运行 Windows 游戏时，Lunet 会自动匹配组件。已手动指定的版本会保留。</string>
     <string name="setup_wine_steam">装好后，进入 Steam 会话时会自动加上「Lunet Wine」兼容工具。在 Steam 里打开某款 Windows 游戏的「属性 → 兼容性」选择它即可；Lunet 不会改动 Steam 自己的设置。</string>
-    <string name="setup_wine_no_catalog">还没有配置组件目录，暂时无法安装。</string>
-    <string name="setup_wine_unsupported">这台设备不支持在本机运行 Linux 会话，用不到 Windows 兼容层。</string>
-    <string name="setup_wine_no_source">没有配置下载源</string>
+    <string name="setup_wine_no_catalog">请先在「更新中心」准备运行环境。</string>
+    <string name="setup_wine_unsupported">这台设备暂不支持本地运行 Windows 游戏，可用电脑串流。</string>
+    <string name="setup_wine_no_source">暂时无法下载，请检查更新</string>
     <string name="setup_wine_no_candidate">没有适合这台设备的版本</string>
     <string name="setup_wine_failed_reason">无法安装（%1$s）</string>
     <string name="setup_wine_checking">正在检查已装的组件…</string>
     <string name="setup_wine_check_failed">没有读到组件状态：%1$s</string>
     <string name="setup_wine_status">当前状态</string>
-    <string name="setup_wine_ready_desc">兼容层已就绪</string>
     <string name="setup_wine_install_missing">安装缺少的部分</string>
     <string name="setup_wine_download_size">共需下载 %1$s；会话运行时不可用</string>
     <string name="setup_wine_versions">查看全部组件和版本</string>

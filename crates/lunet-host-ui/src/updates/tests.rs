@@ -161,7 +161,7 @@ fn fresh_valid_mirror_wins_with_manual_fallback_custom_and_offline_check() {
         })
     })
     .unwrap();
-    assert_eq!(pending.source, "b.example");
+    assert_eq!(pending.urls[0], "https://b.example/app.zip");
     let pending = check_sources(
         &cfg,
         &selection("https://mirror.example/test/stable.json"),
