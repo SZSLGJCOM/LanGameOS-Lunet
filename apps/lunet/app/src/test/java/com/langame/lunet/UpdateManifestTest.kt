@@ -18,6 +18,21 @@ class UpdateManifestTest {
         assertEquals(listOf(global), UpdateSources.prioritize(listOf(global), -1, "CN"))
     }
 
+    @Test fun feedAliasesShareDownloadRoutesButNeverGrantTrustOrCountAsAnotherMirror() {
+        val global = "https://github.com/org/project/releases/download/v0.0.2"
+        val local = "https://gitcode.com/org/project/releases/download/v0.0.2"
+        val globalFeed = "https://raw.githubusercontent.com/org/project/master/updates/app.json"
+        val localFeed = "https://api.gitcode.com/api/v5/repos/org/project/raw/updates/app.json"
+        val hosts = setOf("github.com", "gitcode.com", "raw.githubusercontent.com", "api.gitcode.com")
+        assertTrue(UpdateProtocol.validMirrors(listOf(global, local), hosts))
+        assertFalse(UpdateProtocol.validMirrors(listOf(global, globalFeed), hosts))
+        assertFalse(UpdateProtocol.validMirrors(listOf(localFeed, local), hosts))
+        assertFalse(UpdateProtocol.validMirrors(listOf(global, localFeed), hosts - "api.gitcode.com"))
+        val feeds = listOf(globalFeed, localFeed)
+        assertEquals(feeds.reversed(), UpdateSources.prioritize(feeds, -1, "CN"))
+        assertEquals(feeds, UpdateSources.prioritize(feeds, 0, "CN"))
+    }
+
     @Test fun changingOnlyAReleaseTagPreservesBothOrigins() {
         fun setup(tag: String, extra: String = ""): String {
             val config = """{"sources":{"lunet":"https://a.example.org/repo/$tag"},"mirrors":{"lunet":["https://b.example.org/repo/$tag"]}$extra}"""

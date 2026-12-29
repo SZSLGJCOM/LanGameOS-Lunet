@@ -237,10 +237,6 @@ pub(crate) enum LinuxGuestProgram {
         game: Option<String>,
         #[serde(default)]
         action: Option<SteamClientAction>,
-        /// First confirmed official download, in place of the run URI. The same client
-        /// keeps this game's pins while Lunet waits for the other dependencies.
-        #[serde(default, rename = "protonInstall")]
-        proton_install: Option<String>,
     },
     /// An installed Steam game started directly under the pinned Wine, without the Steam
     /// client: the session resolves the game's install directory and executable from the
@@ -311,7 +307,6 @@ impl LinuxGuestProgram {
     /// Only the typed client request can supply the launcher's positional argument.
     pub(crate) fn steam_client_args(&self, components_game: Option<&str>) -> Vec<String> {
         match self {
-            Self::Steam { proton_install: Some(id), .. } => vec![format!("steam://install/{id}")],
             Self::Steam { action: Some(SteamClientAction::Install { app_id }), .. } => {
                 vec![format!("steam://install/{app_id}")]
             }
@@ -384,15 +379,6 @@ impl LinuxGuestLaunchSpec {
                     Some(_) => Err("Linux guest program must be an absolute guest path".to_owned()),
                     None => Err("Linux guest program is empty".to_owned()),
                 }
-            }
-            LinuxGuestProgram::Steam { proton_install: Some(id), game, action, .. }
-                if !matches!(id.as_str(), "4628740" | "4185400") || action.is_some()
-                    || !game.as_deref().is_some_and(|v| v.parse::<NonZeroU32>()
-                        .is_ok_and(|n| n.to_string() == v))
-                    || self.components.as_ref().and_then(|c| c.game.as_ref())
-                        .is_some_and(|component| Some(component) != game.as_ref()) =>
-            {
-                Err("Invalid Steam Proton setup request".to_owned())
             }
             LinuxGuestProgram::Steam { action: Some(_), game, .. }
                 if game.is_some() || self.components.as_ref().is_some_and(|c| c.game.is_some()) =>

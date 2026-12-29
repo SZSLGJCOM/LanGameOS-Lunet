@@ -69,48 +69,50 @@ fn recommendations_and_manual_rollback_are_per_game() {
 
 #[test]
 fn runtime_setup_preserves_the_original_selection_and_respects_later_edits() {
-    let (_dir, _, paths) = fixture();
-    let original = fs::read(&paths.config).unwrap();
-    let game = 987654;
-    assert_eq!(
-        change(&paths, game, Tool::Overlay, "setup", &|| false).unwrap()["setup"],
-        true
-    );
-    assert_eq!(selection(&paths, game, Tool::Overlay).unwrap(), "setup");
-    assert_eq!(
-        mapping::game_mappings(&paths, game, [VALVE_TOOL]).unwrap()[0],
-        GameMapping::Managed
-    );
-    assert_eq!(
-        change(&paths, game, Tool::Overlay, "auto", &|| false).unwrap()["selected"],
-        true
-    );
-    assert_eq!(selection(&paths, game, Tool::Overlay).unwrap(), "managed");
-    change(&paths, game, Tool::Overlay, "restore", &|| false).unwrap();
-    assert_eq!(fs::read(&paths.config).unwrap(), original);
+    for tool in [Tool::Overlay, Tool::Mobile] {
+        let (_dir, _, paths) = fixture();
+        let original = fs::read(&paths.config).unwrap();
+        let game = 987654;
+        assert_eq!(
+            change(&paths, game, tool, "setup", &|| false).unwrap()["setup"],
+            true
+        );
+        assert_eq!(selection(&paths, game, tool).unwrap(), "setup");
+        assert_eq!(
+            mapping::game_mappings(&paths, game, [VALVE_TOOL]).unwrap()[0],
+            GameMapping::Managed
+        );
+        assert_eq!(
+            change(&paths, game, tool, "auto", &|| false).unwrap()["selected"],
+            true
+        );
+        assert_eq!(selection(&paths, game, tool).unwrap(), "managed");
+        change(&paths, game, tool, "restore", &|| false).unwrap();
+        assert_eq!(fs::read(&paths.config).unwrap(), original);
 
-    change(&paths, game, Tool::Overlay, "setup", &|| false).unwrap();
-    let edited = fs::read_to_string(&paths.config)
-        .unwrap()
-        .replace(VALVE_TOOL, "user-tool");
-    fs::write(&paths.config, &edited).unwrap();
-    assert_eq!(selection(&paths, game, Tool::Overlay).unwrap(), "changed");
-    assert_eq!(
-        change(&paths, game, Tool::Overlay, "auto", &|| false).unwrap()["selected"],
-        false
-    );
-    change(&paths, game, Tool::Overlay, "restore", &|| false).unwrap();
-    assert_eq!(fs::read_to_string(&paths.config).unwrap(), edited);
+        change(&paths, game, tool, "setup", &|| false).unwrap();
+        let edited = fs::read_to_string(&paths.config)
+            .unwrap()
+            .replace(VALVE_TOOL, "user-tool");
+        fs::write(&paths.config, &edited).unwrap();
+        assert_eq!(selection(&paths, game, tool).unwrap(), "changed");
+        assert_eq!(
+            change(&paths, game, tool, "auto", &|| false).unwrap()["selected"],
+            false
+        );
+        change(&paths, game, tool, "restore", &|| false).unwrap();
+        assert_eq!(fs::read_to_string(&paths.config).unwrap(), edited);
+    }
 }
 
 #[test]
-fn runtime_setup_depends_on_the_tool_and_missing_components() {
+fn only_missing_dependencies_for_an_eligible_game_trigger_setup() {
     let runtime = payload::RUNTIME;
     let proton = 4628740;
     for state in ["missing", "managed", "selected"] {
         assert!(needs_valve_setup(state, &[proton, runtime]));
         assert!(needs_valve_setup(state, &[runtime]));
-        assert!(!needs_valve_setup(state, &[proton]));
+        assert!(needs_valve_setup(state, &[proton]));
         assert!(!needs_valve_setup(state, &[]));
     }
     assert!(needs_valve_setup("setup", &[proton]));
@@ -179,6 +181,8 @@ fn an_untrusted_cache_or_steam_tree_cannot_replace_a_guest_driver() {
     assert!(tool_overlay(dir.path(), &steam).is_none());
     let other = dir.path().join("external");
     assert!(tool_overlay(dir.path(), &other).is_none());
+    assert!(mobile_bridge(dir.path(), &other).is_none());
+    assert!(mobile_bridge(dir.path(), &steam).is_none());
     assert!(!steam.join("compatibilitytools.d").exists());
 }
 
@@ -226,7 +230,7 @@ fn mobile_needs_only_the_steam_bridge_and_preserves_the_players_choice() {
     assert_eq!(route["mapping"], "missing");
     assert_eq!(route["missing"], json!([4628740]));
     assert_eq!(route["installed"], false);
-    assert_eq!(route["setup"], false);
+    assert_eq!(route["setup"], true);
     assert!(call("mobile-auto").is_err());
     assert!(call("mobile-setup").is_err());
     assert!(call("mobile-install").is_err());
@@ -300,13 +304,26 @@ fn install_mobile_component_and_reject_a_modified_dll() {
     fs::create_dir_all(&guest).unwrap();
     let archive = std::env::var_os("LUNET_PROTON_MOBILE_ARCHIVE").expect("path to the .tar.zst");
     fs::copy(archive, guest.join(format!("{}.tar.zst", mobile::TOOL))).unwrap();
-    let call = |op| handle(&store, steam.to_str().unwrap(), Some("42"), op, || Ok(None), || GpuTier::Other);
+    let call = |op| {
+        handle(
+            &store,
+            steam.to_str().unwrap(),
+            Some("42"),
+            op,
+            || Ok(None),
+            || GpuTier::Other,
+        )
+    };
     assert_eq!(call("mobile-install").unwrap()["installed"], true);
     assert!(!store.root().join("trees").join(mobile::TOOL).exists());
     assert_eq!(call("mobile-route").unwrap()["installed"], true);
-    assert_eq!(call("mobile-auto").unwrap()["selected"], true);
+    assert_eq!(call("mobile-route").unwrap()["setup"], true);
+    assert!(call("mobile-auto").is_err());
+    assert_eq!(call("mobile-setup").unwrap()["selected"], true);
+    assert_eq!(selection(&paths, 42, Tool::Mobile).unwrap(), "setup");
+    assert_eq!(call("mobile-enable").unwrap()["selected"], true);
     assert_eq!(launch_tool(dir.path(), &steam, 42), Some(mobile::TOOL));
-    assert_eq!(call("dependencies").unwrap()["missing"], json!([4628740]));
+    assert_eq!(call("mobile-route").unwrap()["missing"], json!([4628740]));
     assert_eq!(call("restore").unwrap()["restored"], true);
     assert_eq!(fs::read(&paths.config).unwrap(), original);
     let root = steam.join("compatibilitytools.d").join(mobile::TOOL);

@@ -202,4 +202,37 @@ class LinuxPadOutputTest {
         pad.motion(0, emptyMap())
         assertEquals(listOf("trigger 0.0", "aim false"), events.takeLast(2))
     }
+
+    @Test fun analogTriggerNeverJumpsToFullPressureOnDuplicateKeyEvents() {
+        assertTrue(pad.physicalKey(lt, lt, true, 3, hasTriggerAxis = true))
+        assertTrue(events.isEmpty())
+        pad.motion(3, emptyMap(), lt = .4f)
+        pad.motion(3, emptyMap(), lt = .7f)
+        assertTrue(pad.physicalKey(lt, lt, false, 3))
+        pad.physicalKey(lt, lt, true, 3)
+        pad.motion(3, emptyMap())
+        pad.physicalKey(lt, lt, false, 3)
+        assertEquals(listOf("trigger 0.4", "trigger 0.7", "trigger 0.0"), events.filter { it.startsWith("trigger") })
+        assertEquals("aim false", events.last())
+    }
+
+    @Test fun digitalOnlyTriggerAndAnalogPadAreIndependentAcrossHotplug() {
+        val rt = KeyEvent.KEYCODE_BUTTON_R2
+        pad.motion(3, emptyMap(), rt = .5f)
+        pad.physicalKey(rt, rt, true, 7)
+        pad.motion(7, emptyMap())
+        pad.motion(3, emptyMap(), rt = .3f)
+        pad.releaseDevice(7, emptyMap())
+        pad.releaseDevice(3, emptyMap())
+        pad.physicalKey(rt, rt, true, 3)
+        pad.physicalKey(rt, rt, false, 3)
+        assertEquals(listOf("trigger 0.5", "trigger 1.0", "trigger 0.3", "trigger 0.0",
+            "trigger 1.0", "trigger 0.0"), events)
+    }
+
+    @Test fun triggerRemapOwnsItsAcceptedKeyUntilRelease() {
+        assertTrue(pad.physicalKey(lt, a, true, 3, hasTriggerAxis = true))
+        assertTrue(pad.physicalKey(lt, lt, false, 3))
+        assertEquals(listOf("key $a true", "key $a false"), events)
+    }
 }

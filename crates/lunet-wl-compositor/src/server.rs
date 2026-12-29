@@ -17,6 +17,7 @@ use crate::guest_output::{
     guest_output_from_env, map_host_to_guest, parse_render_scale, scaled_size, GUEST_RENDER_SCALE_ENV,
     PointerMotion,
 };
+use crate::shm_damage::ShmTransparency;
 
 use smithay::delegate_compositor;
 use smithay::delegate_dmabuf;
@@ -50,7 +51,7 @@ use smithay::utils::{SERIAL_COUNTER, Serial};
 use smithay::wayland::buffer::BufferHandler;
 use smithay::wayland::compositor::{
     CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes, TraversalAction,
-    get_children, get_parent, with_states, with_surface_tree_downward,
+    get_children, get_parent, is_sync_subsurface, with_states, with_surface_tree_downward,
 };
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
@@ -992,28 +993,32 @@ impl LunetCompositor {
             if get_dmabuf(buffer).is_ok() {
                 return false;
             }
-            with_buffer_contents(buffer, |ptr, len, data| {
-                if data.format != wl_shm::Format::Argb8888 {
-                    return false;
-                }
-                let (Ok(w), Ok(h), Ok(stride), Ok(offset)) = (
-                    usize::try_from(data.width),
-                    usize::try_from(data.height),
-                    usize::try_from(data.stride),
-                    usize::try_from(data.offset),
-                ) else {
-                    return false;
-                };
-                if offset > len {
-                    return false;
-                }
-                // SAFETY: smithay maps the client's shm pool for the duration of this closure
-                // and `offset <= len`.
-                let pool = unsafe { std::slice::from_raw_parts(ptr, len) };
-                crate::shm_damage::argb8888_is_all_transparent(&pool[offset..], w, h, stride)
-            })
-            .unwrap_or(false)
+            let alpha = states.data_map.get_or_insert(ShmTransparency::default);
+            alpha.get_or_scan(|| Self::scan_shm_alpha(buffer))
         })
+    }
+
+    fn scan_shm_alpha(buffer: &WlBuffer) -> bool {
+        with_buffer_contents(buffer, |ptr, len, data| {
+            if data.format != wl_shm::Format::Argb8888 {
+                return false;
+            }
+            let (Ok(w), Ok(h), Ok(stride), Ok(offset)) = (
+                usize::try_from(data.width),
+                usize::try_from(data.height),
+                usize::try_from(data.stride),
+                usize::try_from(data.offset),
+            ) else {
+                return false;
+            };
+            if offset > len {
+                return false;
+            }
+            // SAFETY: Smithay keeps the client's pool mapped during this call and `offset <= len`.
+            let pool = unsafe { std::slice::from_raw_parts(ptr, len) };
+            crate::shm_damage::argb8888_is_all_transparent(&pool[offset..], w, h, stride)
+        })
+        .unwrap_or(false)
     }
 
     fn has_visible_primary_buffer(root: &WlSurface) -> bool {
@@ -1106,6 +1111,29 @@ impl LunetCompositor {
     /// [`Pacer`] with the tree's frame callbacks, which complete once the frame was presented;
     /// other trees (and every tree while no presenter is attached) complete them right away.
     fn consume_commit(&mut self, surface: &WlSurface) {
+        // Smithay applies a synchronized child's buffer with its parent. Keep its
+        // callbacks with that same frame instead of examining the previous image.
+        if is_sync_subsurface(surface) {
+            return;
+        }
+        let mut callbacks = Vec::new();
+        with_surface_tree_downward(
+            surface,
+            (),
+            |_, _, _| TraversalAction::DoChildren(()),
+            |_, states, _| {
+                let mut attrs = states.cached_state.get::<SurfaceAttributes>();
+                let attrs = attrs.current();
+                // Smithay consumes attachments below, even when no damage was sent.
+                if (attrs.buffer.is_some() || !attrs.damage.is_empty())
+                    && let Some(alpha) = states.data_map.get::<ShmTransparency>()
+                {
+                    alpha.invalidate();
+                }
+                callbacks.extend(std::mem::take(&mut attrs.frame_callbacks));
+            },
+            |_, _, _| true,
+        );
         on_commit_buffer_handler::<Self>(surface);
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
@@ -1131,22 +1159,6 @@ impl LunetCompositor {
                 self.sync_pointer_focus_if_unset(serial);
             }
         }
-        let mut callbacks = Vec::new();
-        with_surface_tree_downward(
-            surface,
-            (),
-            |_, _, _| TraversalAction::DoChildren(()),
-            |_, states, _| {
-                callbacks.extend(std::mem::take(
-                    &mut states
-                        .cached_state
-                        .get::<SurfaceAttributes>()
-                        .current()
-                        .frame_callbacks,
-                ));
-            },
-            |_, _, _| true,
-        );
         if crate::host_export_server::socket_session_active() {
             // A fullscreen game owns `lunet-guest-scanout` (Z = 1_000_000) directly above the
             // parent SurfaceView. Skip copying/uploading occluded background Xwayland/Steam SHM
@@ -2278,6 +2290,24 @@ mod tests {
             self.client.roundtrip(&mut self.server)
         }
 
+        fn configured_toplevel(&mut self, compositor: u32, wm_base: u32) -> u32 {
+            let root = self.client.new_id();
+            self.client.send(&request(compositor, 0, &[root]));
+            let xdg_surface = self.client.new_id();
+            self.client.send(&request(wm_base, 2, &[xdg_surface, root]));
+            let toplevel = self.client.new_id();
+            self.client.send(&request(xdg_surface, 1, &[toplevel]));
+            self.client.send(&request(root, 6, &[]));
+            let serial = self
+                .roundtrip()
+                .iter()
+                .find(|e| e.0 == xdg_surface && e.1 == 0)
+                .map(|e| u32_at(&e.2, 0))
+                .expect("xdg_surface.configure");
+            self.client.send(&request(xdg_surface, 4, &[serial]));
+            root
+        }
+
         /// Keep driving the protocol while the presenter completes work asynchronously.
         pub(super) fn dispatch_until(&mut self, ready: impl Fn(&[Event]) -> bool) -> Vec<Event> {
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2354,20 +2384,7 @@ mod tests {
         let child_buffer = h.client.new_id();
         h.client.send(&request(pool, 0, &[child_buffer, 64, 2, 1, 8, 1]));
 
-        let root = h.client.new_id();
-        h.client.send(&request(compositor, 0, &[root]));
-        let xdg_surface = h.client.new_id();
-        h.client.send(&request(wm_base, 2, &[xdg_surface, root]));
-        let toplevel = h.client.new_id();
-        h.client.send(&request(xdg_surface, 1, &[toplevel]));
-        h.client.send(&request(root, 6, &[]));
-        let events = h.roundtrip();
-        let serial = events
-            .iter()
-            .find(|e| e.0 == xdg_surface && e.1 == 0)
-            .map(|e| u32_at(&e.2, 0))
-            .expect("initial xdg_surface.configure");
-        h.client.send(&request(xdg_surface, 4, &[serial]));
+        let root = h.configured_toplevel(compositor, wm_base);
 
         // Root alone: its own buffer is presented.
         h.client.send(&request(root, 1, &[root_buffer, 0, 0]));
@@ -2405,6 +2422,56 @@ mod tests {
         assert_eq!(h.server.state().pointer_logical_size(), display);
         h.roundtrip();
         assert!(presented.recv_timeout(Duration::from_millis(50)).is_err(), "frame presented twice");
+    }
+
+    #[test]
+    fn synchronized_child_visibility_changes_only_with_the_parent_commit() {
+        use super::LunetCompositor;
+
+        let mut h = Harness::new("sync-child-alpha");
+        let compositor = h.bind("wl_compositor", 4);
+        let subcompositor = h.bind("wl_subcompositor", 1);
+        let shm = h.bind("wl_shm", 1);
+        let wm_base = h.bind("xdg_wm_base", 2);
+        let root = h.configured_toplevel(compositor, wm_base);
+        let window = h.server.state().toplevels()[0].wl_surface().clone();
+        let child = h.client.new_id();
+        let subsurface = h.client.new_id();
+        h.client.send(&request(compositor, 0, &[child]));
+        h.client.send(&request(subcompositor, 1, &[subsurface, child, root]));
+
+        // Two ARGB8888 images differing only in the final pixel's alpha.
+        let bytes: u32 = 320 * 200 * 4;
+        let fd = rustix::fs::memfd_create("lunet-alpha", rustix::fs::MemfdFlags::CLOEXEC).unwrap();
+        rustix::fs::ftruncate(&fd, u64::from(2 * bytes)).unwrap();
+        assert_eq!(rustix::io::pwrite(&fd, &[255], u64::from(2 * bytes - 1)).unwrap(), 1);
+        let pool = h.client.new_id();
+        let clear = h.client.new_id();
+        let drawn = h.client.new_id();
+        h.client.send_with_fd(&request(shm, 0, &[pool, 2 * bytes]), &fd);
+        h.client.send(&request(pool, 0, &[clear, 0, 320, 200, 320 * 4, 0]));
+        h.client.send(&request(pool, 0, &[drawn, bytes, 320, 200, 320 * 4, 0]));
+
+        let mut previous = false;
+        for (buffer, visible) in [(clear, false), (drawn, true), (clear, false)] {
+            let callback = h.client.new_id();
+            h.client.send(&request(child, 1, &[buffer, 0, 0]));
+            h.client.send(&request(child, 3, &[callback]));
+            h.client.send(&request(child, 6, &[]));
+            assert!(!has(&h.roundtrip(), callback, 0));
+            assert_eq!(LunetCompositor::has_visible_primary_buffer(&window), previous);
+
+            // An attachment without damage must also replace the cached alpha result.
+            h.client.send(&request(root, 6, &[]));
+            assert!(has(&h.roundtrip(), callback, 0));
+            let active = LunetCompositor::presentable_surface(&window);
+            super::with_states(&active, |states| {
+                let alpha = states.data_map.get::<super::ShmTransparency>().unwrap();
+                assert_eq!(alpha.get_or_scan(|| panic!("alpha was not cached")), !visible);
+            });
+            assert_eq!(LunetCompositor::has_visible_primary_buffer(&window), visible);
+            previous = visible;
+        }
     }
 
     /// `wl_output` advertises the default mode on bind and the Android window size after
@@ -2768,26 +2835,8 @@ mod tests {
         let buf_large2 = h.client.new_id();
         h.client.send(&request(pool, 0, &[buf_large2, off_large2, 400, 240, 400 * 4, 1]));
 
-        let create_toplevel = |h: &mut Harness| -> (u32, u32) {
-            let root = h.client.new_id();
-            h.client.send(&request(compositor, 0, &[root]));
-            let xdg_surface = h.client.new_id();
-            h.client.send(&request(wm_base, 2, &[xdg_surface, root]));
-            let toplevel = h.client.new_id();
-            h.client.send(&request(xdg_surface, 1, &[toplevel]));
-            h.client.send(&request(root, 6, &[]));
-            let events = h.roundtrip();
-            let serial = events
-                .iter()
-                .find(|e| e.0 == xdg_surface && e.1 == 0)
-                .map(|e| u32_at(&e.2, 0))
-                .expect("xdg_surface.configure");
-            h.client.send(&request(xdg_surface, 4, &[serial]));
-            (root, xdg_surface)
-        };
-
         // Toplevel 1: 320x200 primary buffer receives keyboard focus.
-        let (root1, _) = create_toplevel(&mut h);
+        let root1 = h.configured_toplevel(compositor, wm_base);
         h.client.send(&request(root1, 1, &[buf_large1, 0, 0]));
         h.client.send(&request(root1, 6, &[]));
         h.roundtrip();
@@ -2796,7 +2845,7 @@ mod tests {
         assert_eq!(focus.as_ref(), Some(h.server.state().toplevels()[0].wl_surface()));
 
         // Toplevel 2: uncommitted toplevel must not steal focus from toplevel 1.
-        let (root2, _) = create_toplevel(&mut h);
+        let root2 = h.configured_toplevel(compositor, wm_base);
         assert_eq!(h.server.state().toplevels().len(), 2);
         let focus = h.server.state().seat().get_keyboard().unwrap().current_focus();
         assert_eq!(focus.as_ref(), Some(h.server.state().toplevels()[0].wl_surface()));
@@ -2809,7 +2858,7 @@ mod tests {
         assert_eq!(focus.as_ref(), Some(h.server.state().toplevels()[0].wl_surface()));
 
         // Toplevel 3 with a 400x240 buffer becomes the actively committing primary toplevel.
-        let (root3, _) = create_toplevel(&mut h);
+        let root3 = h.configured_toplevel(compositor, wm_base);
         h.client.send(&request(root3, 1, &[buf_large2, 0, 0]));
         h.client.send(&request(root3, 6, &[]));
         h.roundtrip();

@@ -5,11 +5,7 @@ import android.os.Build
 import java.io.File
 import java.util.Locale
 
-/**
- * Observations documented in docs/lunet-pc-runtime.md. The launch table, Steam's own
- * selection and the player's controller profile remain authoritative. Never import observations
- * as player-confirmed settings or use them to enable a tool.
- */
+/** Device observations are for display only. They never override launch or controller settings. */
 internal object BundledSteamCompatibility {
     const val ASSET = "compatibility/steam-v1.json"
     @Volatile private var records: Map<String, Record>? = null

@@ -173,6 +173,7 @@ internal object SteamBootstrap {
         progress: (Progress) -> Unit,
     ) {
         val candidates = SteamCdn.hosts.toMutableList()
+        var slow: String? = null
         if (archive.length() > pkg.size) FileOutputStream(archive).close()
         for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
             cancellation.check()
@@ -204,13 +205,20 @@ internal object SteamBootstrap {
                         else -> throw HttpStatusException(response.status, uiText(R.string.steam_download_http, response.status))
                     }
                     val from = if (response.status == 206) start else 0L
-                    streamToArchive(archive, from, pkg, response.stream, attempt, cancellation, progress)
+                    // Leave one attempt for the working route if the alternate fails.
+                    val monitor = candidates.size > 1 && attempt + 2 <= MAX_DOWNLOAD_ATTEMPTS
+                    streamToArchive(archive, from, pkg, response.stream, attempt, monitor, cancellation, progress)
                 }
                 return
             } catch (error: IOException) {
                 cancellation.check()
                 if (error is Cancelled || error is SetupProblem || attempt == MAX_DOWNLOAD_ATTEMPTS) throw error
                 candidates.remove(host)
+                if (error is SlowDownload) slow = host
+                else if (slow != null) {
+                    candidates.clear()
+                    candidates.add(slow)
+                }
             }
         }
     }
@@ -241,6 +249,7 @@ internal object SteamBootstrap {
         pkg: Package,
         input: InputStream,
         attempt: Int,
+        monitorSpeed: Boolean,
         cancellation: Cancellation,
         progress: (Progress) -> Unit,
     ) {
@@ -248,7 +257,7 @@ internal object SteamBootstrap {
         var lastSampleNs = System.nanoTime()
         var lastSampleBytes = 0L
         var emaBps = 0L
-        val window = SteamCdn.RateWindow(lastSampleNs)
+        val window = if (monitorSpeed) DownloadRateWindow() else null
         FileOutputStream(archive, startOffset > 0L).use { output ->
             val copied = copyBounded(input, output::write, remainingLimit, cancellation) { written ->
                 val now = System.nanoTime()
@@ -261,9 +270,7 @@ internal object SteamBootstrap {
                     }
                     lastSampleNs = now
                     lastSampleBytes = written
-                    if (attempt < MAX_DOWNLOAD_ATTEMPTS && remainingLimit - written > SteamCdn.SAMPLE_BYTES &&
-                        window.slow(now, written)
-                    ) throw InterruptedDownload(uiText(R.string.steam_interrupted))
+                    window?.check(written, remainingLimit - written, now)
                     progress(
                         Progress(
                             phase = Phase.Download,

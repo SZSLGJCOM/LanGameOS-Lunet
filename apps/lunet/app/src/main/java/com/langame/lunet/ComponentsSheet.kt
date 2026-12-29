@@ -96,7 +96,7 @@ internal object ComponentsSheet {
             "rolledBack" -> sheet.text(uiText(R.string.setup_rolled_back))
             "rolledForward" -> sheet.text(uiText(R.string.setup_rolled_forward))
         }
-        SteamProton.component(activity, sheet)
+        SteamProton.component(activity, sheet, status)
         if (!status.getBoolean("catalogConfigured")) {
             sheet.text(ComponentSetupText.noCatalog)
             sheet.setupSources(

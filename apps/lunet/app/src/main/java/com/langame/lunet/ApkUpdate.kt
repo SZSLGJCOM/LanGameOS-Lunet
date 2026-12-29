@@ -1,22 +1,23 @@
 package com.langame.lunet
 
+import android.Manifest
 import android.app.Activity
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
-import android.widget.Toast
+import android.os.ParcelFileDescriptor
 import java.io.File
-import java.security.MessageDigest
+import java.io.FileNotFoundException
+import java.nio.file.Files
 import java.util.zip.ZipFile
 
 internal object ApkUpdate {
-    private const val STATUS = "com.langame.lunet.UPDATE_RESULT"
+    const val MIME_TYPE = "application/vnd.android.package-archive"
 
     private fun PackageInfo.signers() = signingInfo?.apkContentsSigners?.map {
         UpdateProtocol.sha(it.toByteArray())
@@ -45,79 +46,50 @@ internal object ApkUpdate {
         }
     }
 
-    /** Stage and rehash the exact bytes written to the OS. The UI must still approve committing the session. */
-    fun stage(context: Context, file: File, apk: AppRelease, cancelled: () -> Boolean): Int {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-            setSize(apk.file.size)
-            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-        }
-        val id = installer.createSession(params)
-        var done = false
-        try {
-            installer.openSession(id).use { session ->
-                val digest = MessageDigest.getInstance("SHA-256")
-                session.openWrite("base.apk", 0, apk.file.size).use { output ->
-                    file.inputStream().use { input ->
-                        val buffer = ByteArray(128 * 1024)
-                        while (true) {
-                            if (cancelled()) throw DownloadCancelled()
-                            val n = input.read(buffer)
-                            if (n == -1) break
-                            digest.update(buffer, 0, n)
-                            output.write(buffer, 0, n)
-                        }
-                    }
-                    session.fsync(output)
-                }
-                check(digest.digest().toHexString() == apk.file.sha256) { uiText(R.string.update_apk_changed) }
-            }
-            done = true
-            return id
-        } finally {
-            if (!done) installer.abandonSession(id)
-        }
-    }
-
-    fun commit(activity: Activity, id: Int) {
-        val installer = activity.packageManager.packageInstaller
-        val callback = Intent(activity, InstallResultReceiver::class.java).setAction(STATUS)
-        // PackageInstaller fills the status and (when needed) the OS confirmation Intent.
-        val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-        val pending = PendingIntent.getBroadcast(activity, id, callback, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
-        installer.openSession(id).use { it.commit(pending.intentSender) }
-    }
-
     @Suppress("DEPRECATION")
-    fun result(context: Context, intent: Intent) {
-        if (intent.action != STATUS) return
-        val message = when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val next = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                if (next != null && LinuxSessionService.currentHandle() == 0L) {
-                    try {
-                        context.startActivity(next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        return
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        // Some managed devices do not expose an installer.
-                    } catch (_: SecurityException) {
-                        // Device policy may disallow sideloading.
-                    }
-                }
-                uiText(R.string.update_apk_prompt_failed)
-            }
-            PackageInstaller.STATUS_SUCCESS -> uiText(R.string.update_apk_updated)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> uiText(R.string.update_apk_cancelled)
-            PackageInstaller.STATUS_FAILURE_STORAGE -> uiText(R.string.update_apk_no_space)
-            PackageInstaller.STATUS_FAILURE_BLOCKED -> uiText(R.string.update_apk_blocked)
-            else -> uiText(R.string.update_apk_failed)
+    fun prompt(activity: Activity, file: File) {
+        val pm = activity.packageManager
+        check(pm.canRequestPackageInstalls()) { uiText(R.string.update_blocked) }
+        val uri = Uri.Builder().scheme("content").authority(activity.packageName + ".updates")
+            .appendPath(file.name).build()
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, MIME_TYPE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Browsers and file managers may also register for APKs. Grant access only to a system installer.
+        val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY
+        val installer = pm.queryIntentActivities(intent, flags).firstOrNull {
+            pm.checkPermission(Manifest.permission.INSTALL_PACKAGES, it.activityInfo.packageName) ==
+                PackageManager.PERMISSION_GRANTED
+        }?.activityInfo ?: error(uiText(R.string.update_apk_prompt_failed))
+        try {
+            activity.startActivity(intent.setClassName(installer.packageName, installer.name))
+        } catch (e: ActivityNotFoundException) {
+            throw IllegalStateException(uiText(R.string.update_apk_prompt_failed), e)
+        } catch (e: SecurityException) {
+            throw IllegalStateException(uiText(R.string.update_blocked), e)
         }
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 }
 
-/** Only the explicit pending intent held by the system can deliver the result. */
-class InstallResultReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) = ApkUpdate.result(context, intent)
+class UpdateApkProvider : ReadOnlyFileProvider() {
+    override fun getType(uri: Uri) = ApkUpdate.MIME_TYPE
+
+    override fun file(uri: Uri): File {
+        val app = context ?: throw FileNotFoundException()
+        val name = uri.pathSegments.singleOrNull()
+        if (uri.authority != app.packageName + ".updates" || name == null || !apkName.matches(name)) {
+            throw FileNotFoundException()
+        }
+        val file = File(app.cacheDir, "updates/$name")
+        if (!file.isFile || Files.isSymbolicLink(file.toPath())) throw FileNotFoundException()
+        return file
+    }
+
+    // The installer can open the URI after a process restart. Verify and hand off the same descriptor.
+    override fun openReadOnly(file: File): ParcelFileDescriptor = file.inputStream().use { input ->
+        if (UpdateTransfer.sha256(input) != file.nameWithoutExtension) throw FileNotFoundException()
+        input.channel.position(0)
+        ParcelFileDescriptor.dup(input.fd)
+    }
+
+    private val apkName = Regex("[a-f0-9]{64}[.]apk")
 }

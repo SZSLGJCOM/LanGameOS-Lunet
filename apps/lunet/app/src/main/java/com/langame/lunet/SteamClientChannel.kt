@@ -77,10 +77,6 @@ internal object SteamClientChannel {
         return publish(dir, uri)
     }
 
-    /** Only the in-process, session-bound Proton install watcher can request a game here. */
-    fun launchInstalled(dir: File, game: String): Boolean =
-        SteamClientAction.validAppId(game) && publish(dir, "steam://rungameid/$game")
-
     private fun publish(dir: File, uri: String): Boolean {
         if (!Files.isDirectory(dir.parentFile?.toPath() ?: return false, NOFOLLOW_LINKS) ||
             !Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS) ||

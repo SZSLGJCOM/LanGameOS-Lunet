@@ -13,25 +13,7 @@ import java.io.FileNotFoundException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/**
- * Isolated regression of [DiagnosticShareProvider]'s narrow, read-only single-ZIP
- * grant contract. The real provider is attached to a [ContextWrapper] that only
- * overrides [Context.getCacheDir] to a unique temporary root created for this
- * run; packageName and every other Context method stay delegated to the target
- * context. All synthetic ZIPs are created under that root, and cleanup deletes
- * only that root. This class does not list, probe, read, or write the process's
- * real diagnostic-share directory, and it does not copy production path logic
- * into the assertions.
- *
- * [DiagnosticShareProvider.getType] is the public ZIP MIME type for any URI and
- * is asserted separately. A MIME return is not treated as a private-data leak.
- * [DiagnosticShareProvider.query] and [DiagnosticShareProvider.openFile] are
- * the methods that must reject a wrong authority, an illegal path or name, and
- * a missing share.
- *
- * Not hooked into [ProbeInstrumentation]; invoke [verify] with the app target
- * [Context].
- */
+/** Exercise both per-file URI grants in a temporary cache, separate from the user's files. */
 internal class DiagnosticShareProviderContractTest {
     fun verify(context: Context) {
         val cacheRoot = uniqueCacheRoot()
@@ -39,6 +21,7 @@ internal class DiagnosticShareProviderContractTest {
             val isolated = object : ContextWrapper(context) {
                 override fun getCacheDir(): File = cacheRoot
             }
+            verifyUpdateGrant(isolated)
             val authority = DiagnosticShareProvider.authority(isolated)
             val shareDirectory = DiagnosticShareProvider.shareDirectory(isolated)
             check(shareDirectory.mkdirs()) { "isolated share directory was not created" }
@@ -75,6 +58,27 @@ internal class DiagnosticShareProviderContractTest {
             }
             cacheRoot.deleteRecursively()
         }
+    }
+
+    private fun verifyUpdateGrant(context: Context) {
+        val authority = context.packageName + ".updates"
+        val provider = UpdateApkProvider().apply {
+            attachInfo(context, ProviderInfo().apply { this.authority = authority })
+        }
+        val directory = File(context.cacheDir, "updates").apply { check(mkdir()) }
+        val bytes = "verified update".toByteArray()
+        val apk = File(directory, UpdateProtocol.sha(bytes) + ".apk").apply { writeBytes(bytes) }
+        val uri = shareUri(authority, apk.name)
+        check(provider.getType(uri) == "application/vnd.android.package-archive")
+        check(readShare(provider, uri).contentEquals(bytes))
+        check(runCatching { provider.openFile(uri, "rw").close() }.exceptionOrNull() is SecurityException)
+        val catalog = File(directory, apk.nameWithoutExtension + ".json").apply { writeBytes(bytes) }
+        for (other in listOf(shareUri(authority, catalog.name), shareUri(authority, "../" + apk.name),
+            shareUri(DiagnosticShareProvider.authority(context), apk.name))) {
+            check(runCatching { readShare(provider, other) }.exceptionOrNull() is FileNotFoundException)
+        }
+        apk.writeBytes(ByteArray(bytes.size))
+        check(runCatching { readShare(provider, uri) }.exceptionOrNull() is FileNotFoundException)
     }
 
     private fun uniqueCacheRoot(): File {
@@ -307,7 +311,7 @@ internal class DiagnosticShareProviderContractTest {
         check(file.isFile && file.readBytes().contentEquals(expected)) { "$label was mutated" }
     }
 
-    private fun readShare(provider: DiagnosticShareProvider, uri: Uri): ByteArray {
+    private fun readShare(provider: ReadOnlyFileProvider, uri: Uri): ByteArray {
         return ParcelFileDescriptor.AutoCloseInputStream(provider.openFile(uri, "r")).use { it.readBytes() }
     }
 

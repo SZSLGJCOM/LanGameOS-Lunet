@@ -8,10 +8,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+internal fun UpdateFile.cachedIn(directory: File): File =
+    File(directory, sha256 + if (name.endsWith(".apk")) ".apk" else ".json")
+
 /** All files are app-private and named by the expected digest. Only the OS installs a verified APK. */
 internal class UpdateTransfer(
     private val allowed: (String) -> Boolean,
     private val cancelled: () -> Boolean,
+    private val autoSwitch: Boolean = false,
+    private val clock: () -> Long = System::nanoTime,
     private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     private fun active() {
@@ -58,7 +63,7 @@ internal class UpdateTransfer(
     }
 
     /** True only if the server actually resumed. A 200 to a Range request already replaces the prefix. */
-    private fun downloadOne(url: String, file: File, expected: Long, progress: (Long) -> Unit): Boolean {
+    private fun downloadOne(url: String, file: File, expected: Long, monitorSpeed: Boolean, progress: (Long) -> Unit): Boolean {
         val offset = file.length()
         val connection = open(url, offset, false)
         try {
@@ -72,7 +77,13 @@ internal class UpdateTransfer(
             }
             val length = connection.contentLengthLong
             check(length < 0 || length == expected - start)
-            connection.inputStream.use { copy(it, file, start, expected, progress = progress) }
+            connection.inputStream.use { input ->
+                val window = if (monitorSpeed) DownloadRateWindow(clock) else null
+                copy(input, file, start, expected) { cursor ->
+                    progress(cursor)
+                    window?.check(cursor - start, expected - cursor)
+                }
+            }
             return start > 0
         } finally {
             connection.disconnect()
@@ -103,13 +114,22 @@ internal class UpdateTransfer(
             } while (start > 0)
             error(uiText(R.string.update_digest_mismatch))
         }
-        for (url in addresses) {
+        val pending = ArrayDeque(addresses)
+        var slow: String? = null
+        while (pending.isNotEmpty()) {
+            val url = pending.removeFirst()
+            var monitor = autoSwitch && slow == null && pending.isNotEmpty() && spec.name.endsWith(".apk")
             do {
                 checkSpace()
                 val resumed = try {
-                    downloadOne(url, file, spec.size, progress)
+                    downloadOne(url, file, spec.size, monitor, progress)
                 } catch (cancel: DownloadCancelled) {
                     throw cancel
+                } catch (_: SlowDownload) {
+                    // Reserve this source's second attempt for recovery if all alternatives fail.
+                    slow = url
+                    pending.addLast(url)
+                    break
                 } catch (_: IOException) {
                     // The other mirror may resume a truncated transfer. Never expose signed URLs.
                     break
@@ -118,24 +138,23 @@ internal class UpdateTransfer(
                     break
                 }
                 if (verify(file, spec)) return
-            } while (resumed)
+                monitor = false
+            } while (resumed && url != slow)
             if (file.length() >= spec.size) check(file.delete())
         }
         error(uiText(R.string.update_sources_failed))
     }
 
+    fun hasDownloadedApp(cache: File, release: UpdateRelease, installedCode: Long): Boolean {
+        val spec = release.newerThan(installedCode)?.file ?: return false
+        return matches(spec.cachedIn(cache), spec)
+    }
+
+    private fun matches(file: File, spec: UpdateFile): Boolean =
+        file.length() == spec.size && file.inputStream().use { sha256(it, ::active) } == spec.sha256
+
     private fun verify(file: File, spec: UpdateFile): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { stream ->
-            val buffer = ByteArray(128 * 1024)
-            while (true) {
-                active()
-                val n = stream.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        if (file.length() == spec.size && digest.digest().toHexString() == spec.sha256) return true
+        if (matches(file, spec)) return true
         check(file.delete())
         return false
     }
@@ -172,6 +191,17 @@ internal class UpdateTransfer(
     }
 
     companion object {
+        fun sha256(input: InputStream, checkActive: () -> Unit = {}): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                checkActive()
+                val n = input.read(buffer)
+                if (n < 0) return digest.digest().toHexString()
+                digest.update(buffer, 0, n)
+            }
+        }
+
         fun readDocument(input: InputStream, checkActive: () -> Unit = {}): ByteArray {
             val buffer = ByteArray(8192)
             val output = ByteArrayOutputStream()

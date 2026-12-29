@@ -62,13 +62,6 @@ class SteamBootstrapTest {
         assertNull(SteamCdn.fastest(listOf("ignored-range")) { throw IOException() })
     }
 
-    @Test fun sustainedSlowTransferYieldsToAnotherRoute() {
-        val window = SteamCdn.RateWindow(0)
-        assertFalse(window.slow(500_000_000L, 10))
-        assertFalse(window.slow(8_000_000_000L, 2_000_000L))
-        assertTrue(window.slow(16_000_000_000L, 2_250_000L))
-    }
-
     @Test fun rejectsMalformedAmbiguousOrUnsafeManifest() {
         val bad = listOf(
             manifest(file = "../$name"), manifest(file = "https://example.com/$name"),

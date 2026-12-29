@@ -11,6 +11,10 @@
     <queries>
         <package android:name="com.odin.settings" />
         <package android:name="com.rp.settings" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
     </queries>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -46,7 +50,10 @@
             android:enableOnBackInvokedCallback="true"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|locale|layoutDirection" />
-        <receiver android:name=".InstallResultReceiver" android:exported="false" />
+        <provider android:name=".UpdateApkProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <activity android:name=".LicensesActivity" android:exported="false"
             android:screenOrientation="behind" />
         <activity android:name=".CrashReportActivity" android:exported="false"

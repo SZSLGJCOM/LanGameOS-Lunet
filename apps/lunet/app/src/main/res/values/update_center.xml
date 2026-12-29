@@ -19,7 +19,7 @@
     <string name="update_current">没有可用更新</string>
     <string name="update_partial">更新检查未完成</string>
     <string name="update_partial_desc">暂未发现新版本。请稍后重试。</string>
-    <string name="update_install">下载并安装</string>
+    <string name="update_install">安装更新</string>
     <string name="update_install_desc">%1$s · 由系统确认安装</string>
     <string name="update_review">查看驱动与组件更新</string>
     <string name="update_review_desc">更新清单后，启动游戏时会自动匹配所需文件</string>
@@ -47,7 +47,6 @@
     <string name="update_verifying_apk">正在验证安装包…</string>
     <string name="update_downloading">正在下载  %1$d%%</string>
     <string name="update_copying">正在复制  %1$d%%</string>
-    <string name="update_submitting">正在提交给系统安装器…</string>
     <string name="update_io_error">读取或写入失败，请检查网络、目录权限和剩余空间。</string>
     <string name="update_failed">无法完成更新</string>
     <string name="update_invalid_files">更新文件未通过验证，请重新检查更新。</string>

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { ArrowDownToLine } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { updateRouteLabel } from "../lib/format";
 import { Dialog } from "./Dialog";
 
 interface Info {
@@ -18,7 +19,6 @@ interface Check {
   version: string;
   size: number;
   notes: string;
-  source: string;
   newer: boolean;
 }
 
@@ -132,7 +132,7 @@ export function HostUpdate({ blocked }: { blocked: () => string | null }) {
         throw new Error();
       }
     } catch {
-      setError("请输入不含凭据、参数和片段的 HTTPS 清单地址。");
+      setError("请使用 HTTPS 地址，去掉账号、密码以及 ? 或 # 开头的部分。");
       return;
     }
     const next = { ...prefs, source };
@@ -173,7 +173,7 @@ export function HostUpdate({ blocked }: { blocked: () => string | null }) {
         onCancel={() => { active.current = false; setOpen(false); setNotice(undefined); }}>
         {notice && <p role="alert" className="err">{notice}</p>}
         {info && <p>当前版本 {info.version}</p>}
-        {info && !info.stable.length && <p>此构建未配置更新来源和公钥，请从项目发行页获取新版。</p>}
+        {info && !info.stable.length && <p>此版本不支持在线更新，请从原下载渠道获取新版。</p>}
         {info && info.stable.length > 0 && <>
           <div className="actions update-options">
             {info.beta.length > 0 && <select aria-label="更新通道" disabled={disabled} value={prefs.channel}
@@ -181,30 +181,29 @@ export function HostUpdate({ blocked }: { blocked: () => string | null }) {
               <option value="stable">稳定版</option>
               <option value="beta">测试版</option>
             </select>}
-            <select aria-label="更新来源" disabled={disabled} value={custom ? "custom" : prefs.source}
+            <select aria-label="更新方式" disabled={disabled} value={custom ? "custom" : prefs.source}
               onChange={(e) => change({ ...prefs, source: e.target.value })}>
-              <option value="auto">自动选源</option>
-              {info[prefs.channel].map((host, i) => <option value={i} key={i}>优先 {host}</option>)}
-              <option value="custom">自定义镜像</option>
+              <option value="auto">自动选择线路</option>
+              {info[prefs.channel].map((host, i) => <option value={i} key={i}>{updateRouteLabel(host, i)}</option>)}
+              <option value="custom">自定义地址</option>
               <option value="offline">本地离线包</option>
             </select>
           </div>
-          {custom && <input className="field-input update-address" type="url" aria-label="受信镜像的清单地址"
-            placeholder="受信镜像的 HTTPS 清单地址" disabled={disabled}
+          {custom && <input className="field-input update-address" type="url" aria-label="更新清单地址"
+            placeholder="更新清单的 HTTPS 地址" disabled={disabled}
             value={address}
             onChange={(e) => { setAddress(e.target.value); change({ ...prefs, source: "custom" }); }} />}
-          {offline ? <p>把签名清单和对应 ZIP 原样放入 {info.offlineDir} 后检查。</p> :
+          {offline ? <p>请把更新清单和对应的 ZIP 安装包放到 {info.offlineDir}，保留原文件名。</p> :
             <label className="actions">
               <input type="checkbox" disabled={disabled} checked={prefs.automatic}
                 onChange={(e) => change({ ...prefs, automatic: e.target.checked })} />
-              窗口启动时和每 4 小时检查
+              启动时自动检查，此后每 4 小时检查一次
             </label>}
           {check && <div className="panel update-details" role="status">
-            <strong>{check.newer ? "可更新至 " + check.version : "当前版本已是最新"}</strong>
-            <p>{check.source}{check.newer && " · " + (check.size / 1048576).toFixed(1) + " MiB"}</p>
+            <strong>{check.newer ? `可更新至 ${check.version} · ${(check.size / 1048576).toFixed(1)} MiB` : "当前版本已是最新"}</strong>
             {check.newer && check.notes && <p>{check.notes}</p>}
           </div>}
-          {check?.newer && <p>安装将重启窗口，运行中的主机会在空闲时停止并恢复。请先保存设置。</p>}
+          {check?.newer && <p>请先保存设置并结束串流。安装后电脑端会重启，已开启的主机会自动恢复。</p>}
           {installing && check && <div role="status">
             {!offline && <progress className="update-progress" aria-label="下载进度" max={check.size} value={bytes} />}
             <p>{cancelling ? "正在取消…" : offline || bytes >= check.size ? "正在校验安装包…" : "正在下载 " + Math.floor(bytes / check.size * 100) + "%"}</p>

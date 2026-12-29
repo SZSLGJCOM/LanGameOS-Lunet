@@ -310,19 +310,7 @@ static int parse_resolv_nameservers(struct dns_ns *ns_out, int max_ns)
 			}
 		}
 	}
-	if (count == 0) {
-		/* Safe fallback only if resolv.conf is missing/empty. */
-		static const char *const fallback[] = { "8.8.8.8", "1.1.1.1" };
-		for (int i = 0; i < 2 && count < max_ns; i++) {
-			memset(&ns_out[count], 0, sizeof(ns_out[count]));
-			ns_out[count].family = AF_INET;
-			ns_out[count].sa.v4.sin_family = AF_INET;
-			ns_out[count].sa.v4.sin_port = htons(port);
-			(void)inet_pton(AF_INET, fallback[i], &ns_out[count].sa.v4.sin_addr);
-			ns_out[count].salen = sizeof(struct sockaddr_in);
-			count++;
-		}
-	}
+	/* Android can report no resolvers while offline or on a VPN. */
 	return count;
 }
 
@@ -779,6 +767,11 @@ static int resolve_host_vfs(const char *node, int req_family, struct dns_addr *a
 
 	struct dns_ns nss[DNS_MAX_NS];
 	int ns_count = parse_resolv_nameservers(nss, DNS_MAX_NS);
+	if (!ns_count) {
+		if (gai_err_out)
+			*gai_err_out = EAI_AGAIN;
+		return 0;
+	}
 	int rcode = 0;
 	bool any_reply = false;
 

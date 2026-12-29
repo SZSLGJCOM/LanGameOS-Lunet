@@ -134,13 +134,42 @@ class SteamStartupTest {
 
     @Test fun installingToolsCanAskForLoginWithoutTakingOverTheSteamWindow() {
         val login = log("steamui_login")
-        val startup = SteamStartup(tmp.root, installingTools = true)
+        val startup = SteamStartup(tmp.root, "2445690", SteamProtonTool.Mobile)
         assertNull(startup.clientDir)
         login.appendText("SetLoginState: WaitingForNetwork - OK\n")
         assertNull(startup.poll(1000, present))
         login.appendText("SetLoginState: WaitingForCredentials - OK\n")
         assertNull(startup.poll(1500, present))
         assertTrue(startup.waitingForCredentials)
+    }
+
+    @Test fun completedSetupRequiresAFreshShortLivedValveLaunchAndIsConsumedOnce() {
+        val console = log("console_log")
+        val launch = "Game process added : AppID 2445690 '/opt/steam/steamapps/common/SteamLinuxRuntime_4-arm64'\n"
+        val exit = "Game process removed: AppID 2445690 game\n"
+        console.writeText(launch + exit)
+        fun setup() = SteamStartup(tmp.root, "2445690", SteamProtonTool.Mobile)
+        val fresh = setup()
+        fresh.poll(0, present)
+        assertNull(fresh.takeSetup())
+        console.appendText(launch + exit)
+        fresh.poll(500, present)
+        assertEquals(SteamStartup.Setup(tmp.root, "2445690", SteamProtonTool.Mobile), fresh.takeSetup())
+        assertNull(fresh.takeSetup())
+        val playing = setup()
+        val longRunning = setup()
+        console.appendText(launch)
+        playing.poll(1000, "$present running frames=2 path=host-export ok")
+        longRunning.poll(1000, present)
+        console.appendText(exit)
+        playing.poll(2000, present)
+        longRunning.poll(20000, present)
+        assertNull(playing.takeSetup())
+        assertNull(longRunning.takeSetup())
+        val unrelated = setup()
+        console.appendText(launch.replace("2445690", "570") + exit)
+        unrelated.poll(21000, present)
+        assertNull(unrelated.takeSetup())
     }
 
     @Test fun aGameFrameRestoresGameKeysEvenIfSteamSkippedTheLoginResult() {

@@ -57,7 +57,7 @@ object NativeBridge {
     @JvmStatic external fun gpuProbeExplain(): String
     /** [nativeLibraryDir, rootfs dir, runtime dir, tmp dir, rootfs bundle, bundle SHA-256, argv...]. */
     @JvmStatic external fun startSession(surface: android.view.Surface, strings: Array<String>): Long
-    /** DNS servers of the active network for the next guest session's /etc/resolv.conf. */
+    /** The active network's resolvers, including changes while a guest is running. */
     @JvmStatic external fun setGuestDns(servers: Array<String>)
     @JvmStatic external fun sessionRoute(handle: Long): Int
     @JvmStatic external fun sessionStatus(handle: Long): String

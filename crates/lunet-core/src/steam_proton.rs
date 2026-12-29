@@ -30,8 +30,8 @@ impl Tool {
             None => (Self::Overlay, scope),
         };
         match (tool, op) {
-            (_, "status" | "route" | "install" | "enable" | "auto")
-            | (Self::Overlay, "recommend" | "dependencies" | "restore" | "setup") => Ok((tool, op)),
+            (_, "status" | "route" | "install" | "enable" | "auto" | "setup")
+            | (Self::Overlay, "recommend" | "restore") => Ok((tool, op)),
             _ => Err("未知的兼容工具操作".into()),
         }
     }
@@ -115,20 +115,16 @@ fn selection(paths: &CompatPaths, game: u32, tool: Tool) -> Result<&'static str,
         GameMapping::Missing => "missing",
         GameMapping::Selected => "selected",
         GameMapping::Managed => "managed",
-        GameMapping::Other if tool == Tool::Overlay && valve == GameMapping::Managed => "setup",
+        GameMapping::Other if valve == GameMapping::Managed => "setup",
         GameMapping::Other => "other",
         GameMapping::Changed => "changed",
     })
 }
 
-// Steam can reject the ARM64 runtime as a standalone install. Let Valve's
-// tool request it and keep that selection until both dependencies are ready.
+// Steam resolves the official Proton depot and its runtime when the game
+// uses Valve's tool. A standalone install URI can be ignored at sign-in.
 fn needs_valve_setup(state: &str, missing: &[u32]) -> bool {
-    match state {
-        "missing" | "managed" | "selected" => missing.contains(&payload::RUNTIME),
-        "setup" => !missing.is_empty(),
-        _ => false,
-    }
+    !missing.is_empty() && matches!(state, "missing" | "managed" | "selected" | "setup")
 }
 
 fn change(
@@ -154,11 +150,10 @@ fn change(
         };
         return Ok(json!({"restored": restored}));
     }
-    let (tool, policy) = match (requested, mode) {
-        (Tool::Overlay, "setup") => (VALVE_TOOL, GameReplacement::TemporaryFrom(payload::TOOL)),
-        (Tool::Overlay, "auto") => (payload::TOOL, GameReplacement::ManagedFrom(VALVE_TOOL)),
-        (Tool::Mobile, "auto") => (mobile::TOOL, GameReplacement::Never),
-        (_, "enable") => (requested.id(), GameReplacement::UserConfirmed),
+    let (tool, policy) = match mode {
+        "setup" => (VALVE_TOOL, GameReplacement::TemporaryFrom(requested.id())),
+        "auto" => (requested.id(), GameReplacement::ManagedFrom(VALVE_TOOL)),
+        "enable" => (requested.id(), GameReplacement::UserConfirmed),
         _ => return Err("未知的兼容工具操作".into()),
     };
     let choice = CompatIntent {
@@ -184,6 +179,14 @@ fn local_tree(files: &Path) -> Result<std::path::PathBuf, String> {
     fs::create_dir_all(tree.parent().unwrap()).map_err(|_| "无法创建兼容工具缓存")?;
     extract::unpack(&local, LOCAL_SHA, &tree, &|| false).map_err(|e| e.to_string())?;
     Ok(tree)
+}
+
+/// Steam may start a game from its own library after the initial login.
+pub(crate) fn mobile_bridge(files: &Path, steam: &Path) -> Option<[(String, String); 3]> {
+    if steam != files.join("steam") || !mobile::status(steam, false).ok()? {
+        return None;
+    }
+    payload::mobile_bridge(steam).ok()?
 }
 
 /// Bind the updated driver and launcher only inside the guest. The Steam
@@ -291,13 +294,6 @@ pub(crate) fn handle(
     let paths = CompatPaths::new(steam, &files.join("guest/steam-compat"));
     if mode == "recommend" {
         return Ok(json!({"tool": game.and_then(|id| recommend(files, steam, id))}));
-    }
-    if mode == "dependencies" {
-        let selected = match game.and_then(|id| launch_tool(files, steam, id)) {
-            Some(mobile::TOOL) => Tool::Mobile,
-            _ => Tool::Overlay,
-        };
-        return Ok(json!({"missing": selected.dependencies(steam)?}));
     }
     if matches!(mode, "status" | "route") {
         let configured = accessible_config(steam)?;

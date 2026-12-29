@@ -170,6 +170,28 @@ impl<const N: usize> DirtyBandRing<N> {
     }
 }
 
+/// Focus and occlusion checks share one alpha scan per surface commit.
+/// Only the result is retained, never a reference to the client's mapping.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+#[derive(Default)]
+pub(crate) struct ShmTransparency(std::cell::Cell<Option<bool>>);
+
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+impl ShmTransparency {
+    pub(crate) fn invalidate(&self) {
+        self.0.set(None);
+    }
+
+    pub(crate) fn get_or_scan(&self, scan: impl FnOnce() -> bool) -> bool {
+        if let Some(transparent) = self.0.get() {
+            return transparent;
+        }
+        let transparent = scan();
+        self.0.set(Some(transparent));
+        transparent
+    }
+}
+
 /// Return `true` iff a little-endian `Argb8888` (`B, G, R, A`) buffer has non-zero dimensions,
 /// fits inside `bytes`, and every visible pixel has alpha `0` (completely transparent).
 ///
@@ -298,6 +320,21 @@ mod tests {
         // Resize forces FullAlloc.
         ring.record_frame(1920, 1080, Some(RowBand { y0: 10, y1: 20 }));
         assert_eq!(ring.prepare_slot(0, 1920, 1080), SlotUpload::FullAlloc);
+    }
+
+    #[test]
+    fn focus_checks_reuse_both_alpha_results_until_the_next_commit() {
+        let surface = ShmTransparency::default();
+        for transparent in [true, false, true] {
+            let alpha = if transparent { 0 } else { 255 };
+            let pixel = [0, 0, 0, alpha];
+            assert_eq!(
+                surface.get_or_scan(|| argb8888_is_all_transparent(&pixel, 1, 1, 4)),
+                transparent
+            );
+            assert_eq!(surface.get_or_scan(|| panic!("duplicate scan")), transparent);
+            surface.invalidate();
+        }
     }
 
     #[test]

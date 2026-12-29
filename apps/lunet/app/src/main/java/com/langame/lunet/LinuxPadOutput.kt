@@ -2,11 +2,6 @@ package com.langame.lunet
 
 import android.view.KeyEvent
 import android.view.MotionEvent
-import kotlin.math.abs
-import kotlin.math.hypot
-
-internal fun stickAxis(value: Float, flat: Float): Float =
-    if (abs(value) <= flat) 0f else value.coerceIn(-1f, 1f)
 
 /** Each source owns a hold until its own up. Only the first down and last up cross JNI. */
 internal class InputHolds<T>(private val emit: (T, Boolean) -> Boolean) {
@@ -68,7 +63,9 @@ internal class LinuxPadOutput(
     private val touch = FloatArray(4)
     private class Device {
         val keys = mutableMapOf<Int, Int>()
-        val axes = FloatArray(6)
+        val axes = FloatArray(4)
+        val lt = GamepadTrigger()
+        val rt = GamepadTrigger()
         var hat = 0
     }
 
@@ -97,17 +94,26 @@ internal class LinuxPadOutput(
         return sent
     }
 
-    fun physicalKey(original: Int, code: Int, down: Boolean, deviceId: Int = 0): Boolean {
-        if (down) {
-            // Preserve the accepted destination until up, including duplicate downs.
-            if (devices[deviceId]?.keys?.containsKey(original) == true) return true
-            if (!physicalButton(original, code, true)) return false
-            devices.getOrPut(deviceId, ::Device).keys[original] = code
-            return true
+    fun physicalKey(original: Int, code: Int, down: Boolean, deviceId: Int = 0, hasTriggerAxis: Boolean = false): Boolean {
+        val device = if (down) devices.getOrPut(deviceId, ::Device) else devices[deviceId] ?: return false
+        // Preserve the accepted destination until up, including duplicate downs.
+        if (down && original in device.keys) return true
+        val target = if (down) code else device.keys.remove(original) ?: return false
+        if (nativeTrigger(original, target)) {
+            val trigger = if (original == LT) device.lt else device.rt
+            trigger.key(down, hasTriggerAxis)
+            mergeTriggers()
+        } else if (down) {
+            if (!physicalButton(original, target, true)) return false
+        } else {
+            return devices.values.any { it.keys[original] == target } || physicalButton(original, target, false)
         }
-        val previous = devices[deviceId]?.keys?.remove(original) ?: return false
-        return devices.values.any { it.keys[original] == previous } || physicalButton(original, previous, false)
+        if (down) device.keys[original] = target
+        return true
     }
+
+    private fun nativeTrigger(original: Int, code: Int): Boolean =
+        original == code && (code == LT || code == RT) && !(physicalMouse && profile.bindings[code]?.mouse != null)
 
     private fun physicalButton(original: Int, code: Int, down: Boolean): Boolean {
         val binding = if (physicalMouse) profile.bindings[code] else null
@@ -119,7 +125,9 @@ internal class LinuxPadOutput(
     fun releaseDevice(deviceId: Int, remap: Map<Int, Int>) {
         val removed = devices.remove(deviceId) ?: return
         for ((original, code) in removed.keys) {
-            if (devices.values.none { it.keys[original] == code }) physicalButton(original, code, false)
+            if (!nativeTrigger(original, code) && devices.values.none { it.keys[original] == code }) {
+                physicalButton(original, code, false)
+            }
         }
         mergeDevices(remap)
     }
@@ -164,8 +172,8 @@ internal class LinuxPadOutput(
         device.axes[1] = ly
         device.axes[2] = rx
         device.axes[3] = ry
-        device.axes[4] = lt
-        device.axes[5] = rt
+        device.lt.motion(lt)
+        device.rt.motion(rt)
         device.hat = (if (hatY < -.5f) 1 else if (hatY > .5f) 2 else 0) or
             (if (hatX < -.5f) 4 else if (hatX > .5f) 8 else 0)
         mergeDevices(remap)
@@ -174,29 +182,29 @@ internal class LinuxPadOutput(
     private fun mergeDevices(remap: Map<Int, Int>) {
         hardware.fill(0f)
         var nextHat = 0
-        var lt = 0f
-        var rt = 0f
         for (device in devices.values) {
-            val axes = device.axes
-            for (i in 0..2 step 2) {
-                if (hypot(axes[i], axes[i + 1]) > hypot(hardware[i], hardware[i + 1])) {
-                    hardware[i] = axes[i]
-                    hardware[i + 1] = axes[i + 1]
-                }
-            }
-            lt = maxOf(lt, axes[4])
-            rt = maxOf(rt, axes[5])
+            hardware.mergeSticks(device.axes)
             nextHat = nextHat or device.hat
         }
         publish(0)
         publish(2)
         physicalHat(nextHat, remap)
+        mergeTriggers()
+    }
+
+    private fun mergeTriggers() {
+        var lt = 0f
+        var rt = 0f
+        for (device in devices.values) {
+            lt = maxOf(lt, device.lt.value)
+            rt = maxOf(rt, device.rt.value)
+        }
         physicalTriggers(lt, rt)
     }
 
     private fun publish(i: Int) {
         val right = i == 2
-        val base = if (hypot(touch[i], touch[i + 1]) >= hypot(hardware[i], hardware[i + 1])) touch else hardware
+        val base = if (touch.stickMagnitudeSquared(i) >= hardware.stickMagnitudeSquared(i)) touch else hardware
         val pointer = right && physicalMouse
         if (pointer) mouseVelocity(base[i], base[i + 1])
         // Keep any independently configured gyro on its own output.

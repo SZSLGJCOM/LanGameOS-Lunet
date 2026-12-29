@@ -11,9 +11,13 @@ import java.nio.file.attribute.BasicFileAttributes
  * updater. Follow only this launch's log additions until the requested UI is ready.
  * Never keep or publish the raw lines (which can include account information).
  */
-internal class SteamStartup(steamDir: File, private val game: String? = null, installingTools: Boolean = false) {
+internal class SteamStartup(
+    private val steamDir: File,
+    private val game: String? = null,
+    setupTool: SteamProtonTool? = null,
+) {
     // Only a client-only session accepts new commands from the library.
-    val clientDir = steamDir.takeIf { game == null && !installingTools }
+    val clientDir = steamDir.takeIf { game == null }
 
     enum class Phase(private val text: () -> String, val timeoutMs: Long = 65_000L) {
         Starting({ HomeUiText.takeoverSteam }, 8_000L),
@@ -49,7 +53,17 @@ internal class SteamStartup(steamDir: File, private val game: String? = null, in
     private var lastChange = 0L
     private var firstPicture: Long? = null
     private var gameActionSeen = false
-    @Volatile private var finished = installingTools
+    @Volatile private var finished = setupTool != null
+    data class Setup(val dir: File, val game: String, val tool: SteamProtonTool)
+    private var setup = setupTool?.let { Setup(steamDir, requireNotNull(game), it) }
+    private var setupStarted: Long? = null
+    private var setupComplete = false
+
+    @Synchronized
+    fun takeSetup(): Setup? {
+        if (!setupComplete) return null
+        return setup.also { setup = null }
+    }
     @Volatile var waitingForCredentials = false
         private set
     private var signedIn = false
@@ -59,18 +73,35 @@ internal class SteamStartup(steamDir: File, private val game: String? = null, in
     /** Called by the session I/O poll. A login prompt or unfamiliar state belongs to Steam. */
     @Synchronized
     fun poll(now: Long, status: String?): Progress? {
-        if (finished && signedIn) return null
+        if (finished && signedIn && setup == null) return null
         val presented = GuestLaunchStatus.firstPresent(status)
         if (presented && firstPicture == null) firstPicture = now
         // lunet-steam disables host export for the client. lunet-proton restores it
         // for the game. The compositor reports this path only after a successful post.
         if (presented && gameFrame(status)) {
+            setup = null
             waitingForCredentials = false
             signedIn = true
             dismiss()
             return null
         }
         if (finished) {
+            // Steam resolves both depots as part of this game launch. Its stock
+            // container can exit immediately on Android. Never restart a game
+            // that reached a frame, another title, or a later manual launch.
+            if (setup != null && !setupComplete) {
+                console?.read { line ->
+                    when {
+                        "Game process added : AppID $game " in line && "SteamLinuxRuntime_4-arm64" in line ->
+                            setupStarted = now
+                        "Game process added : AppID " in line -> setup = null
+                        "Game process removed: AppID $game " in line -> {
+                            setupComplete = setupStarted?.let { now - it < Phase.GameProcess.timeoutMs } == true
+                            if (!setupComplete) setup = null
+                        }
+                    }
+                }
+            }
             // Steam can show the form after the player has dismissed the loading screen.
             readLogin { }
             return null

@@ -10,6 +10,16 @@ export function formatKbps(kbps: number): string {
   return formatBps(kbps * 1000);
 }
 
+export function updateRouteLabel(host: string, index: number): string {
+  switch (host) {
+    case "raw.githubusercontent.com":
+    case "github.com": return "海外线路优先";
+    case "api.gitcode.com":
+    case "gitcode.com": return "国内线路优先";
+    default: return `优先使用线路 ${index + 1}`;
+  }
+}
+
 const reductionReasons = new Map([
   ["network-loss", "网络丢包或拥塞"],
   ["network-delay", "网络延迟升高"],

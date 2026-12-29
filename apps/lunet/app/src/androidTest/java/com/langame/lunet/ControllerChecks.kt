@@ -94,6 +94,12 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
                 check(pad.dispatch(KeyEvent(now, now, if (pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
                     key, 0, 0, deviceId, 0, 0, InputDevice.SOURCE_GAMEPAD)))
             }
+            fun joystick(deviceId: Int, axes: MotionEvent.PointerCoords.() -> Unit) {
+                val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 1,
+                    arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+                    arrayOf(MotionEvent.PointerCoords().apply(axes)), 0, 0, 1f, 1f, deviceId, 0, InputDevice.SOURCE_JOYSTICK, 0)
+                try { check(pad.motion(event)) } finally { event.recycle() }
+            }
             val a = button("A")
             events.clear()
             one(a, MotionEvent.ACTION_DOWN)
@@ -126,13 +132,10 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
             physical(KeyEvent.KEYCODE_BUTTON_X, true, 401)
             physical(KeyEvent.KEYCODE_BUTTON_B, true, 402)
             physical(KeyEvent.KEYCODE_DPAD_RIGHT, true, 402)
-            val joystick = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 1,
-                arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
-                arrayOf(MotionEvent.PointerCoords().apply {
-                    setAxisValue(MotionEvent.AXIS_HAT_X, 1f)
-                    setAxisValue(MotionEvent.AXIS_Z, 1f)
-                }), 0, 0, 1f, 1f, 401, 0, InputDevice.SOURCE_JOYSTICK, 0)
-            try { check(pad.motion(joystick)) } finally { joystick.recycle() }
+            joystick(401) {
+                setAxisValue(MotionEvent.AXIS_HAT_X, 1f)
+                setAxisValue(MotionEvent.AXIS_Z, 1f)
+            }
             check(events == listOf("button:0:true", "axis:4:32767", "axis:2:3200", "button:2:true",
                 "button:1:true", "button:13:true", "axis:2:32767")) { "Shared controls lost an owner: $events" }
             events.clear()
@@ -145,6 +148,28 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
             one(a, MotionEvent.ACTION_UP); one(lt, MotionEvent.ACTION_UP)
             pad.setGyroStick(0, 0)
             check(events.takeLast(3) == listOf("button:0:false", "axis:4:0", "axis:2:0"))
+
+            events.clear()
+            joystick(405) {
+                setAxisValue(MotionEvent.AXIS_BRAKE, .5f)
+                setAxisValue(MotionEvent.AXIS_GAS, .25f)
+            }
+            physical(KeyEvent.KEYCODE_BUTTON_L2, true, 405)
+            one(lt, MotionEvent.ACTION_DOWN)
+            one(lt, MotionEvent.ACTION_UP)
+            joystick(405) {}
+            physical(KeyEvent.KEYCODE_BUTTON_L2, false, 405)
+            check(events == listOf("axis:4:16384", "axis:5:8192", "axis:4:32767", "axis:4:16384",
+                "axis:4:0", "axis:5:0")) { "Duplicate keys or touch changed analog trigger pressure: $events" }
+
+            events.clear()
+            joystick(405) { setAxisValue(MotionEvent.AXIS_Z, .75f) }
+            joystick(406) { setAxisValue(MotionEvent.AXIS_RZ, .5f) }
+            check(events == listOf("axis:2:24575")) { "Sticks from two controllers created a diagonal: $events" }
+            pad.releaseDevice(405)
+            check(events.takeLast(2) == listOf("axis:2:0", "axis:3:-16383")) { "Second stick lost its direction: $events" }
+            pad.releaseDevice(406)
+            check(events.last() == "axis:3:0")
 
             events.clear()
             val b = button("B")

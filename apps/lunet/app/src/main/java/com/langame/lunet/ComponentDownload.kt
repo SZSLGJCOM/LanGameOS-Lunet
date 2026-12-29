@@ -19,6 +19,22 @@ internal class DownloadCancelled : CancellationException(uiText(R.string.setup_d
  */
 internal class DownloadInterrupted(message: String) : IOException(message)
 
+internal class SlowDownload : IOException()
+
+/** Measure only bytes received on this connection. Keep the final 512 KiB on the open socket. */
+internal class DownloadRateWindow(private val clock: () -> Long = System::nanoTime) {
+    private var start = clock()
+    private var bytes = 0L
+
+    fun check(written: Long, remaining: Long, now: Long = clock()) {
+        val elapsed = now - start
+        if (remaining <= 512 * 1024 || elapsed < 8_000_000_000L) return
+        if (written - bytes < elapsed / 1_000_000_000.0 * 128 * 1024) throw SlowDownload()
+        start = now
+        bytes = written
+    }
+}
+
 /** Reapply Range, proxy and timeouts at every hop. The caller owns only the final connection. */
 internal object ComponentDownload {
     private val redirects = setOf(301, 302, 303, 307, 308)
@@ -75,6 +91,51 @@ internal data class RetryNotice(
     /** True when the next attempt uses another configured source (mirror). */
     val switchesSource: Boolean,
 )
+
+/** Keep the last successful mirror across volumes. A failed detour returns to
+ * the working route within the original per-volume retry budget. */
+internal class ComponentMirrors(val urls: List<String>, private val automatic: Boolean) {
+    private val retries = DownloadRetry.retries(urls.size)
+    private val unavailable = mutableSetOf<Int>()
+    private var attempt = 0
+    private var slow: Int? = null
+    var index = 0
+        private set
+
+    val monitorSpeed get() = automatic && attempt == 0 && urls.size > 1
+
+    fun nextVolume() {
+        attempt = 0
+        slow = null
+        unavailable.clear()
+    }
+
+    private class Missing : IOException(uiText(R.string.setup_network_error))
+
+    fun checkStatus(status: Int) {
+        if (urls.size > 1 && (status == 403 || status == 404 || status == 410)) throw Missing()
+        if (DownloadRetry.transientStatus(status)) throw DownloadInterrupted(uiText(R.string.setup_http_error, status))
+    }
+
+    /** A null notice means switch immediately, without a countdown or an error dialog. */
+    fun retry(failure: Exception): RetryNotice? {
+        if (attempt >= retries) throw failure
+        when (failure) {
+            is Missing -> unavailable += index
+            is SlowDownload -> if (!monitorSpeed) throw failure
+            else -> if (!DownloadRetry.retryable(failure)) throw failure
+        }
+        val previous = index
+        val fallback = slow
+        index = fallback ?: (1..urls.size).asSequence()
+            .map { DownloadRetry.sourceIndex(previous + it, urls.size) }
+            .firstOrNull { it !in unavailable } ?: throw failure
+        slow = if (failure is SlowDownload) previous else null
+        attempt++
+        if (failure is Missing || failure is SlowDownload || fallback != null) return null
+        return RetryNotice(attempt, retries, DownloadRetry.delayMs(attempt), failure, previous != index)
+    }
+}
 
 /**
  * Bounded automatic retry of one component download. Only failures of the connection itself are

@@ -35,6 +35,38 @@ class UpdateTransferTest {
         }
     }
 
+    @Test fun anUnavailableFeedOnlyAllowsAnIntactNewerDownload() {
+        val release = UpdateRelease("stable", 5, "signed", "", AppRelease("0.0.5", 15, spec), null)
+        val job = UpdateTransfer({ false }, { false }) { error("Must not use the network") }
+        val file = root.newFile(spec.sha256 + ".apk")
+        file.writeBytes(payload.copyOf(3))
+        assertFalse(job.hasDownloadedApp(root.root, release, 13))
+        assertEquals(3L, file.length())
+        file.writeBytes(ByteArray(payload.size))
+        assertFalse(job.hasDownloadedApp(root.root, release, 13))
+        file.writeBytes(payload)
+        assertTrue(job.hasDownloadedApp(root.root, release, 13))
+        assertFalse(job.hasDownloadedApp(root.root, release, 15))
+        assertFalse(job.hasDownloadedApp(root.root, release.copy(app = null), 13))
+    }
+
+    @Test fun installerRetryReusesOnlyAnIntactCachedApk() {
+        val file = root.newFile(spec.sha256 + ".apk")
+        file.writeBytes(payload)
+        var requests = 0
+        val job = UpdateTransfer({ it in sources }, { false }) {
+            requests++
+            Response(it, data = payload)
+        }
+        job.obtain(spec, file, sources, {})
+        assertEquals(0, requests)
+
+        file.writeBytes(ByteArray(payload.size))
+        job.obtain(spec, file, sources, {})
+        assertEquals(1, requests)
+        assertArrayEquals(payload, file.readBytes())
+    }
+
     @Test fun interruptedPrimaryResumesOnSecondSourceWithValidatedOffset() {
         val requests = mutableListOf<Response>()
         val job = UpdateTransfer({ it in sources }, { false }) {
@@ -46,6 +78,48 @@ class UpdateTransferTest {
         assertArrayEquals(payload, file.readBytes())
         assertEquals("bytes=3-", requests.last().getRequestProperty("Range"))
         assertTrue(requests.all { it.closed })
+    }
+
+    @Test fun slowResumedApkUsesItsSignedBackupAndCanReturnIfItIsMissing() {
+        val data = ByteArray(2 * 1024 * 1024) { it.toByte() }
+        val release = UpdateFile(data.size.toLong(), UpdateProtocol.sha(data), sources)
+        for (missing in listOf(false, true)) {
+            val prefix = data.size / 2
+            val file = root.newFile().apply { writeBytes(data.copyOf(prefix)) }
+            val requests = mutableListOf<Response>()
+            var now = 0L
+            var resume = 0
+            val job = UpdateTransfer({ it in sources }, { false }, autoSwitch = true, clock = { now }) { url ->
+                val offset = file.length().toInt()
+                if (url.toString() == second) resume = offset
+                val reply = if (missing && url.toString() == second) Response(url, 404, byteArrayOf())
+                    else Response(url, 206, data.copyOfRange(offset, data.size), "bytes $offset-${data.lastIndex}/${data.size}")
+                reply.also(requests::add)
+            }
+            job.obtain(release, file, sources, { now += 8_000_000_000L })
+            assertEquals(if (missing) listOf(first, second, first) else sources, requests.map { it.url.toString() })
+            assertTrue(resume in (prefix + 1) until data.size)
+            assertEquals("bytes=$resume-", requests[1].getRequestProperty("Range"))
+            assertTrue(requests.all { it.closed })
+            assertArrayEquals(data, file.readBytes())
+        }
+    }
+
+    @Test fun manualAndSingleSourceDownloadsNeverYieldToTheSpeedWindow() {
+        val data = ByteArray(1024 * 1024)
+        val release = UpdateFile(data.size.toLong(), UpdateProtocol.sha(data), sources)
+        for (manual in listOf(true, false)) {
+            val file = root.newFile()
+            var requests = 0
+            val job = UpdateTransfer({ it in sources }, { false }, autoSwitch = !manual,
+                clock = { error("No alternate route") }) { url ->
+                requests++
+                Response(url, data = data)
+            }
+            job.obtain(release, file, if (manual) sources else listOf(first), {})
+            assertEquals(1, requests)
+            assertArrayEquals(data, file.readBytes())
+        }
     }
 
     @Test fun corruptPrefixFromPrimaryCanBeRepairedBySameBackupWithoutRange() {

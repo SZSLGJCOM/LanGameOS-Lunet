@@ -1,11 +1,14 @@
 package com.langame.lunet
 
+import android.view.InputDevice
+import android.view.MotionEvent
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GamepadPresenceTest {
-    private val sticks = setOf(GamepadUi.AXIS_X, GamepadUi.AXIS_Y)
+    private val sticks = setOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
 
     @Test
     fun fingerprintFpcIsNotAGamepadEvenWithGamepadSource() {
@@ -13,7 +16,7 @@ class GamepadPresenceTest {
         val device = GamepadDeviceInfo(
             id = 6,
             name = "uinput-fpc",
-            sources = 0x00000401, // SOURCE_GAMEPAD
+            sources = InputDevice.SOURCE_GAMEPAD,
             isVirtual = false,
             motionAxes = emptySet(),
         )
@@ -25,7 +28,7 @@ class GamepadPresenceTest {
         val device = GamepadDeviceInfo(
             id = 3,
             name = "Goodix Fingerprint",
-            sources = GamepadUi.SOURCE_JOYSTICK,
+            sources = InputDevice.SOURCE_JOYSTICK,
             isVirtual = false,
             motionAxes = sticks,
         )
@@ -37,14 +40,14 @@ class GamepadPresenceTest {
         val virtual = GamepadDeviceInfo(
             id = 8,
             name = "Virtual Xbox",
-            sources = GamepadUi.SOURCE_JOYSTICK,
+            sources = InputDevice.SOURCE_JOYSTICK,
             isVirtual = true,
             motionAxes = sticks,
         )
         val negative = GamepadDeviceInfo(
             id = -1,
             name = "Xbox Wireless Controller",
-            sources = GamepadUi.SOURCE_JOYSTICK,
+            sources = InputDevice.SOURCE_JOYSTICK,
             isVirtual = false,
             motionAxes = sticks,
         )
@@ -57,7 +60,7 @@ class GamepadPresenceTest {
         val device = GamepadDeviceInfo(
             id = 4,
             name = "Something Joystick",
-            sources = GamepadUi.SOURCE_JOYSTICK,
+            sources = InputDevice.SOURCE_JOYSTICK,
             isVirtual = false,
             motionAxes = emptySet(),
         )
@@ -69,9 +72,9 @@ class GamepadPresenceTest {
         val device = GamepadDeviceInfo(
             id = 12,
             name = "Xbox Wireless Controller",
-            sources = GamepadUi.SOURCE_JOYSTICK or 0x00000401,
+            sources = InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_GAMEPAD,
             isVirtual = false,
-            motionAxes = setOf(GamepadUi.AXIS_X, GamepadUi.AXIS_Y, GamepadUi.AXIS_Z, GamepadUi.AXIS_RZ),
+            motionAxes = sticks + setOf(MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ),
         )
         assertTrue(GamepadUi.isConnectedGamepad(device))
     }
@@ -81,10 +84,22 @@ class GamepadPresenceTest {
         val device = GamepadDeviceInfo(
             id = 13,
             name = "8BitDo Pro 2",
-            sources = GamepadUi.SOURCE_JOYSTICK,
+            sources = InputDevice.SOURCE_JOYSTICK,
             isVirtual = false,
-            motionAxes = setOf(GamepadUi.AXIS_X, GamepadUi.AXIS_Y),
+            motionAxes = sticks,
         )
         assertTrue(GamepadUi.isConnectedGamepad(device))
+    }
+
+    @Test
+    fun rightStickUsesOneCompletePairAndPrefersTheStandardAxes() {
+        val rotation = setOf(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        val device = GamepadDeviceInfo(5, "Gamepad", InputDevice.SOURCE_JOYSTICK, false, rotation)
+        assertTrue(GamepadUi.isConnectedGamepad(device))
+        assertFalse(GamepadUi.isConnectedGamepad(device.copy(motionAxes = setOf(MotionEvent.AXIS_Z, MotionEvent.AXIS_RY))))
+        val partial = rotation + MotionEvent.AXIS_Z
+        assertEquals(RightStickAxes.RX_RY, rightStickAxes { it in partial })
+        val complete = partial + MotionEvent.AXIS_RZ
+        assertEquals(RightStickAxes.Z_RZ, rightStickAxes { it in complete })
     }
 }

@@ -1,11 +1,12 @@
 //! Guest name resolution for Linux guest sessions.
 //!
-//! Rootfs images ship an empty `/etc/resolv.conf`, so the guest could not resolve names. The
-//! Android side reports the active network's DNS servers ([`set_servers`]); the session writes
-//! [`resolv_conf`] into its runtime dir and binds that file over `/etc/resolv.conf`. Nothing here
-//! invents a public resolver: with no usable server the guest keeps the rootfs file.
+//! Android supplies the initial network and subsequent changes. The single guest
+//! worker owns the file binding, including when the device starts offline.
 
+use std::fs;
+use std::io::{self, Write};
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// glibc reads at most `MAXNS` (3) `nameserver` lines.
@@ -15,18 +16,66 @@ pub const GUEST_RESOLV_CONF: &str = "/etc/resolv.conf";
 /// File name of the generated copy inside the session runtime dir.
 pub const RESOLV_CONF_NAME: &str = "resolv.conf";
 
-static SERVERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Record the DNS servers of the current Android network (raw strings, validated on use).
-pub fn set_servers(servers: Vec<String>) {
-    if let Ok(mut slot) = SERVERS.lock() {
-        *slot = servers;
-    }
+struct Resolvers {
+    text: String,
+    file: Option<PathBuf>,
 }
 
-/// The last servers passed to [`set_servers`].
-pub fn servers() -> Vec<String> {
-    SERVERS.lock().map(|s| s.clone()).unwrap_or_default()
+static CURRENT: Mutex<Resolvers> = Mutex::new(Resolvers {
+    text: String::new(),
+    file: None,
+});
+
+/// A guest may open the file while Android reports a new network. Replace the
+/// directory entry, never truncate a live reader's file or follow a guest link.
+fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let temp = path.with_added_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = fs::File::create_new(&temp)?;
+    let result = file.write_all(text.as_bytes()).and_then(|()| {
+        drop(file);
+        fs::rename(&temp, path)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+pub fn set_servers(servers: &[String]) -> io::Result<()> {
+    let text = resolv_conf(servers).unwrap_or_default();
+    let mut current = CURRENT.lock().unwrap();
+    if current.text == text {
+        return Ok(());
+    }
+    if let Some(path) = &current.file
+        && let Err(error) = replace(path, &text)
+    {
+        // Never leave the previous network's resolvers active after a failed switch.
+        if let Err(remove) = fs::remove_file(path)
+            && remove.kind() != io::ErrorKind::NotFound
+        {
+            return Err(remove);
+        }
+        current.text.clear();
+        return Err(error);
+    }
+    current.text = text;
+    Ok(())
+}
+
+pub struct Binding(());
+
+pub fn bind(path: &Path) -> io::Result<Binding> {
+    let mut current = CURRENT.lock().unwrap();
+    replace(path, &current.text)?;
+    current.file = Some(path.to_owned());
+    Ok(Binding(()))
+}
+
+impl Drop for Binding {
+    fn drop(&mut self) {
+        CURRENT.lock().unwrap().file = None;
+    }
 }
 
 /// One `nameserver` entry: an IP literal, optionally with a `%scope` for IPv6 link-local
@@ -139,8 +188,50 @@ mod tests {
     }
 
     #[test]
-    fn set_and_read_servers() {
-        set_servers(vec!["9.9.9.9".into()]);
-        assert_eq!(servers(), vec!["9.9.9.9".to_owned()]);
+    fn live_binding_tracks_reconnects_and_preserves_open_readers() {
+        let runtime = std::env::temp_dir().join(format!("lunet-dns-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&runtime).unwrap();
+        let file = runtime.join(RESOLV_CONF_NAME);
+        let first = runtime.join("first");
+        fs::write(&file, "stale").unwrap();
+        set_servers(&[]).unwrap();
+        let binding = bind(&file).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"");
+
+        set_servers(&["192.0.2.1".into()]).unwrap();
+        fs::hard_link(&file, &first).unwrap();
+        set_servers(&["192.0.2.1".into(), "192.0.2.1".into()]).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                file.metadata().unwrap().ino(),
+                first.metadata().unwrap().ino()
+            );
+        }
+        set_servers(&["2001:db8::3".into()]).unwrap();
+        assert!(
+            fs::read_to_string(&first)
+                .unwrap()
+                .ends_with("nameserver 192.0.2.1\n")
+        );
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .ends_with("nameserver 2001:db8::3\n")
+        );
+        set_servers(&[]).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"");
+        drop(binding);
+        set_servers(&["192.0.2.2".into()]).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"");
+        let next = bind(&file).unwrap();
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .ends_with("nameserver 192.0.2.2\n")
+        );
+        drop(next);
+        fs::remove_dir_all(runtime).unwrap();
     }
 }

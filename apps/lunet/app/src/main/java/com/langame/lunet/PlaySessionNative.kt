@@ -72,15 +72,10 @@ object PlaySessionNative {
         title: DirectTitle? = null,
         menuOnly: Boolean = false,
         steamAction: SteamClientAction? = null,
-        protonInstall: String? = null,
     ): String {
         val files = context.filesDir
         require(!direct || (type == GuestSessionType.STEAM && game != null)) { "steamDirect: Steam game id required" }
         require(steamAction == null || (type == GuestSessionType.STEAM && game == null && !direct && title == null))
-        if (protonInstall != null) {
-            require(type == GuestSessionType.STEAM && !direct && game != null && steamAction == null && title == null)
-            SteamProtonPlan.dependencyName(protonInstall)
-        }
         require(!menuOnly || type == GuestSessionType.X11ECHO) { "OpenTTD menu requires x11echo" }
         require(title == null || (type == GuestSessionType.D3D11 && !direct)) { "localDirect/epicDirect: d3d11 session type required" }
         val desktop = if (type == GuestSessionType.DESKTOP) ComponentManager.desktopKit(context) else null
@@ -102,7 +97,6 @@ object PlaySessionNative {
                 val steam = JSONObject().put("hostSteamDir", hostSteamDir)
                 if (game != null) steam.put("game", game)
                 if (steamAction != null) steam.put("action", steamAction.json())
-                if (protonInstall != null) steam.put("protonInstall", protonInstall)
                 JSONObject().put(if (direct) "steamDirect" else "steam", steam)
             }
             GuestSessionType.X11ECHO -> JSONObject().put("x11echo", JSONObject().put(

@@ -135,6 +135,7 @@
     <string name="steam_refresh_failed">Could not refresh. Showing the last known progress.</string>
     <string name="steam_read_only">Steam cannot run on this device right now. Showing the last known progress.</string>
     <string name="steam_open_downloads">Open Steam downloads</string>
+    <string name="steam_download_network">A VPN or proxy is active. If downloads are slow, check the download region and speed limit in Steam → Settings → Downloads.</string>
     <string name="steam_progress_delay">Progress may lag. Use Steam to pause or resume downloads or update games.</string>
     <string name="steam_download">Downloading</string>
     <string name="steam_staging">Writing to disk</string>
@@ -181,17 +182,13 @@
     <string name="steam_prepare_runtime">Prepare game runtime</string>
     <string name="steam_install_version">Install %1$s and keep the current Wine installation.</string>
     <string name="steam_switch_tool">Change this game’s compatibility tool. You can switch back at any time.</string>
-    <string name="steam_install_valve">Steam needs to install %1$s. This game will temporarily use Steam’s Proton 11.0-3 (ARM64). Wait for installation to finish on the Steam downloads page, exit Steam and launch the game here. Lunet will switch to %2$s automatically.</string>
+    <string name="steam_install_valve">Steam will download %1$s and any required files. Allow a few GB on Wi-Fi. Steam may restart once to switch to %2$s.</string>
     <string name="steam_install_manual">Steam will ask to install %1$s on the next launch.</string>
-    <string name="steam_install_automatic">Steam needs to install %1$s. The first download may take several GB. Wi-Fi is recommended. Confirm installation in Steam. The game will launch when it finishes.</string>
     <string name="steam_enable">Enable</string>
-    <string name="steam_install_in_steam">Open Steam to install</string>
     <string name="steam_install_and_launch">Install and launch</string>
-    <string name="steam_waiting_install">Waiting for Steam to finish installing. Launch the game again from the library when the download is complete.</string>
     <string name="steam_prepare_failed">Could not continue setup. Return to the library and try again.</string>
     <string name="steam_installation_changed">Steam installation changed. Restart the game.</string>
     <string name="steam_runtime_changed">Steam runtime components changed. Restart the game.</string>
     <string name="steam_unknown_runtime">Unrecognized Steam runtime component</string>
-    <string name="steam_component_changed">Steam components changed. Return to the library and try again.</string>
     <string name="steam_step_status">%1$s, %2$s</string>
 </resources>

@@ -124,7 +124,6 @@ fn linux_guest_spec_parses_vkcube_and_steam() {
             host_steam_dir: "/storage/emulated/0/Steam".into(),
             game: None,
             action: None,
-            proton_install: None,
         }
     );
 }
@@ -218,25 +217,18 @@ fn bundle_mode_steam_launch_keeps_the_app_id() {
 }
 
 #[test]
-fn steam_proton_setup_keeps_game_pins_and_is_limited_to_two_official_tools() {
+fn steam_runtime_setup_uses_the_pinned_game_launch() {
     let mut raw = linux_spec();
-    raw["guest"] = json!({"steam":{"hostSteamDir":"/files/steam", "game":"1384160"}});
+    raw["guest"] = json!({"steam": {"hostSteamDir":"/steam", "game":"1384160"}});
     raw["components"]["game"] = json!("1384160");
-    for id in ["4628740","4185400"] {
-        raw["guest"]["steam"]["protonInstall"] = json!(id);
-        let launch = linux(raw.clone()).unwrap();
-        assert_eq!(launch.guest.steam_game(None), Some("1384160"));
-        assert_eq!(launch.guest.steam_client_args(None), [format!("steam://install/{id}")]);
-    }
-    for id in ["570", "04628740", "4185400/1", "4185400 -dev"] {
+    let launch = linux(raw.clone()).unwrap();
+    assert_eq!(launch.guest.steam_game(None), Some("1384160"));
+    assert_eq!(launch.guest.steam_client_args(None), ["steam://rungameid/1384160"]);
+    // A client action cannot replace the game or its component pins.
+    for id in ["4628740", "4185400", "570", "04628740", "4185400/1", "4185400 -dev"] {
         raw["guest"]["steam"]["protonInstall"] = json!(id);
         assert!(linux(raw.clone()).is_err());
     }
-    raw["guest"]["steam"]["protonInstall"] = json!("4185400");
-    raw["guest"]["steam"]["game"] = json!("570");
-    assert!(linux(raw.clone()).is_err());
-    raw["guest"]["steam"]["game"] = Value::Null;
-    assert!(linux(raw).is_err());
 }
 
 #[test]

@@ -8,6 +8,34 @@ import org.junit.Test
 
 class LinuxPointerInputTest {
     @Test
+    fun gradualSwipeAndReturnCannotClickOrOpenTheKeyboard() {
+        val tap = PointerTap(8f)
+        tap.begin()
+        repeat(12) { tap.move(1f, 0f) }
+        repeat(12) { tap.move(-1f, 0f) }
+        assertFalse(tap.finish(0f, 0f, 180))
+
+        tap.begin()
+        repeat(12) { tap.move(0f, -2f) }
+        assertFalse(tap.finish(0f, 0f, 150))
+    }
+
+    @Test
+    fun tapChecksTheLastSampleAndIgnoresCancelledContacts() {
+        val tap = PointerTap(8f)
+        tap.begin()
+        assertFalse(tap.finish(9f, 0f, 50))
+        tap.begin()
+        tap.cancel()
+        assertFalse(tap.finish(0f, 0f, 50))
+        tap.begin()
+        assertFalse(tap.finish(0f, 0f, 250))
+        tap.begin()
+        repeat(10) { tap.move(2f, 0f); tap.move(-2f, 0f) }
+        assertTrue(tap.finish(3f, -2f, 150))
+    }
+
+    @Test
     fun screenOriginIsSharedByTouchAndCursor() {
         val mapper = PointerCoordinateMapper()
         mapper.update(40f, 12f, 2322f, 1038f, 2322f, 1038f)

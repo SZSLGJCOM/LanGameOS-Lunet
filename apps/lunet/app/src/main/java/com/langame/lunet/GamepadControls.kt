@@ -6,7 +6,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal interface GamepadActions {
@@ -20,14 +19,16 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     private class PhysicalPad {
         var buttons = 0
         var hat = 0
-        val axes = IntArray(6)
-        val triggerKeys = IntArray(2)
+        val sticks = FloatArray(4)
+        val lt = GamepadTrigger()
+        val rt = GamepadTrigger()
     }
 
     private val devices = mutableMapOf<Int, PhysicalPad>()
     private val held = IntArray(14)
     private val touchAxes = IntArray(6)
     private val physicalAxes = IntArray(6)
+    private val sticks = FloatArray(4)
     private val gyroAxes = IntArray(2)
     private var ltActive = false
     var onLeftTriggerChanged: ((Boolean) -> Unit)? = null
@@ -75,6 +76,7 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     }
 
     private fun currentAxis(index: Int): Int {
+        if (index >= 4) return maxOf(physicalAxes[index], touchAxes[index])
         val base = if (physicalAxes[index] != 0) physicalAxes[index] else touchAxes[index]
         return when (index) {
             2 -> (base + gyroAxes[0]).coerceIn(-32767, 32767)
@@ -152,8 +154,8 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L2 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
             val device = devices.getOrPut(event.deviceId) { PhysicalPad() }
-            val index = if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L2) 0 else 1
-            device.triggerKeys[index] = if (event.action == KeyEvent.ACTION_DOWN) 32767 else 0
+            val trigger = if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L2) device.lt else device.rt
+            trigger.key(event.action == KeyEvent.ACTION_DOWN, event.hasTriggerAxis())
             mergePhysical()
             return true
         }
@@ -177,17 +179,16 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
     fun motion(event: MotionEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.actionMasked != MotionEvent.ACTION_MOVE) return false
         val device = devices.getOrPut(event.deviceId) { PhysicalPad() }
-        for ((index, androidAxis) in listOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z,
-            MotionEvent.AXIS_RZ, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER).withIndex()) {
-            val value = event.getAxisValue(androidAxis)
-            val flat = event.device?.getMotionRange(androidAxis, event.source)?.flat ?: 0.1f
-            val normalized = if (abs(value) <= flat) 0f else value.coerceIn(if (index >= 4) 0f else -1f, 1f)
-            device.axes[index] = (normalized * 32767 * if (index == 1 || index == 3) -1 else 1).roundToInt()
+        event.readGamepadMotion(defaultFlat = .1f) { lx, ly, rx, ry, hatX, hatY, lt, rt ->
+            device.sticks[0] = lx
+            device.sticks[1] = -ly
+            device.sticks[2] = rx
+            device.sticks[3] = -ry
+            device.lt.motion(lt)
+            device.rt.motion(rt)
+            device.hat = (if (hatY < -.5f) 1 shl 10 else if (hatY > .5f) 1 shl 11 else 0) or
+                (if (hatX < -.5f) 1 shl 12 else if (hatX > .5f) 1 shl 13 else 0)
         }
-        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        device.hat = (if (hatY < -.5f) 1 shl 10 else if (hatY > .5f) 1 shl 11 else 0) or
-            (if (hatX < -.5f) 1 shl 12 else if (hatX > .5f) 1 shl 13 else 0)
         mergePhysical()
         return true
     }
@@ -198,17 +199,25 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
 
     /** Several Android devices share one remote seat. An unplug must leave all other owners intact. */
     private fun mergePhysical() {
-        val buttons = devices.values.fold(0) { bits, device -> bits or device.buttons or device.hat }
+        sticks.fill(0f)
+        var buttons = 0
+        var lt = 0f
+        var rt = 0f
+        for (device in devices.values) {
+            buttons = buttons or device.buttons or device.hat
+            sticks.mergeSticks(device.sticks)
+            lt = maxOf(lt, device.lt.value)
+            rt = maxOf(rt, device.rt.value)
+        }
         for (i in held.indices) if (buttons and (1 shl i) == 0) button(i, false, 2)
         for (i in held.indices) if (buttons and (1 shl i) != 0) button(i, true, 2)
         for (i in physicalAxes.indices) {
-            var value = 0
-            for (device in devices.values) {
-                // Some controllers report a trigger as both a key and an analog axis.
-                val analog = device.axes[i]
-                val next = if (i >= 4 && analog == 0) device.triggerKeys[i - 4] else analog
-                if (abs(next) > abs(value)) value = next
+            val pressure = when (i) {
+                4 -> lt
+                5 -> rt
+                else -> sticks[i]
             }
+            val value = (pressure * 32767).roundToInt()
             if (physicalAxes[i] != value) axis(i, value, physicalAxes)
         }
     }

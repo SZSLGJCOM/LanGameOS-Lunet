@@ -133,6 +133,7 @@
     <string name="steam_refresh_failed">无法刷新，仍显示上次的下载进度。</string>
     <string name="steam_read_only">本机暂时无法运行 Steam，仅显示上次记录的进度。</string>
     <string name="steam_open_downloads">打开 Steam 下载</string>
+    <string name="steam_download_network">当前使用 VPN 或代理。下载慢时，可在 Steam「设置 → 下载」中检查下载地区和限速。</string>
     <string name="steam_progress_delay">进度可能有延迟。可在 Steam 中暂停、继续下载或更新游戏。</string>
     <string name="steam_download">下载</string>
     <string name="steam_staging">写入磁盘</string>
@@ -179,17 +180,13 @@
     <string name="steam_prepare_runtime">准备游戏运行环境</string>
     <string name="steam_install_version">安装 %1$s，保留现有 Wine。</string>
     <string name="steam_switch_tool">将为这款游戏切换兼容工具，随时可以恢复。</string>
-    <string name="steam_install_valve">需要安装 %1$s。将暂时为本游戏选择 Steam 的 Proton 11.0-3 (ARM64)。请在 Steam 下载页等待安装完成，退出 Steam，再从这里启动游戏。届时将自动切换到 %2$s。</string>
+    <string name="steam_install_valve">Steam 将下载 %1$s 和所需文件，可能需要数 GB 流量，建议使用 Wi-Fi。安装后 Steam 可能会重启一次，切换到 %2$s。</string>
     <string name="steam_install_manual">下次启动时，Steam 将提示安装 %1$s。</string>
-    <string name="steam_install_automatic">需要通过 Steam 安装 %1$s，首次下载可能需要数 GB。建议连接 Wi-Fi，在 Steam 中确认安装，完成后自动启动游戏。</string>
     <string name="steam_enable">启用</string>
-    <string name="steam_install_in_steam">打开 Steam 安装</string>
     <string name="steam_install_and_launch">安装并启动</string>
-    <string name="steam_waiting_install">仍在等待 Steam 完成安装。下载完成后，请从游戏库重新启动。</string>
     <string name="steam_prepare_failed">无法继续准备游戏，请返回游戏库重试。</string>
     <string name="steam_installation_changed">Steam 的安装状态已变化，请重新启动游戏。</string>
     <string name="steam_runtime_changed">Steam 运行组件状态已变化，请重新启动游戏。</string>
     <string name="steam_unknown_runtime">无法识别的 Steam 运行组件</string>
-    <string name="steam_component_changed">Steam 的组件状态已变化，请返回游戏库重试。</string>
     <string name="steam_step_status">%1$s，%2$s</string>
 </resources>

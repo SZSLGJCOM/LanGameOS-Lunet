@@ -9,10 +9,10 @@ pub(super) fn configure(
     dirs: &SessionDirs,
     config: &SessionConfig,
     tier: Option<GpuTier>,
-) -> Result<ShimSource, WorkerFailure> {
+) -> Result<(ShimSource, crate::guest_dns::Binding), WorkerFailure> {
     let runtime = Path::new(&dirs.runtime_dir);
     let guest_dir = runtime.parent().unwrap_or(runtime);
-    bind_network(spec, dirs, runtime)?;
+    let dns = bind_network(spec, dirs, runtime)?;
     let mut input = InputHelpers::select(Path::new(&dirs.native_lib_dir), Path::new(&dirs.rootfs));
     if config.kind.profile() == GuestProfile::Steam && input.incomplete() {
         let failed = |e| invalid(format!("准备手柄输入组件失败：{e}"));
@@ -30,24 +30,21 @@ pub(super) fn configure(
     let evdevd = bind_input(spec, dirs, runtime, guest_dir, input)?;
     bind_audio(spec, dirs, runtime);
     bind_exports(spec, dirs, runtime, guest_dir);
-    Ok(evdevd)
+    Ok((evdevd, dns))
 }
 
 fn bind_network(
     spec: &mut ProotSpec,
     dirs: &SessionDirs,
     runtime: &Path,
-) -> Result<(), WorkerFailure> {
-    // Guest DNS: the Android network's servers over the rootfs' (empty) /etc/resolv.conf.
-    // The file bind is omitted when Android reports no DNS servers.
-    if let Some(text) = crate::guest_dns::resolv_conf(&crate::guest_dns::servers()) {
-        let host = runtime.join(crate::guest_dns::RESOLV_CONF_NAME);
-        std::fs::write(&host, text).map_err(|e| invalid(format!("resolv.conf: {e}")))?;
-        spec.binds.push(Bind {
-            host: host.to_string_lossy().into_owned(),
-            guest: crate::guest_dns::GUEST_RESOLV_CONF.to_owned(),
-        });
-    }
+) -> Result<crate::guest_dns::Binding, WorkerFailure> {
+    // Keep the bind even offline so a later network change reaches the running guest.
+    let host = runtime.join(crate::guest_dns::RESOLV_CONF_NAME);
+    let dns = crate::guest_dns::bind(&host).map_err(|e| invalid(format!("resolv.conf: {e}")))?;
+    spec.binds.push(Bind {
+        host: host.to_string_lossy().into_owned(),
+        guest: crate::guest_dns::GUEST_RESOLV_CONF.to_owned(),
+    });
     // Guest TLS CA bundle: fresh lunet-rootfs-steamos-aarch64 trees have dangling symlinks from
     // /etc/ssl/certs/ca-certificates.crt -> ../../ca-certificates/extracted/tls-ca-bundle.pem.
     // Synthesize a PEM bundle from Android's read-only system trust store when missing so Steam
@@ -95,7 +92,7 @@ fn bind_network(
             ));
         }
     }
-    Ok(())
+    Ok(dns)
 }
 
 fn bind_input(

@@ -4,6 +4,7 @@ import java.io.File
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -22,22 +23,16 @@ class BundledSteamCompatibilityTest {
         assertTrue(records.getValue("4148240").controls.contains("方向键"))
         val table = MiniJson.parse(File(main, "res/raw/steam_compatibility.json").readText(), strict = true) as Map<*, *>
         val tools = table["games"] as Map<*, *>
+        assertEquals(SteamProtonTool.Mobile.id, tools["2445690"])
         for (id in records.keys) {
             val tool = tools[id] as String?
-            assertTrue(SteamProtonPlan.recommended(SteamProtonMode.Auto, tool))
-            assertFalse(SteamProtonPlan.recommended(SteamProtonMode.Original, tool))
+            assertNotNull(SteamProtonPlan.selected(SteamProtonMode.Auto, tool))
+            assertNull(SteamProtonPlan.selected(SteamProtonMode.Original, tool))
         }
         // A Proton recommendation alone is not an observation of a particular game build.
         assertEquals(SteamProtonTool.Mobile.id, tools["1384160"])
         assertNull(records["1384160"])
         assertNull(records["570"])
-    }
-
-    @Test fun lostCastle2UsesSteamProtonUnlessTheUserRestoresDirectLaunch() {
-        val table = MiniJson.parse(File(main, "res/raw/steam_compatibility.json").readText(), strict = true) as Map<*, *>
-        val tool = (table["games"] as Map<*, *>)["2445690"] as String?
-        assertTrue(SteamProtonPlan.recommended(SteamProtonMode.Auto, tool))
-        assertFalse(SteamProtonPlan.recommended(SteamProtonMode.Original, tool))
     }
 
     @Test fun k50CombatDoesNotInheritMenuOnlyOrFullLevelClaims() {

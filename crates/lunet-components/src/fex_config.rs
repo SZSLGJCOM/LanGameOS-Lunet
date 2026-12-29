@@ -20,7 +20,7 @@ use sha2_compat::{Digest, Sha256};
 use crate::error::{ComponentError, Result};
 use crate::manifest::{Slot, safe_name};
 use crate::session::{GuestProfile, SessionSnapshot, fex_rootfs};
-use crate::store::write_atomic;
+use crate::store::write_guest_file;
 
 /// Guest directory the generated FEX configuration is bound to.
 pub const GUEST_FEX_CONFIG_DIR: &str = "/opt/lunet/fex-config";
@@ -136,7 +136,7 @@ pub fn config_json(snapshot: &SessionSnapshot, env: &[(String, String)]) -> Valu
 /// A PRoot bind (host, guest) and the environment entry that exposes the config.
 pub type Exposure = ((String, String), (String, String));
 
-/// Write `Config.json` for the session into `dir` (atomically, replacing an older one) and
+/// Refresh `Config.json` for the session in `dir` when its contents change and
 /// return the bind and environment entry that expose it. `None` when neither `X86Emulator` nor
 /// `FexDll` (ARM64EC/WoW64 in-process FEX) is pinned.
 pub fn write_config(
@@ -152,7 +152,7 @@ pub fn write_config(
     }
     fs::create_dir_all(dir)?;
     let bytes = serde_json::to_vec_pretty(&config_json(snapshot, env))?;
-    write_atomic(&dir.join("Config.json"), &bytes)?;
+    write_guest_file(&dir.join("Config.json"), &bytes, None)?;
     Ok(Some((
         (dir.to_string_lossy().into_owned(), GUEST_FEX_CONFIG_DIR.to_owned()),
         (FEX_CONFIG_ENV.to_owned(), format!("{GUEST_FEX_CONFIG_DIR}/")),
@@ -183,6 +183,28 @@ mod fex_config_option_tests {
             game: Some("570".into()),
             components,
         }
+    }
+
+    #[test]
+    fn repeated_launch_reuses_config_until_an_option_changes() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = crate::tests::scratch();
+        let path = dir.join("Config.json");
+        let snapshot = pinned_session();
+        let launch = |tso: &str| {
+            write_config(&dir, &snapshot, &[("FEX_TSOENABLED".into(), tso.into())]).unwrap().unwrap()
+        };
+        let first = launch("1");
+        let stamp = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        fs::File::options().write(true).open(&path).unwrap().set_modified(stamp).unwrap();
+        assert_eq!(launch("1"), first);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), stamp);
+
+        launch("0");
+        let updated: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(updated["Config"]["TSOEnabled"], "0");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

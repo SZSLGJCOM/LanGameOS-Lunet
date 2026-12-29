@@ -96,6 +96,16 @@ fn mobile_checks_all_three_steam_bridges_and_the_installed_build() {
     assert_eq!(mobile_dependencies(steam).unwrap(), [PROTON]);
     acf(steam, PROTON, VALVE, 4);
     assert!(mobile_dependencies(steam).unwrap().is_empty());
+    let paths = mobile_bridge(steam).unwrap().unwrap();
+    for (host, guest) in &paths {
+        let relative = guest.strip_prefix("compatibilitytools.d/proton-lunet-mobile-arm64/").unwrap();
+        assert_eq!(std::path::Path::new(host), valve.join(relative));
+        assert_eq!(std::fs::read(host).unwrap(), b"complete");
+        assert!(!steam.join(guest).exists());
+    }
+    assert!(paths.iter().any(|(_, guest)| guest.ends_with("/aarch64-unix/lsteamclient.so")));
+    assert!(paths.iter().any(|(_, guest)| guest.ends_with("/aarch64-windows/lsteamclient.dll")));
+    assert!(paths.iter().any(|(_, guest)| guest.ends_with("/i386-windows/lsteamclient.dll")));
     write(&valve.join("version"), "changed");
     assert!(mobile_dependencies(steam).unwrap_err().contains("11.0-3"));
 }

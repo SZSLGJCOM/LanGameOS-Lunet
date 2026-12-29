@@ -1,6 +1,8 @@
 package com.langame.lunet
 
 import android.app.Activity
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.text.InputFilter
@@ -121,7 +123,11 @@ internal class SteamDownloads(
             else for (dir in roots) sheet.action(uiText(R.string.steam_open_downloads), description = dir.path) {
                 launch(SteamClientAction.Downloads, dir.path)
             }
-            sheet.text(uiText(R.string.steam_progress_delay))
+            val network = activity.getSystemService(ConnectivityManager::class.java)
+            val vpn = network?.getNetworkCapabilities(network.activeNetwork)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            sheet.text(uiText(if (vpn || network?.defaultProxy != null) R.string.steam_download_network
+                else R.string.steam_progress_delay))
         }
         val refresh = object : Runnable {
             override fun run() {

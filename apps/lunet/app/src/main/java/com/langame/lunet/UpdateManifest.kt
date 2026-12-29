@@ -91,17 +91,19 @@ internal object UpdateProtocol {
         return MiniJson.parse(text, strict = true).obj()
     }
 
-    private fun providers(urls: List<String>) = urls.map {
-        when (val host = URI(it).host.lowercase()) {
-            "raw.githubusercontent.com" -> "github.com"
-            "api.gitcode.com" -> "gitcode.com"
-            else -> host
-        }
+    /** Feeds and downloads share a route, but each host still needs explicit trust. */
+    fun provider(url: String): String = when (val host = URI(url).host.lowercase()) {
+        "raw.githubusercontent.com" -> "github.com"
+        "api.gitcode.com" -> "gitcode.com"
+        else -> host
     }
+
+    fun validMirrors(urls: List<String>, hosts: Set<String>): Boolean =
+        urls.all { https(it, hosts) } && urls.map(::provider).distinct().size >= 2
 
     private fun urls(value: Any?, hosts: Set<String>): List<String> {
         val list = value.strings(2..8)
-        require(list.all { https(it, hosts) && URI(it).rawQuery == null } && providers(list).distinct().size >= 2)
+        require(validMirrors(list, hosts) && list.all { URI(it).rawQuery == null })
         require(list.map(::fileName).distinct().size == 1)
         return list
     }
@@ -141,7 +143,7 @@ internal object UpdateProtocol {
             val digest = entry["sha256"].str()
             require(hex.matches(digest))
             val mirrors = urls(entry["urls"], config.trustedHosts)
-            require(providers(mirrors) == providers(config.feeds.getValue(channel)))
+            require(mirrors.map(::provider) == config.feeds.getValue(channel).map(::provider))
             return UpdateFile(entry["size"].number(limit), digest, mirrors)
         }
         val app = if ("app" in root) {

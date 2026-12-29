@@ -324,20 +324,29 @@ fn runtime_ready(dir: &Path) -> Result<bool, String> {
     Ok(found.iter().all(|v| *v))
 }
 
-// Only the Steam client supplies the Steamworks bridge. Mobile ships its own
-// Wine and media libraries and does not need a separate Steam Linux Runtime.
-pub(super) fn mobile_dependencies(steam: &Path) -> Result<Vec<u32>, String> {
+// Wine loads the Unix side during DLL initialization, before the game's prefix
+// links alone are sufficient. Expose only Steam's matching pair of DLLs and
+// their Unix library in Mobile's loader directories for this session.
+pub(super) fn mobile_bridge(steam: &Path) -> Result<Option<[(String, String); 3]>, String> {
     let apps = steam.join("steamapps");
+    let valve = apps.join("common").join(VALVE);
     let bridge = [
         "files/lib/wine/aarch64-unix/lsteamclient.so",
         "files/lib/wine/aarch64-windows/lsteamclient.dll",
         "files/lib/wine/i386-windows/lsteamclient.dll",
     ];
-    if complete(&apps, PROTON, VALVE) && proton_ready(&apps.join("common").join(VALVE), &bridge)? {
-        Ok(Vec::new())
-    } else {
-        Ok(vec![PROTON])
+    if !complete(&apps, PROTON, VALVE) || !proton_ready(&valve, &bridge)? {
+        return Ok(None);
     }
+    Ok(Some(bridge.map(|relative| {
+        let source = valve.join(relative);
+        let target = format!("{TOOLS}/{}/{relative}", super::mobile::TOOL);
+        (source.to_string_lossy().into_owned(), target)
+    })))
+}
+
+pub(super) fn mobile_dependencies(steam: &Path) -> Result<Vec<u32>, String> {
+    Ok(if mobile_bridge(steam)?.is_some() { Vec::new() } else { vec![PROTON] })
 }
 
 /// Only the main library is mounted at the paths used by lunet-proton. Never

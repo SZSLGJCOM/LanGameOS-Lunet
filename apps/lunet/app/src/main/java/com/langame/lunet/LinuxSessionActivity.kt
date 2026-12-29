@@ -189,7 +189,11 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
                             if (h != 0L && h == handle()) {
                                 GuestLaunchStatus.cursor(status)?.let { pointerInput.syncCursor(it, seatRevision) }
                             }
-                            applyPoll(status, xim, steam)
+                            val setup = if (h != 0L && h == handle()) startup?.takeSetup() else null
+                            if (setup != null && svc != null) {
+                                finishSteamSetup(svc, setup)
+                                false
+                            } else applyPoll(status, xim, steam)
                         } catch (t: Throwable) {
                             Log.e(TAG, "applyPoll caught exception", t)
                             LunetDiagnostics.fault("lunet.session", "Session UI poll exception: ${t.message ?: t.javaClass.simpleName}", t)
@@ -450,7 +454,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
     }
 
     private var pendingSteamAction: SteamClientAction? = null
-    private var pendingProtonTools: List<String>? = null
+    private var pendingSetupTool: SteamProtonTool? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -458,7 +462,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         if (guestKind(intent) != null) {
             restartProgressPolling()
             pendingSteamAction = null
-            pendingProtonTools = null
+            pendingSetupTool = null
             if (awaitingRootfsImport) {
                 rootfsInstaller?.cancel()
                 rootfsInstaller = null
@@ -822,13 +826,13 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         }
         val steamDir = intent.getStringExtra(EXTRA_STEAM_DIR)?.let(::File)
             ?: GuestRuntimeFiles.defaultSteamDir(this)
-        if (intent.hasExtra(SteamProtonDownloads.EXTRA) && pendingProtonTools == null) {
+        if (intent.hasExtra(SteamProtonSetup.EXTRA) && pendingSetupTool == null) {
             val game = intent.getStringExtra(EXTRA_GAME)
-            val ticket = intent.getStringExtra(SteamProtonDownloads.EXTRA)
+            val ticket = intent.getStringExtra(SteamProtonSetup.EXTRA)
             if (type == GuestSessionType.STEAM && !direct && steamDir != null && game != null && ticket != null) {
-                pendingProtonTools = SteamProtonDownloads.redeem(this, ticket, game, steamDir)
+                pendingSetupTool = SteamProtonSetup.redeem(this, ticket, game, steamDir)
             }
-            if (pendingProtonTools == null) {
+            if (pendingSetupTool == null) {
                 showFailure(TakeoverError(uiText(R.string.session_expired_setup), uiText(R.string.session_launch_again)))
                 return
             }
@@ -860,10 +864,10 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
                 type, steamDir, surface, intent.getStringExtra(EXTRA_GAME), direct, title = title,
                 menuOnly = menuOnly,
                 steamAction = pendingSteamAction,
-                protonTools = pendingProtonTools.orEmpty(),
+                setupTool = pendingSetupTool,
             )
-            pendingProtonTools = null
-            intent.removeExtra(SteamProtonDownloads.EXTRA)
+            pendingSetupTool = null
+            intent.removeExtra(SteamProtonSetup.EXTRA)
             pendingSteamAction = null
             intent.removeExtra(EXTRA_STEAM_ACTION)
             pointerInput.resetSeat()
@@ -1017,6 +1021,27 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         } else {
             overlay.animate().cancel()
             remove()
+        }
+    }
+
+    private fun finishSteamSetup(svc: LinuxSessionService, setup: SteamStartup.Setup) {
+        val launch = intent
+        svc.stopSession()
+        sessionFiles = SessionFiles.Preparing
+        takeover.reveal()
+        takeover.showStep(TakeoverState(TakeoverStep.Preparing, HomeUiText.takeoverPreparing, null, false))
+        ComponentManager.submit({
+            SteamProtonSetup.complete(applicationContext, setup)
+        }) { result ->
+            ui.post {
+                if (isFinishing || isDestroyed || endGuard.requested || intent !== launch) return@post
+                sessionFiles = SessionFiles.Pending
+                result.fold(
+                    onSuccess = { restartLaunch(Intent(launch)) },
+                    onFailure = { showFailure(TakeoverError(uiText(R.string.steam_tool_failed),
+                        it.message ?: uiText(R.string.steam_prepare_failed))) },
+                )
+            }
         }
     }
 
@@ -1364,7 +1389,8 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             return super.dispatchKeyEvent(event)
         }
         val h = handle()
-        val gamepad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_DPAD)
+        val gamepad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_DPAD) ||
+            event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         // While the pad is edited the gamepad moves between 「完成 / 恢复默认 / 不透明度」 and
         // nothing reaches the guest; B / back finishes the edit.
         if (editingPad) {
@@ -1385,7 +1411,8 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         ) {
             if (onMenuChord(event)) return true
             val key = event.keyCode
-            if (padOutput.physicalKey(key, remap[key] ?: key, event.action == KeyEvent.ACTION_DOWN, event.deviceId)) return true
+            val down = event.action == KeyEvent.ACTION_DOWN
+            if (padOutput.physicalKey(key, remap[key] ?: key, down, event.deviceId, event.hasTriggerAxis())) return true
         }
         if (!gamepad && pointerInput.key(event)) return true
         return super.dispatchKeyEvent(event)
@@ -1657,25 +1684,14 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         val h = handle()
         if (h != 0L && event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) {
             if (editingPad) return true
-            val device = event.device
-            fun axis(id: Int) = event.getAxisValue(id)
-            fun stick(id: Int) = stickAxis(axis(id), device?.getMotionRange(id, event.source)?.flat ?: 0f)
-            val lx = stick(MotionEvent.AXIS_X)
-            val ly = stick(MotionEvent.AXIS_Y)
-            val rx = stick(MotionEvent.AXIS_Z)
-            val ry = stick(MotionEvent.AXIS_RZ)
-            val hatX = axis(MotionEvent.AXIS_HAT_X)
-            val hatY = axis(MotionEvent.AXIS_HAT_Y)
-            val active = PadAutoHide.significant(lx, ly) || PadAutoHide.significant(rx, ry) ||
-                PadAutoHide.significant(hatX, hatY)
-            if (!virtualPad.touching && active && padAutoHide.onGamepadInput(SystemClock.uptimeMillis())) {
-                applyPadVisibility()
+            event.readGamepadMotion(defaultFlat = 0f) { lx, ly, rx, ry, hatX, hatY, lt, rt ->
+                val active = PadAutoHide.significant(lx, ly) || PadAutoHide.significant(rx, ry) ||
+                    PadAutoHide.significant(hatX, hatY) || PadAutoHide.significant(lt, rt)
+                if (!virtualPad.touching && active && padAutoHide.onGamepadInput(SystemClock.uptimeMillis())) {
+                    applyPadVisibility()
+                }
+                padOutput.motion(event.deviceId, remap, lx, ly, rx, ry, hatX, hatY, lt, rt)
             }
-            padOutput.motion(
-                event.deviceId, remap, lx, ly, rx, ry, hatX, hatY,
-                maxOf(axis(MotionEvent.AXIS_LTRIGGER), axis(MotionEvent.AXIS_BRAKE)),
-                maxOf(axis(MotionEvent.AXIS_RTRIGGER), axis(MotionEvent.AXIS_GAS)),
-            )
             return true
         }
         if (pointerInput.generic(event)) return true

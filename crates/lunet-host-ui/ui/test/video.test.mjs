@@ -6,7 +6,13 @@ import {
   bitrateDraft, bitrateMbps, displayChoices, editableValue, editSettings, errorsAfterEdit, fpsSelection,
   matchingPreset, refreshForm, settingErrorText, settingsForm, settingsValues, videoPolicy, VIDEO_PRESETS,
 } from "../src/lib/settings.ts";
-import { videoDetails } from "../src/lib/format.ts";
+import { updateRouteLabel, videoDetails } from "../src/lib/format.ts";
+
+test("update choices keep the configured order without showing download hosts", () => {
+  const feeds = ["api.gitcode.com", "raw.githubusercontent.com", "mirror.example.org"];
+  assert.deepEqual(feeds.map(updateRouteLabel), ["国内线路优先", "海外线路优先", "优先使用线路 3"]);
+  assert.deepEqual(["github.com", "gitcode.com"].map(updateRouteLabel), ["海外线路优先", "国内线路优先"]);
+});
 
 function fields(overrides = {}) {
   const defaults = { maxWidth: 3840, maxHeight: 2160, fps: 240, bitrateBps: 150_000_000, codec: "auto" };

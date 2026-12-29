@@ -19,7 +19,7 @@
     <string name="update_current">No updates available</string>
     <string name="update_partial">Update check incomplete</string>
     <string name="update_partial_desc">No updates found so far. Try again later.</string>
-    <string name="update_install">Download and install</string>
+    <string name="update_install">Install update</string>
     <string name="update_install_desc">%1$s · Confirm installation in Android</string>
     <string name="update_review">Review driver and component updates</string>
     <string name="update_review_desc">With the new catalog, Lunet selects the files each game needs at launch</string>
@@ -47,7 +47,6 @@
     <string name="update_verifying_apk">Verifying package…</string>
     <string name="update_downloading">Downloading %1$d%%</string>
     <string name="update_copying">Copying %1$d%%</string>
-    <string name="update_submitting">Sending package to the Android installer…</string>
     <string name="update_io_error">Couldn’t read or write files. Check your network, folder permissions and free space.</string>
     <string name="update_failed">Update failed</string>
     <string name="update_invalid_files">Couldn’t verify the files. Check for updates again.</string>

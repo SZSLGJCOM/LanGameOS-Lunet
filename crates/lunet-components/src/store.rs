@@ -557,6 +557,32 @@ fn sync_parent(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Avoid syncing a file and its parent on every launch while the store is locked.
+/// Only generated guest files can be reused this way, never transaction records.
+pub(crate) fn write_guest_file(path: &Path, bytes: &[u8], _unix_mode: Option<u32>) -> io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    if let Ok(meta) = path.symlink_metadata()
+        && meta.is_file()
+        && meta.len() == bytes.len() as u64
+    {
+        #[cfg(unix)]
+        let reusable = meta.nlink() == 1 && _unix_mode.is_none_or(|mode| meta.mode() & 0o7777 == mode);
+        #[cfg(not(unix))]
+        let reusable = true;
+        if reusable && fs::read(path).is_ok_and(|current| current == bytes) {
+            return Ok(());
+        }
+    }
+    write_atomic(path, bytes)?;
+    #[cfg(unix)]
+    if let Some(mode) = _unix_mode {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()

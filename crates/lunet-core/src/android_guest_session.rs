@@ -1076,8 +1076,7 @@ fn read_strings(env: &mut jni::Env<'_>, array: &JObjectArray<'_>) -> Result<Vec<
         .collect()
 }
 
-/// `NativeBridge.setGuestDns(servers)`: DNS servers of the active Android network, used by the
-/// next guest session's /etc/resolv.conf (validated in [`crate::guest_dns`]).
+/// Publish the Android default network's resolvers before launch and on changes.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_langame_lunet_NativeBridge_setGuestDns(
     unowned_env: EnvUnowned<'_>,
@@ -1085,7 +1084,10 @@ pub extern "system" fn Java_com_langame_lunet_NativeBridge_setGuestDns(
     servers: JObjectArray<'_>,
 ) {
     native_entry(unowned_env, |env| {
-        crate::guest_dns::set_servers(read_strings(env, &servers).unwrap_or_default());
+        let servers = read_strings(env, &servers).unwrap_or_default();
+        if let Err(error) = crate::guest_dns::set_servers(&servers) {
+            lunet_wl_compositor::android::log::warn(&format!("Guest DNS refresh failed: {error}"));
+        }
     })
 }
 
@@ -1567,7 +1569,7 @@ fn drive_inner(config: &SessionConfig, shared: &Arc<Shared>) -> Result<(), Worke
         audio_mixer.is_some(),
     )?;
     spec.binds.extend(std::mem::take(&mut components.binds));
-    let evdevd = shims::configure(&mut spec, &dirs, config, components.tier)?;
+    let (evdevd, _dns) = shims::configure(&mut spec, &dirs, config, components.tier)?;
     vulkan::apply_components(
         config,
         &dirs,

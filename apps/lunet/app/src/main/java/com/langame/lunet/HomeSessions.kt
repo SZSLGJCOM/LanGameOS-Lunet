@@ -49,15 +49,15 @@ internal class HomeSessions(
         direct: Boolean = false,
         steamDir: String? = null,
         steamAction: SteamClientAction? = null,
-        protonTools: List<String> = emptyList(),
+        setupTool: SteamProtonTool? = null,
     ): Boolean = startSession {
         val intent = Intent(activity, LinuxSessionActivity::class.java)
             .putExtra(LinuxSessionActivity.EXTRA_TYPE, type.code)
         if (game != null) intent.putExtra(LinuxSessionActivity.EXTRA_GAME, game)
-        if (protonTools.isNotEmpty()) {
+        if (setupTool != null) {
             val dir = steamDir ?: requireNotNull(GuestRuntimeFiles.defaultSteamDir(activity)).absolutePath
             intent.putExtra(LinuxSessionActivity.EXTRA_STEAM_DIR, dir)
-            intent.putExtra(SteamProtonDownloads.EXTRA, SteamProtonDownloads.authorize(requireNotNull(game), dir, protonTools))
+            intent.putExtra(SteamProtonSetup.EXTRA, SteamProtonSetup.authorize(requireNotNull(game), dir, setupTool))
         } else if (!steamDir.isNullOrBlank()) {
             intent.putExtra(LinuxSessionActivity.EXTRA_STEAM_DIR, steamDir)
         }

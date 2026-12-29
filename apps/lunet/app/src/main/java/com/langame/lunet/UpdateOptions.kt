@@ -3,12 +3,11 @@ package com.langame.lunet
 import android.app.Activity
 import android.content.Intent
 import android.text.InputType
-import java.net.URI
 
 internal object UpdateOptions {
-    internal fun routeLabel(index: Int, url: String): String = when (URI(url).host.lowercase()) {
-        "raw.githubusercontent.com", "github.com" -> uiText(R.string.update_global)
-        "api.gitcode.com", "gitcode.com" -> uiText(R.string.update_china)
+    internal fun routeLabel(index: Int, url: String): String = when (UpdateProtocol.provider(url)) {
+        "github.com" -> uiText(R.string.update_global)
+        "gitcode.com" -> uiText(R.string.update_china)
         else -> uiText(R.string.update_route, index + 1)
     }
 

@@ -19,7 +19,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::error::Result;
-use crate::store::write_atomic;
+use crate::store::write_guest_file;
 
 /// Guest directory the generated scripts are bound to.
 pub const GUEST_SCRIPT_DIR: &str = "/opt/lunet/bin";
@@ -1909,13 +1909,7 @@ launch "$@"
 /// (host, guest) and the environment entry naming the Wine launcher script.
 pub fn write_wine_shim(dir: &Path) -> Result<((String, String), (String, String))> {
     fs::create_dir_all(dir)?;
-    let path = dir.join(WINE_SHIM_NAME);
-    write_atomic(&path, WINE_SHIM.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-    }
+    write_guest_file(&dir.join(WINE_SHIM_NAME), WINE_SHIM.as_bytes(), Some(0o755))?;
     Ok((
         (dir.to_string_lossy().into_owned(), GUEST_SCRIPT_DIR.to_owned()),
         (WINE_SHIM_ENV.to_owned(), format!("{GUEST_SCRIPT_DIR}/{WINE_SHIM_NAME}")),
@@ -1929,6 +1923,28 @@ mod tests;
 #[cfg(test)]
 mod script_contract_tests {
     use super::WINE_SHIM;
+
+    #[cfg(unix)]
+    #[test]
+    fn wine_shim_replaces_links_and_restores_executable_permissions() {
+        use std::fs;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = crate::tests::scratch();
+        let other = dir.join("other");
+        let shim = dir.join(super::WINE_SHIM_NAME);
+        fs::write(&other, WINE_SHIM).unwrap();
+        fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&other, &shim).unwrap();
+        super::write_wine_shim(&dir).unwrap();
+        assert!(shim.symlink_metadata().unwrap().is_file());
+
+        fs::set_permissions(&shim, fs::Permissions::from_mode(0o600)).unwrap();
+        super::write_wine_shim(&dir).unwrap();
+        assert_eq!(shim.metadata().unwrap().permissions().mode() & 0o7777, 0o755);
+        assert_eq!(fs::read_to_string(shim).unwrap(), WINE_SHIM);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn shell() -> std::process::Command {
         let path = [

@@ -30,11 +30,5 @@
     <string name="update_apk_signature">安装包与当前应用的签名不一致。请保留当前应用并联系发布者。</string>
     <string name="update_apk_unsupported">此设备无法安装该版本，或安装包是调试版本。</string>
     <string name="update_apk_abi">安装包与当前运行架构不匹配。</string>
-    <string name="update_apk_changed">待安装文件已变化，请重新下载。</string>
-    <string name="update_apk_prompt_failed">系统未能打开安装确认，请退出游戏后重试。</string>
-    <string name="update_apk_updated">Lunet 已更新。</string>
-    <string name="update_apk_cancelled">安装已取消，当前版本已保留。</string>
-    <string name="update_apk_no_space">安装空间不足，请释放空间后重试。</string>
-    <string name="update_apk_blocked">设备策略阻止了安装，请检查系统设置。</string>
-    <string name="update_apk_failed">系统未完成安装，请检查设备兼容性或重新下载。</string>
+    <string name="update_apk_prompt_failed">无法打开系统安装器，请检查系统安装设置后重试。</string>
 </resources>

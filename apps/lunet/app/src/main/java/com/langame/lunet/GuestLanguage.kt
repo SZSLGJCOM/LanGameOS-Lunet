@@ -7,22 +7,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** One choice on the 「客户机语言」 sheet; [tag] is what [GuestLocaleEnv.LOCALE_ENV] carries. */
+/** Language tag passed to the guest launcher and its display name. */
 internal data class GuestLanguageOption(val tag: String, private val labelId: Int) {
     val label get() = uiText(labelId)
 }
 
-/**
- * The guest language override. Default is 「跟随系统」 (nothing stored). A chosen value
- * reaches the guest only as the language tag in [GuestLocaleEnv.LOCALE_ENV]
- * (`LUNET_GUEST_LOCALE`), where `lunet-guest-launcher` `guest_locale` turns it into `LANG` and
- * `steam_language` into Steam's language; this file has no locale mapping of its own.
- *
- * [OPTIONS] are the six locales the SteamOS rootfs recipe generates
- * (`docs/lunet-steamos-rootfs-channel-b.md` §5 step 2, the `locale.gen` lines), as the device-style
- * tags `guest_locale` maps onto them. A rootfs without that compiled locale still gets `C.UTF-8`;
- * [GuestLocaleResult] shows what a session really used.
- */
+/** The launcher maps the selected tag to LANG and Steam. The session reports any locale fallback. */
 internal object GuestLanguage {
     const val PREFS = "lunet_guest_language"
     private const val KEY = "tag"

@@ -3,75 +3,100 @@ package com.langame.lunet
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
-import android.net.NetworkCapabilities
+import android.net.Network
 import android.util.Log
 import java.net.Inet4Address
 import java.net.InetAddress
 
-/** Pass Android's resolvers to the guest. Native code validates and limits resolv.conf entries. */
+/** Only the app's default network can supply resolvers, including on a VPN. */
 internal object GuestDns {
     fun publish(context: Context) {
-        val servers = try {
-            context.getSystemService(ConnectivityManager::class.java)?.let(::collectServers).orEmpty()
-        } catch (e: RuntimeException) {
-            // Clear the previous network's servers even if Android cannot provide a new snapshot.
-            Log.w("LunetGuestDns", "Cannot read network properties (${e.javaClass.simpleName})")
-            emptyList()
-        }
+        val (_, servers) = snapshot(context.getSystemService(ConnectivityManager::class.java))
         NativeBridge.setGuestDns(servers.toTypedArray())
     }
 
-    internal fun collectServers(cm: ConnectivityManager): List<String> {
-        val active = cm.activeNetwork
-        val activeCaps = active?.let(cm::getNetworkCapabilities)
-        val primary = active?.let(cm::getLinkProperties)
-        // A network that disappeared during collection might have been a VPN.
-        val restrictToActive = active != null && activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != false
-        return candidates(primary?.dnsServers.orEmpty(), restrictToActive) {
-            cm.allNetworks.mapNotNull { network ->
-                val caps = if (network == active) activeCaps else cm.getNetworkCapabilities(network)
-                if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@mapNotNull null
-                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                ) return@mapNotNull null
-                val link = if (network == active) primary else cm.getLinkProperties(network)
-                link?.localResolvers()
+    fun watch(context: Context, steam: Boolean): AutoCloseable {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val route = Route<Network> { network, servers ->
+            NativeBridge.setGuestDns(servers.toTypedArray())
+            if (steam) SteamApiRoute.refresh(context, network?.takeIf { servers.isNotEmpty() })
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = route.available(network)
+            override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) =
+                route.changed(network, candidates(link.dnsServers))
+            override fun onLost(network: Network) = route.lost(network)
+        }
+        // Subscribe before reading the initial network. Updates run on Android's
+        // connectivity thread, serialized with startup and teardown.
+        val registered = synchronized(route) {
+            val subscribed = try {
+                manager?.registerDefaultNetworkCallback(callback)
+                manager != null
+            } catch (e: RuntimeException) {
+                Log.w("LunetGuestDns", "Cannot observe network changes (${e.javaClass.simpleName})")
+                false
+            }
+            val (network, servers) = snapshot(manager)
+            route.available(network, servers)
+            subscribed
+        }
+        return AutoCloseable {
+            route.close()
+            if (steam) SteamApiRoute.refresh(context, null)
+            if (registered) try {
+                manager?.unregisterNetworkCallback(callback)
+            } catch (e: RuntimeException) {
+                Log.w("LunetGuestDns", "Cannot detach network callback (${e.javaClass.simpleName})")
             }
         }
     }
 
-    internal data class LocalResolvers(val dns: List<InetAddress>, val gateways: List<InetAddress>)
+    internal fun collectServers(cm: ConnectivityManager): List<String> = snapshot(cm).second
 
-    private fun LinkProperties.localResolvers() = LocalResolvers(
-        dnsServers,
-        routes.mapNotNull { if (it.isDefaultRoute) it.gateway else null },
-    )
+    private fun snapshot(cm: ConnectivityManager?): Pair<Network?, List<String>> = try {
+        val network = cm?.activeNetwork
+        val link = network?.let { cm?.getLinkProperties(it) }
+        if (network == cm?.activeNetwork) network to candidates(link?.dnsServers.orEmpty())
+        else null to emptyList()
+    } catch (e: RuntimeException) {
+        Log.w("LunetGuestDns", "Cannot read network properties (${e.javaClass.simpleName})")
+        null to emptyList()
+    }
 
-    /** A VPN's empty list is authoritative. Gateways come after all DNS sources. */
-    internal fun candidates(
-        primary: List<InetAddress>,
-        restrictToActive: Boolean,
-        local: () -> List<LocalResolvers>,
-    ): List<String> {
-        val servers = linkedSetOf<String>()
-        fun append(addresses: List<InetAddress>) {
-            addresses.filterNot { it.isAnyLocalAddress || it.isMulticastAddress }
-                .sortedBy {
-                    when {
-                        it is Inet4Address -> 0
-                        it.isLinkLocalAddress -> 2
-                        else -> 1
-                    }
+    internal fun candidates(addresses: List<InetAddress>): List<String> =
+        addresses.filterNot { it.isAnyLocalAddress || it.isMulticastAddress }
+            .sortedBy {
+                when {
+                    it is Inet4Address -> 0
+                    it.isLinkLocalAddress -> 2
+                    else -> 1
                 }
-                .mapNotNullTo(servers) { it.hostAddress }
+            }
+            .mapNotNull { it.hostAddress }.distinct()
+
+    internal class Route<N : Any>(private val publish: (N?, List<String>) -> Unit) {
+        private var current: N? = null
+        private var servers: List<String>? = null
+        private var closed = false
+
+        @Synchronized fun available(network: N?, initial: List<String> = emptyList()) {
+            if (closed || (network == current && servers != null)) return
+            current = network
+            servers = initial
+            publish(network, initial)
         }
 
-        append(primary)
-        if (!restrictToActive) {
-            val networks = local()
-            networks.forEach { append(it.dns) }
-            networks.forEach { append(it.gateways) }
+        @Synchronized fun changed(network: N, addresses: List<String>) {
+            if (closed || current != network || addresses == servers) return
+            servers = addresses
+            publish(network, addresses)
         }
-        return servers.toList()
+
+        @Synchronized fun lost(network: N) {
+            if (current == network) available(null)
+        }
+
+        @Synchronized fun close() { closed = true }
     }
 }

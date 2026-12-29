@@ -11,6 +11,35 @@ internal enum class PointerMode {
     Relative,
 }
 
+/** Count displacement across samples, excluding centroid jumps when fingers join or leave. */
+internal class PointerTap(private val slop: Float) {
+    private var x = 0f
+    private var y = 0f
+    private var pending = false
+
+    fun begin() {
+        x = 0f
+        y = 0f
+        pending = true
+    }
+
+    fun move(dx: Float, dy: Float) {
+        if (!pending) return
+        x += dx
+        y += dy
+        if (abs(x) + abs(y) > slop) pending = false
+    }
+
+    fun finish(dx: Float, dy: Float, durationMs: Long): Boolean {
+        move(dx, dy)
+        val tapped = pending && durationMs < 250L
+        pending = false
+        return tapped
+    }
+
+    fun cancel() { pending = false }
+}
+
 /**
  * Pointer and keyboard input for the Linux guest, routed through [NativeBridge] using the session handle.
  *
@@ -36,7 +65,7 @@ internal class LinuxPointerInput(
     private var lastY = 0f
     private var remainderX = 0f
     private var remainderY = 0f
-    private var moved = false
+    private val tap = PointerTap(TAP_SLOP_DP * density)
     private var maxPointers = 0
     private var hoverValid = false
     private val mouseHolds = InputHolds<Int> { index, down ->
@@ -73,6 +102,8 @@ internal class LinuxPointerInput(
         val h = handle()
         if (h == 0L) return false
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) return mouseTouch(h, event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) tap.begin()
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL) tap.cancel()
         return if (mode == PointerMode.Absolute) absoluteTouch(h, event) else relativeTouch(h, event)
     }
 
@@ -92,7 +123,6 @@ internal class LinuxPointerInput(
                 lastY = event.rawY
                 remainderX = 0f
                 remainderY = 0f
-                moved = false
                 maxPointers = 1
                 val point = mapper.toGuest(event.rawX, event.rawY)
                 ignorePress = !emitAbsolute(h, point)
@@ -113,7 +143,7 @@ internal class LinuxPointerInput(
             MotionEvent.ACTION_MOVE -> {
                 val x = if (event.pointerCount >= 2) centroidRawX(event) else event.rawX
                 val y = if (event.pointerCount >= 2) centroidRawY(event) else event.rawY
-                if (abs(x - lastX) + abs(y - lastY) > TAP_SLOP_DP * density) moved = true
+                tap.move(x - lastX, y - lastY)
                 if (event.pointerCount >= 2) {
                     remainderX += (lastX - x) / (WHEEL_STEP_DP * density)
                     remainderY += (lastY - y) / (WHEEL_STEP_DP * density)
@@ -135,9 +165,10 @@ internal class LinuxPointerInput(
                 lastY = centroidRawY(event, event.actionIndex)
             }
             MotionEvent.ACTION_UP -> {
-                val tap = pressed && !moved && maxPointers == 1 && event.eventTime - event.downTime < TAP_TIMEOUT_MS
+                val tapped = tap.finish(event.rawX - lastX, event.rawY - lastY, event.eventTime - event.downTime)
+                val notify = pressed && maxPointers == 1 && tapped
                 releasePress()
-                if (tap) onTouchTap?.invoke()
+                if (notify) onTouchTap?.invoke()
             }
             MotionEvent.ACTION_CANCEL -> releasePress()
         }
@@ -151,7 +182,6 @@ internal class LinuxPointerInput(
                 lastY = event.y
                 remainderX = 0f
                 remainderY = 0f
-                moved = false
                 maxPointers = 1
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -162,7 +192,7 @@ internal class LinuxPointerInput(
             MotionEvent.ACTION_MOVE -> {
                 val x = centroidX(event)
                 val y = centroidY(event)
-                if (abs(x - lastX) + abs(y - lastY) > TAP_SLOP_DP * density) moved = true
+                tap.move(x - lastX, y - lastY)
                 if (event.pointerCount >= 2) {
                     remainderX += (lastX - x) / (WHEEL_STEP_DP * density)
                     remainderY += (lastY - y) / (WHEEL_STEP_DP * density)
@@ -192,7 +222,7 @@ internal class LinuxPointerInput(
                 lastY = centroidY(event, event.actionIndex)
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && event.eventTime - event.downTime < TAP_TIMEOUT_MS) {
+                if (tap.finish(event.x - lastX, event.y - lastY, event.eventTime - event.downTime)) {
                     val index = if (maxPointers >= 2) BUTTON_RIGHT else BUTTON_LEFT
                     if (index !in mouseHolds) {
                         onGuestClick?.invoke()
@@ -267,6 +297,7 @@ internal class LinuxPointerInput(
     }
 
     fun release() {
+        tap.cancel()
         hardwareModifiers = 0
         keys.release()
         mouseHolds.release()
@@ -413,7 +444,6 @@ internal class LinuxPointerInput(
         const val RELEASE = 1
         const val CLICK = 2
         const val TAP_SLOP_DP = 8f
-        const val TAP_TIMEOUT_MS = 250L
         const val WHEEL_STEP_DP = 24f
         val MOUSE_BUTTONS = listOf(
             MotionEvent.BUTTON_PRIMARY to BUTTON_LEFT,

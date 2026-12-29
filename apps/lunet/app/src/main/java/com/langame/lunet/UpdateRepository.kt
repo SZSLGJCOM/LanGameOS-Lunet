@@ -2,7 +2,6 @@ package com.langame.lunet
 
 import android.content.Context
 import java.io.File
-import java.net.URI
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -19,7 +18,8 @@ internal class UpdateRepository(
     private val abi = ComponentManager.abi(app)
     private val key = "$abi.$channel." + config.publicKey
     private val offline = UpdateSources.folder(app)
-    private val transfer = UpdateTransfer({ UpdateSources.allowed(app, config, it) }, cancelled)
+    private val transfer = UpdateTransfer({ UpdateSources.allowed(app, config, it) }, cancelled,
+        autoSwitch = UpdateSources.mode(app) == UpdateSources.AUTO)
     private val cache = File(app.cacheDir, "updates")
     private val endpoints = config.feeds.getValue(channel)
     private val addresses = UpdateSources.order(app, endpoints)
@@ -31,7 +31,7 @@ internal class UpdateRepository(
         JSONObject(ComponentNative.call(request.toString())).getBoolean("verified")
     }
 
-    private data class Response(val release: UpdateRelease, val index: Int, val elapsed: Long)
+    private data class Response(val release: UpdateRelease, val envelope: String, val index: Int, val elapsed: Long)
 
     private fun query(): List<Response> {
         if (offline != null) {
@@ -39,13 +39,13 @@ internal class UpdateRepository(
             val text = UpdateSources.child(app, offline, name).use {
                 UpdateTransfer.readDocument(it).decodeToString(throwOnInvalidSequence = true)
             }
-            return listOf(Response(decode(text), -1, 0L))
+            return listOf(Response(decode(text), text, -1, 0L))
         }
         val requests = addresses.map { url ->
             Callable {
                 val start = System.nanoTime()
-                val release = decode(transfer.document(url))
-                Response(release, endpoints.indexOf(url), System.nanoTime() - start)
+                val text = transfer.document(url)
+                Response(decode(text), text, endpoints.indexOf(url), System.nanoTime() - start)
             }
         }
         // Strictly bounded checks include both feeds, so a fast, outdated mirror never wins.
@@ -66,8 +66,16 @@ internal class UpdateRepository(
 
     data class Report(val release: UpdateRelease, val newSetup: Boolean, val partial: Boolean)
 
-    fun checkUpdates(): Report {
+    fun checkUpdates(installedCode: Long? = null): Report {
         val results = query()
+        if (results.isEmpty() && installedCode != null && offline == null && !cancelled()) {
+            // Retry only a downloaded app. A cached catalog must never claim the device is up to date.
+            val saved = preferences.getString("$key.envelope", null)?.let(::decode)
+            if (saved != null && transfer.hasDownloadedApp(cache, saved, installedCode)) {
+                requireCurrent(saved)
+                return Report(saved, newSetup = false, partial = true)
+            }
+        }
         val release = select(results)
         return Report(release, hasNewSetup(release), offline == null && results.size < addresses.size)
     }
@@ -82,6 +90,7 @@ internal class UpdateRepository(
                 preferences.getLong("$key.code", 0L), preferences.getString("$key.apk", null))
             val editor = preferences.edit().putLong(key, best.revision).putString("$key.digest", best.fingerprint)
             editor.putString("$key.setup", best.components?.sha256)
+            editor.putString("$key.envelope", best.app?.let { results.first { it.release == best }.envelope })
             best.app?.let { editor.putLong("$key.code", it.code).putString("$key.apk", it.file.sha256) }
             results.filter { it.index >= 0 && it.release == best }.minByOrNull { it.elapsed }?.let {
                 editor.putInt("fastest", it.index)
@@ -142,8 +151,7 @@ internal class UpdateRepository(
     }
 
     private fun obtain(spec: UpdateFile, progress: (Long) -> Unit): File {
-        val suffix = if (spec.name.endsWith(".apk")) ".apk" else ".json"
-        val file = File(cache, spec.sha256 + suffix)
+        val file = spec.cachedIn(cache)
         val source = offline?.let { tree -> { UpdateSources.child(app, tree, spec.name) } }
         transfer.obtain(spec, file, UpdateSources.order(app, spec.urls), progress, source)
         return file
@@ -183,7 +191,7 @@ internal class UpdateRepository(
         for (source in bases.keys()) {
             val urls = mutableListOf(bases.getString(source))
             mirrors?.optJSONArray(source)?.let { items -> for (i in 0 until items.length()) urls += items.getString(i) }
-            require(urls.all(config::allows) && urls.map { URI(it).host.lowercase() }.distinct().size >= 2)
+            check(UpdateProtocol.validMirrors(urls, config.trustedHosts)) { uiText(R.string.update_invalid_source) }
         }
         return summary
     }

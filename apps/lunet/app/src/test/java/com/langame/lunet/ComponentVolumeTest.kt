@@ -45,6 +45,21 @@ class ComponentVolumeTest {
         assertEquals("abcdXfgh", part.readText())
     }
 
+    @Test fun slowVolumeCountsOnlyTheNewConnectionAndPreservesTheResumePoint() = withPart { part ->
+        val mb = 1_048_576L
+        val volume = ComponentVolume(mb, 2 * mb, mb + 3, 3 * mb)
+        java.io.RandomAccessFile(part, "rw").use { it.setLength(volume.offset) }
+        var now = 0L
+        val window = DownloadRateWindow { now }
+        assertThrows(SlowDownload::class.java) {
+            volume.receive(part, "append", -1, "next".byteInputStream(), { false }, window) { _, _ ->
+                now = 8_000_000_000L
+            }
+        }
+        assertEquals(mb + 7, part.length())
+        assertEquals("bytes=7-", ComponentVolume(mb, 2 * mb, part.length(), 3 * mb).range)
+    }
+
     @Test fun androidShortReadsRetryOnNextSourceFromSavedVolumeOffset() {
         for (cause in listOf(ProtocolException("unexpected end of stream"), IOException("short read"))) {
             withPart { part ->

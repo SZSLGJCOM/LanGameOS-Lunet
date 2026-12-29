@@ -23,6 +23,7 @@ internal class ComponentVolume(
         length: Long,
         input: InputStream,
         cancelled: () -> Boolean,
+        window: DownloadRateWindow? = null,
         progress: (Long, Long) -> Unit,
     ) {
         var cursor = when (decision) {
@@ -30,6 +31,7 @@ internal class ComponentVolume(
             "append" -> offset
             else -> error(uiText(R.string.setup_volume_invalid_response))
         }
+        val initial = cursor
         if (length >= 0 && length != end - cursor) throw DownloadInterrupted(uiText(R.string.setup_volume_bad_length))
         if (cancelled()) throw DownloadCancelled()
         RandomAccessFile(part, "rw").use { out ->
@@ -45,6 +47,7 @@ internal class ComponentVolume(
                 out.write(buffer, 0, count)
                 cursor += count
                 progress(cursor, total)
+                window?.check(cursor - initial, end - cursor)
             }
             out.fd.sync()
         }

@@ -26,11 +26,10 @@ internal data class SteamProtonPlan(
     }
 
     /** Recheck the result of the native write against what the user approved. */
-    fun approvedTools(tools: List<String>, setup: Boolean): List<String>? {
+    fun checkSelection(tools: List<String>, setup: Boolean, manual: Boolean = false) {
         check(missing.containsAll(tools)) { uiText(R.string.steam_installation_changed) }
         check(!setup || needsValveSetup) { uiText(R.string.steam_runtime_changed) }
-        // Valve resolves its runtime through the Steam client without an install URI.
-        return if (setup) null else tools
+        check(manual || tools.isEmpty() || setup) { uiText(R.string.steam_installation_changed) }
     }
 
     companion object {
@@ -44,34 +43,10 @@ internal data class SteamProtonPlan(
             SteamProtonMode.Original -> null
         }
 
-        fun recommended(mode: SteamProtonMode, tool: String?): Boolean = selected(mode, tool) != null
-
         fun dependencyName(id: String): String = when (id) {
             PROTON -> "Proton 11.0 (ARM64)"
             RUNTIME -> "Steam Linux Runtime 4.0 (Arm64)"
             else -> error(uiText(R.string.steam_unknown_runtime))
         }
-    }
-}
-
-/** Installs can bring in another tool automatically. Check the actual files before each step. */
-internal class SteamProtonQueue(private val approved: List<String>) {
-    init {
-        require(approved.isNotEmpty() && approved.distinct() == approved)
-        approved.forEach(SteamProtonPlan::dependencyName)
-    }
-    private val sent = mutableSetOf(approved.first())
-    private var finished = false
-
-    fun advance(missing: List<String>, install: (String) -> Boolean, launch: () -> Boolean): Boolean {
-        if (finished) return true
-        check(approved.containsAll(missing)) { uiText(R.string.steam_component_changed) }
-        if (missing.isEmpty()) {
-            finished = launch()
-        } else if (missing.none { it in sent }) {
-            val next = missing.first()
-            if (install(next)) sent.add(next)
-        }
-        return finished
     }
 }

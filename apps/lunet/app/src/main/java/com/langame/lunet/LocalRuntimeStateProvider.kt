@@ -23,7 +23,7 @@ internal class LocalRuntimeStateProvider : ContentProvider() {
 
     override fun call(method: String, arg: String?, extras: android.os.Bundle?): android.os.Bundle? {
         enforceCaller()
-        if (method == SteamProtonDownloads.EXTRA) return SteamProtonDownloads.consume(arg, extras)
+        if (method == SteamProtonSetup.EXTRA) return SteamProtonSetup.consume(arg, extras)
         if (method == PcGameLan.METHOD) return PcGameLan.preference(context ?: return null, arg, extras)
         if (method == EpicClientAction.METHOD) return EpicClientAction.consume(arg, extras?.getString("title"))
         if (method == CONSUME_STEAM) {

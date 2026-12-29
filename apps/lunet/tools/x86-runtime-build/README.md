@@ -98,7 +98,9 @@ python3 -B tools/check-proton-arm64.py
 
 **补齐 ARM64 运行库。** 单独请求安装 4185400 时，Steam 可能返回 `Invalid platform`。使用 Lunet Proton 的游戏缺少这个依赖时，点「打开 Steam 安装」，Lunet 会临时选择官方 Proton 11.0-3 (ARM64)，由 Steam 一并安装运行库。等下载完成后退出 Steam，再从 Lunet 启动。两个组件都就绪后，Lunet 才会切回原来的工具。期间在 Steam 中手动改过的设置优先。
 
-**冷启动。** 启动器从 Steam 当前的兼容工具映射判定是否使用 Lunet Proton。原生模式下，如果游戏、官方 Proton 和 ARM64 运行库均已安装完毕，且只有一套可执行的运行库解释器，启动器会把游戏 URI 直接交给第一个 Steam 进程。第二个进程即使写入了 `steam.pipe`，主进程也可能没有执行请求。
+**冷启动。** Lunet 只在玩家同意后，为当前游戏临时选择 Steam 的 Proton。Steam 启动这个游戏时解析并安装所需组件。首次安装后，如果官方容器在出画前立即退出，Lunet 会检查安装状态和工具归属，关闭准备会话，用原有游戏设置重新启动一次。玩家在 Steam 里改过的工具不会被自动替换。
+
+Mobile 在会话内使用 Steam 安装的两个 lsteamclient.dll 和 lsteamclient.so。Rust 核对安装清单、版本及三个文件后，将其映射到对应的 Wine 加载目录。不会向 Mobile 归档添加 Valve 文件，也不会让官方 Proton 的其他库覆盖 Mobile 的图形或媒体栈。
 
 PRoot 和依赖尚未就绪的会话会等待 Steam 登录、手柄提示界面和 Direct3D 探测，再检查 ARM64 运行库，减少两个 Wine 服务争用 Android 子进程配额的机会。等待运行库超过五分钟时保留 Steam 界面。若客户端未执行转发请求，可在下载完成后从 Steam 中启动。验收时分别检查客户端是否执行请求、游戏是否出画和主菜单能否响应输入。
 

@@ -2,6 +2,7 @@ package com.langame.lunet
 
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 
 /** Description of an input device for [GamepadUi.isConnectedGamepad]. */
@@ -15,13 +16,6 @@ internal data class GamepadDeviceInfo(
 
 /** Shared gamepad confirm / back / menu handling for the product home and sheets. */
 internal object GamepadUi {
-    /** [InputDevice.SOURCE_JOYSTICK] inlined so JVM tests do not need the framework. */
-    const val SOURCE_JOYSTICK = 0x01000010
-    const val AXIS_X = 0
-    const val AXIS_Y = 1
-    const val AXIS_Z = 11
-    const val AXIS_RZ = 14
-
     private val blockedNameParts = listOf("uinput-fpc", "uinput-goodix", "fpc", "goodix")
 
     fun isConfirm(event: KeyEvent): Boolean =
@@ -57,11 +51,10 @@ internal object GamepadUi {
         if (device.isVirtual || device.id < 0) return false
         val name = device.name.lowercase()
         if (blockedNameParts.any { part -> name.contains(part) }) return false
-        if (device.sources and SOURCE_JOYSTICK != SOURCE_JOYSTICK) return false
+        if (device.sources and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK) return false
         val axes = device.motionAxes
-        val leftStick = AXIS_X in axes && AXIS_Y in axes
-        val rightStick = AXIS_Z in axes && AXIS_RZ in axes
-        return leftStick || rightStick
+        val leftStick = MotionEvent.AXIS_X in axes && MotionEvent.AXIS_Y in axes
+        return leftStick || rightStickAxes { it in axes } != null
     }
 
     fun describe(device: InputDevice): GamepadDeviceInfo = GamepadDeviceInfo(

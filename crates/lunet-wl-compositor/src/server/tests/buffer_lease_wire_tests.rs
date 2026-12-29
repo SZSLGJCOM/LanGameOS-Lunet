@@ -608,6 +608,8 @@ fn same_dmabuf_resubmit_destroy_and_object_id_reuse() {
     let events = attach_commit(&mut h, root, first);
     // Destroyed-then-recreated identity: no display error (roundtrip panics on error).
     assert_eq!(count(&events, first, 0), 0);
+    // The reused ID can already be in present() for the fourth commit.
+    allow(&step, u32::MAX);
     h.server.detach_presenter();
     assert_eq!(h.server.state().buffer_lease_count(), 0);
 }

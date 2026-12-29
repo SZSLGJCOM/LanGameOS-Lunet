@@ -480,9 +480,7 @@ internal object ComponentManager {
     ) {
         cancelled = false
         request(context, "recover", desktop = desktop)
-        var attempt = 0
-        var preferred = 0
-        var ordered: List<String>? = null
+        var mirrors: ComponentMirrors? = null
         while (true) {
             if (cancelled) throw DownloadCancelled()
             val plan = request(context, "offset", id, desktop = desktop)
@@ -501,31 +499,25 @@ internal object ComponentManager {
             val offset = plan.getLong("offset")
             val total = plan.getLong("size")
             if (offset == total) break
-            if (ordered == null) {
+            if (mirrors == null) {
                 if (verified && UpdateSources.fromFolder(
                         context, primary, File(plan.getString("part")), offset, total,
                         if (plan.isNull("partSize")) null else plan.getLong("partSize"),
                         { cancelled }, progress,
                     )) break
-                ordered = if (verified) UpdateSources.order(context, primary) else primary
+                val ordered = if (verified) UpdateSources.order(context, primary) else primary
                 check(ordered.isNotEmpty()) { uiText(R.string.setup_no_mirrors) }
+                mirrors = ComponentMirrors(ordered, verified && UpdateSources.mode(context) == UpdateSources.AUTO)
             }
-            val urls = ordered
-            val index = DownloadRetry.sourceIndex(preferred + attempt, urls.size)
             try {
-                transfer(context, id, plan, urls, index, verified, progress)
+                transfer(context, id, plan, mirrors, verified, progress)
                 if (plan.getLong("volumeStart") + plan.getLong("volumeSize") == total) break
-                preferred = index
-                attempt = 0
+                mirrors.nextVolume()
             } catch (failure: Exception) {
                 if (cancelled) throw DownloadCancelled()
-                val retries = DownloadRetry.retries(urls.size)
-                if (attempt >= retries || !DownloadRetry.retryable(failure)) throw failure
-                attempt++
-                val delay = DownloadRetry.delayMs(attempt)
-                val switches = DownloadRetry.sourceIndex(attempt, urls.size) != DownloadRetry.sourceIndex(attempt - 1, urls.size)
-                retrying(RetryNotice(attempt, retries, delay, failure, switches))
-                waitUnlessCancelled(delay)
+                val notice = mirrors.retry(failure) ?: continue
+                retrying(notice)
+                waitUnlessCancelled(notice.delayMs)
             }
         }
         if (cancelled) throw DownloadCancelled()
@@ -534,12 +526,13 @@ internal object ComponentManager {
     }
 
     /** Fetch one volume. Rust derives the URL suffix and validates ranges relative to this volume. */
-    private fun transfer(context: Context, id: String, plan: JSONObject, urls: List<String>, index: Int, verified: Boolean,
+    private fun transfer(context: Context, id: String, plan: JSONObject, mirrors: ComponentMirrors, verified: Boolean,
                          progress: (Long, Long) -> Unit) {
         val proxy = proxyOf(plan)
+        val urls = mirrors.urls
         val volume = ComponentVolume(plan.getLong("volumeStart"), plan.getLong("volumeSize"),
             plan.getLong("offset"), plan.getLong("size"))
-        val connection = ComponentDownload.open(URL(urls[index] + plan.getString("suffix")), allowRedirect = {
+        val connection = ComponentDownload.open(URL(urls[mirrors.index] + plan.getString("suffix")), allowRedirect = {
             ComponentDownload.reviewedOrigin(it, urls) || verified && (
                 DefaultSetupSource.allowsCdnRedirect(context, urls, it) || UpdateSources.allowsRedirect(context, urls, it))
         }) { target ->
@@ -554,15 +547,15 @@ internal object ComponentManager {
         }
         try {
             val status = DownloadRetry.networkRead { connection.responseCode }
-            if (DownloadRetry.transientStatus(status) || urls.size > 1 && status in setOf(403, 404, 410)) {
-                throw DownloadInterrupted(uiText(R.string.setup_http_error, status))
-            }
+            mirrors.checkStatus(status)
             val decision = request(context, "decide", id) {
                 it.put("status", status).put("requested", volume.offset)
                 connection.getHeaderField("Content-Range")?.let { range -> it.put("contentRange", range) }
             }.getString("decision")
             DownloadRetry.networkRead { connection.inputStream }.use { input ->
-                volume.receive(File(plan.getString("part")), decision, connection.contentLengthLong, input, { cancelled }, progress)
+                val window = if (mirrors.monitorSpeed) DownloadRateWindow() else null
+                volume.receive(File(plan.getString("part")), decision, connection.contentLengthLong, input,
+                    { cancelled }, window, progress)
             }
         } finally {
             connection.disconnect()

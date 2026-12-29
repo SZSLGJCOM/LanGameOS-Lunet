@@ -40,19 +40,4 @@ internal object SteamCdn {
             pool.shutdownNow()
         }
     }
-
-    /** Reconsider a route below 128 KiB/s over a full window, never on an isolated slow read. */
-    class RateWindow(startNs: Long) {
-        private var start = startNs
-        private var bytes = 0L
-
-        fun slow(nowNs: Long, written: Long): Boolean {
-            val elapsed = nowNs - start
-            if (elapsed < 8_000_000_000L) return false
-            val slow = (written - bytes) * 1_000_000_000L < elapsed * 128 * 1024
-            start = nowNs
-            bytes = written
-            return slow
-        }
-    }
 }

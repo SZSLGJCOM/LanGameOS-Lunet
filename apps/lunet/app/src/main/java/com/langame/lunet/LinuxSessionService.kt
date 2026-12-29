@@ -46,7 +46,7 @@ class LinuxSessionService : Service() {
     /** The same client can keep starting while its Activity is re-created. */
     internal var steamStartup: SteamStartup? = null
         private set
-    private var protonDownloads: SteamProtonDownloadsWatch? = null
+    private var guestDns: AutoCloseable? = null
     private var suspendTarget: SuspendedGame? = null
     private var checkpointTitle: TransferTitle? = null
 
@@ -101,7 +101,7 @@ class LinuxSessionService : Service() {
         title: DirectTitle? = null,
         menuOnly: Boolean = false,
         steamAction: SteamClientAction? = null,
-        protonTools: List<String> = emptyList(),
+        setupTool: SteamProtonTool? = null,
     ): Long {
         if (handle != 0L) {
             try {
@@ -117,34 +117,31 @@ class LinuxSessionService : Service() {
                 if (endLedger.end(dead)) LunetDiagnostics.sessionEnded(this, dead)
             }
         }
-        protonDownloads?.stop()
-        protonDownloads = null
-        GuestDns.publish(this)
         GuestLocaleEnv.apply(GuestLanguage.locale(this))
         val spec = PlaySessionNative.linuxGuestSpec(
             this, type, steamDir, game = game, direct = direct, title = title,
             menuOnly = menuOnly,
             steamAction = steamAction,
-            protonInstall = protonTools.firstOrNull(),
         )
         endedHandle = 0L
         // Invalidate an outstanding request before any new guest can write to its prefix.
         GameCheckpoint(noBackupFilesDir).invalidateExit()
-        // A Proton setup opens Steam's download UI first, even though it carries a game pin.
         steamStartup = if (type == GuestSessionType.STEAM && steamDir != null && !direct) {
-            SteamStartup(steamDir, game?.takeUnless { it.isBlank() }, installingTools = protonTools.isNotEmpty())
+            SteamStartup(steamDir, game?.takeUnless { it.isBlank() }, setupTool)
         } else null
-        handle = try {
+        try {
             if (type == GuestSessionType.STEAM || type == GuestSessionType.D3D11) {
                 LaunchSaveRecovery.forGame(game, title)?.requireReady(filesDir)
             }
-            PlaySessionNative.start(spec, emptyArray(), surface)
+            guestDns = GuestDns.watch(this, steam = steamStartup != null)
+            handle = PlaySessionNative.start(spec, emptyArray(), surface)
         } catch (e: IllegalStateException) {
             EpicClientAction.cleanup(this)
             steamStartup = null
             throw GuestLaunchStatus.classifyStartFailure(e)
+        } finally {
+            if (handle == 0L) stopGuestDns()
         }
-        if (type == GuestSessionType.STEAM && !direct && steamDir != null) SteamApiRoute.start(this)
         sessionGame = when (type) {
             GuestSessionType.STEAM -> game?.takeIf(GameSettingsScope::isSteamAppId)
             GuestSessionType.D3D11 -> title?.takeIf { it.isGame }?.settingsKey()
@@ -161,9 +158,6 @@ class LinuxSessionService : Service() {
         publishHandle(this, handle)
         endLedger.begin(handle)
         enterForeground()
-        if (protonTools.isNotEmpty() && steamDir != null && game != null) {
-            protonDownloads = SteamProtonDownloadsWatch(this, steamDir, game, protonTools).also { it.run() }
-        }
         LunetDiagnostics.sessionStarted(this, handle, type.code)
         return handle
     }
@@ -230,8 +224,6 @@ class LinuxSessionService : Service() {
         } else null
         if (state?.firstPresent == true) markSuspendedGame(checkpoint != null)
         if (h != 0L) endedHandle = h
-        protonDownloads?.stop()
-        protonDownloads = null
         steamStartup = null
         handle = 0L
         publishHandle(this, 0L)
@@ -318,6 +310,11 @@ class LinuxSessionService : Service() {
         super.onDestroy()
     }
 
+    private fun stopGuestDns() {
+        guestDns?.close()
+        guestDns = null
+    }
+
     private fun enterForeground() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.createNotificationChannel(
@@ -355,6 +352,7 @@ class LinuxSessionService : Service() {
         private fun publishHandle(service: LinuxSessionService, value: Long, reattaching: Boolean = false) {
             liveHandle = value
             if (value == 0L) {
+                service.stopGuestDns()
                 EpicClientAction.cleanup(service)
                 service.gameLan.session(null)
                 val key = service.sessionGame

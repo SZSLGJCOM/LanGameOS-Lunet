@@ -552,6 +552,35 @@ static void *mock_dns_server_fn(void *arg)
 	return NULL;
 }
 
+/* A disconnected guest or a VPN with no DNS must not attempt a public query.
+ * Restrict just the child so the following test can still use loopback UDP. */
+static void test_dns_offline(void)
+{
+	assert(!rename("/etc/resolv.conf", "/etc/resolv.saved"));
+	int empty = open("/etc/resolv.conf", O_CREAT | O_EXCL | O_WRONLY, 0600);
+	assert(empty >= 0 && !close(empty));
+	pid_t child = fork();
+	assert(child >= 0);
+	if (!child) {
+		struct sock_filter filter[] = {
+			BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+			BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 1),
+			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+			BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		};
+		struct sock_fprog prog = { .len = sizeof(filter) / sizeof(*filter), .filter = filter };
+		assert(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
+		assert(!prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog));
+		struct addrinfo *res = NULL;
+		assert(getaddrinfo("offline.test", NULL, NULL, &res) == EAI_AGAIN);
+		assert(!gethostbyname("offline.test") && h_errno == TRY_AGAIN);
+		_exit(0);
+	}
+	int status;
+	assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	assert(!rename("/etc/resolv.saved", "/etc/resolv.conf"));
+}
+
 static void test_vfs_dns(int steam)
 {
 	/* 1. VFS /etc/hosts resolution + named service ("http" -> 80) + AI_CANONNAME + AI_ADDRCONFIG */
@@ -595,7 +624,8 @@ static void test_vfs_dns(int steam)
 	assert(ntohs(sin->sin_port) == 42425);
 	freeaddrinfo(res);
 
-	/* 2. Real UDP RFC 1035 query against local mock DNS server via VFS /etc/resolv.conf */
+	test_dns_offline();
+	/* Resolve again after reconnection, with the same process and VFS. */
 	int srv = socket(AF_INET, SOCK_DGRAM, 0);
 	assert(srv >= 0);
 	struct sockaddr_in bind_sa;

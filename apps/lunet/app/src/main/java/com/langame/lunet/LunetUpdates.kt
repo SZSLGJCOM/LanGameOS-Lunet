@@ -103,7 +103,9 @@ internal object LunetUpdates {
             .onClosing { cancelled.set(true) }.action(uiText(R.string.action_cancel)) {}.show()
         val app = activity.applicationContext
         worker.execute {
-            val result = runCatching { UpdateRepository(app, config, cancelled::get).checkUpdates() }
+            val result = runCatching {
+                UpdateRepository(app, config, cancelled::get).checkUpdates(version(app).longVersionCode)
+            }
             main.post {
                 if (cancelled.get() || !usable(activity)) return@post
                 dialog.dismiss()
@@ -126,7 +128,8 @@ internal object LunetUpdates {
             if ((app != null || release.app == null) && release.notes.isNotBlank()) sheet.text(release.notes)
             if (app != null) {
                 val action = if (UpdateSources.folder(activity) == null) R.string.update_install else R.string.setup_install_offline
-                sheet.action(uiText(action), description = uiText(R.string.update_install_desc, StoragePolicy.size(app.file.size))) {
+                sheet.action(uiText(action), description = uiText(R.string.update_install_desc, StoragePolicy.size(app.file.size)),
+                    dismissBeforeAction = false) {
                     requestInstall(activity, config, release)
                 }
             }
@@ -246,7 +249,7 @@ internal object LunetUpdates {
         worker.execute {
             val result = runCatching {
                 var percent = -1
-                val file = repository.apk(release) { bytes ->
+                repository.apk(release) { bytes ->
                     val next = (bytes * 100 / apk.file.size).toInt()
                     if (next != percent) {
                         percent = next
@@ -258,25 +261,19 @@ internal object LunetUpdates {
                         }
                     }
                 }
-                main.post { if (!cancelled.get()) label.text = uiText(R.string.update_submitting) }
-                ApkUpdate.stage(app, file, apk, cancelled::get)
             }
             main.post {
-                val valid = usable(activity) && !cancelled.get()
-                if (valid) dialog.dismiss()
-                result.fold({ id ->
+                if (!usable(activity) || cancelled.get()) return@post
+                dialog.dismiss()
+                result.fold({ file ->
+                    if (!activity.window.decorView.isShown || !ready(activity)) return@post
                     try {
-                        if (!valid || !activity.window.decorView.isShown || !ready(activity)) {
-                            app.packageManager.packageInstaller.abandonSession(id)
-                            return@post
-                        }
                         repository.requireCurrent(release)
-                        ApkUpdate.commit(activity, id)
-                    } catch (failure: Exception) {
-                        runCatching { app.packageManager.packageInstaller.abandonSession(id) }
-                        if (valid) failed(activity, failure)
+                        ApkUpdate.prompt(activity, file)
+                    } catch (failure: IllegalStateException) {
+                        failed(activity, failure)
                     }
-                }, { if (valid) failed(activity, it) })
+                }, { failed(activity, it) })
             }
         }
     }

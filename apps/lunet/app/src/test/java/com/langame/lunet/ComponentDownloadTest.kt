@@ -2,6 +2,8 @@ package com.langame.lunet
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -11,6 +13,48 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 class ComponentDownloadTest {
+    @Test fun speedIsMeasuredOverFullWindowsAndIgnoresTheTail() {
+        val window = DownloadRateWindow { 0L }
+        window.check(10, 4_000_000, 500_000_000L)
+        window.check(2_000_000, 2_000_000, 8_000_000_000L)
+        assertThrows(SlowDownload::class.java) { window.check(2_250_000, 1_750_000, 16_000_000_000L) }
+        DownloadRateWindow { 0L }.check(1_048_576, 2_000_000, 8_000_000_000L)
+        DownloadRateWindow { 0L }.check(10, 512 * 1024L, 8_000_000_000L)
+    }
+
+    @Test fun missingVolumeChangesMirrorsImmediatelyAndDoesNotReturnToMissingSource() {
+        for (status in listOf(403, 404, 410)) {
+            val mirrors = ComponentMirrors(listOf("first", "second"), automatic = true)
+            val missing = assertThrows(IOException::class.java) { mirrors.checkStatus(status) }
+            assertNull(mirrors.retry(missing))
+            assertEquals(1, mirrors.index)
+            assertFalse(mirrors.monitorSpeed)
+            assertFalse(requireNotNull(mirrors.retry(SocketTimeoutException())).switchesSource)
+            assertEquals(1, mirrors.index)
+            assertThrows(IOException::class.java) { mirrors.retry(missing) }
+        }
+    }
+
+    @Test fun oneWorkingSlowMirrorIsKeptWithinTheOriginalRetryBudget() {
+        val urls = listOf("first", "second")
+        assertFalse(ComponentMirrors(urls, automatic = false).monitorSpeed)
+        assertFalse(ComponentMirrors(listOf("only"), automatic = true).monitorSpeed)
+        val mirrors = ComponentMirrors(urls, automatic = true)
+        assertTrue(mirrors.monitorSpeed)
+        assertNull(mirrors.retry(SlowDownload()))
+        assertEquals(1, mirrors.index)
+        assertFalse(mirrors.monitorSpeed)
+        assertNull(mirrors.retry(SocketTimeoutException()))
+        assertEquals(0, mirrors.index)
+        assertFalse(mirrors.monitorSpeed)
+        assertEquals(3, requireNotNull(mirrors.retry(SocketTimeoutException())).retry)
+        assertThrows(SocketTimeoutException::class.java) { mirrors.retry(SocketTimeoutException()) }
+        mirrors.nextVolume()
+        assertEquals(1, mirrors.index)
+        assertThrows(DownloadCancelled::class.java) { mirrors.retry(DownloadCancelled()) }
+        assertThrows(IllegalStateException::class.java) { mirrors.retry(IllegalStateException("Bad range")) }
+    }
+
     @Test
     fun retriesAreBoundedAndSpacedOut() {
         assertEquals(3, DownloadRetry.retries(1))

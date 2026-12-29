@@ -232,10 +232,13 @@ fn steam_spec(
         host_steam_dir,
         steam_session::STEAM_ROOT.to_owned(),
     )?);
-    if let Some(overlay) = files_dir.and_then(|files| {
-        crate::steam_proton::tool_overlay(Path::new(files), Path::new(host_steam_dir))
-    }) {
-        spec.binds.extend(overlay.map(|(host, relative)| Bind {
+    if let Some(files) = files_dir {
+        let files = Path::new(files);
+        let steam = Path::new(host_steam_dir);
+        let mobile = crate::steam_proton::mobile_bridge(files, steam);
+        let overlay = crate::steam_proton::tool_overlay(files, steam);
+        let overrides = mobile.into_iter().flatten().chain(overlay.into_iter().flatten());
+        spec.binds.extend(overrides.map(|(host, relative)| Bind {
             host,
             guest: format!("{}/{relative}", steam_session::STEAM_ROOT),
         }));

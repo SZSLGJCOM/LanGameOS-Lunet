@@ -1737,7 +1737,7 @@ internal class LunetHomeView(
         }
         artwork.prefetch.launch()
         val useDirect = direct && game != null
-        val dispatch: (List<String>) -> Unit = { tools ->
+        val dispatch: (SteamProtonTool?) -> Unit = { setupTool ->
             SaveSyncSheet.beforeLaunch(activity, game?.appId) {
                 homeLaunch.dispatch {
                     sessions.launch(
@@ -1747,7 +1747,7 @@ internal class LunetHomeView(
                         direct = useDirect,
                         steamDir = game?.steamDir ?: clientDir,
                         steamAction = action,
-                        protonTools = tools,
+                        setupTool = setupTool,
                         recordLaunch = action == null,
                     )
                 }
@@ -1755,7 +1755,7 @@ internal class LunetHomeView(
         }
         val start: () -> Unit = {
             if (game != null && !useDirect) SteamProton.launch(activity, game, ::enterSteamBigPicture, dispatch)
-            else dispatch(emptyList())
+            else dispatch(null)
         }
         if (action != null && desktopKind == HomeUiFormat.DesktopKind.Ready && sessionLive()) {
             busy = true

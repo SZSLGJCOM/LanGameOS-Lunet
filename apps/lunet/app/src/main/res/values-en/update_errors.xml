@@ -30,11 +30,5 @@
     <string name="update_apk_signature">The package signature differs from that of the installed app. Keep the installed app and contact the publisher.</string>
     <string name="update_apk_unsupported">This device cannot install this version, or the package is a debug build.</string>
     <string name="update_apk_abi">This package does not match the current CPU architecture.</string>
-    <string name="update_apk_changed">The file changed before installation. Download it again.</string>
-    <string name="update_apk_prompt_failed">Android couldn’t show the installation prompt. Exit the game and try again.</string>
-    <string name="update_apk_updated">Lunet has been updated.</string>
-    <string name="update_apk_cancelled">Installation cancelled. The current version has been kept.</string>
-    <string name="update_apk_no_space">Not enough space to install. Free up space and try again.</string>
-    <string name="update_apk_blocked">Device policy blocked the installation. Check Android settings.</string>
-    <string name="update_apk_failed">Android couldn’t complete the installation. Check device compatibility or download the package again.</string>
+    <string name="update_apk_prompt_failed">Cannot open the system installer. Check the installation settings and try again.</string>
 </resources>

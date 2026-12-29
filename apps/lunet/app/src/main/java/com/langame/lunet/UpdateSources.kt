@@ -65,7 +65,7 @@ internal object UpdateSources {
     /** Region only breaks the tie before the first successful timed check. */
     internal fun prioritize(urls: List<String>, preference: Int, country: String): List<String> {
         val first = urls.getOrNull(preference) ?: if (country == "CN") {
-            urls.firstOrNull { URI(it).host?.lowercase() in setOf("gitcode.com", "api.gitcode.com") }
+            urls.firstOrNull { UpdateProtocol.provider(it) == "gitcode.com" }
         } else null
         if (first == null || first == urls.firstOrNull()) return urls
         return listOf(first) + (urls - first)
