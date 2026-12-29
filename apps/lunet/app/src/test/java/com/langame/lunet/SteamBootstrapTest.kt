@@ -4,6 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.net.URL
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
@@ -28,7 +29,44 @@ class SteamBootstrapTest {
         assertEquals(name, pkg.file)
         assertEquals(110587861L, pkg.size)
         assertEquals(digest, pkg.sha256)
-        assertEquals("https://client-update.steamstatic.com/$name", pkg.url)
+        assertEquals("https://client-update.steamstatic.com/$name", pkg.address(SteamCdn.PRIMARY))
+    }
+
+    @Test fun onlyValvePackageRoutesCanSupplyArchiveRanges() {
+        for (host in SteamCdn.hosts) {
+            val url = URL("https://$host/$name")
+            assertTrue(SteamCdn.allows(url, manifest = false))
+            assertEquals(host == SteamCdn.PRIMARY, SteamCdn.allows(url, manifest = true))
+        }
+        for (url in listOf("http://client-update.steamstatic.com/", "https://client-update.steamstatic.com.bad.example/",
+            "https://other@client-update.akamai.steamstatic.com/", "https://client-update.fastly.steamstatic.com:8080/")) {
+            assertFalse(SteamCdn.allows(URL(url), manifest = false))
+        }
+        assertTrue(SteamCdn.matchesRange("bytes 32-63/100", 32, 63, 100))
+        for (value in listOf(null, "bytes 31-63/100", "bytes 32-62/100", "bytes 32-63/200")) {
+            assertFalse(SteamCdn.matchesRange(value, 32, 63, 100))
+        }
+    }
+
+    @Test fun routeSelectionKeepsOnlyAnEntireSuccessfulSample() {
+        val bytes = ByteArray(SteamCdn.SAMPLE_BYTES) { it.toByte() }
+        val sample = SteamCdn.fastest(listOf("offline", "short", "ready")) {
+            when (it) {
+                "offline" -> throw IOException()
+                "short" -> byteArrayOf(1)
+                else -> bytes
+            }
+        }
+        assertEquals("ready", sample?.host)
+        assertArrayEquals(bytes, sample?.bytes)
+        assertNull(SteamCdn.fastest(listOf("ignored-range")) { throw IOException() })
+    }
+
+    @Test fun sustainedSlowTransferYieldsToAnotherRoute() {
+        val window = SteamCdn.RateWindow(0)
+        assertFalse(window.slow(500_000_000L, 10))
+        assertFalse(window.slow(8_000_000_000L, 2_000_000L))
+        assertTrue(window.slow(16_000_000_000L, 2_250_000L))
     }
 
     @Test fun rejectsMalformedAmbiguousOrUnsafeManifest() {
@@ -101,6 +139,30 @@ class SteamBootstrapTest {
         val (zip, pkg) = archive(root, mapOf("steamrt64/steam" to elf(62)))
         expectIo { SteamBootstrap.installArchive(steam, zip, pkg) }
         assertFalse(SteamBootstrap.ready(steam))
+    }
+
+    @Test fun leavingSetupKeepsTheMatchingDownloadUntilInstallationSucceeds() = scratch { root ->
+        val steam = File(root, "steam").apply { mkdirs() }
+        val (zip, pkg) = archive(root, mapOf(SteamBootstrap.SEED_PATH to elf()))
+        val part = File(steam, ".lunet-steam-${pkg.sha256.take(16)}.zip.part")
+        val bytes = zip.readBytes()
+        val prefix = bytes.copyOf(32)
+        part.writeBytes(prefix)
+        val cancel = SteamBootstrap.Cancellation()
+        assertThrows(SteamBootstrap.Cancelled::class.java) {
+            SteamBootstrap.installPackage(steam, pkg, cancel) {
+                assertEquals(SteamBootstrap.Phase.Download, it.phase)
+                assertEquals(prefix.size.toLong(), it.bytes)
+                cancel.cancel()
+            }
+        }
+        assertArrayEquals(prefix, part.readBytes())
+        assertFalse(SteamBootstrap.ready(steam))
+
+        part.appendBytes(bytes.copyOfRange(prefix.size, bytes.size))
+        SteamBootstrap.installPackage(steam, pkg, SteamBootstrap.Cancellation()) {}
+        assertTrue(SteamBootstrap.ready(steam))
+        assertFalse(part.exists())
     }
 
     @Test fun cancellationLeavesNoSeedAndRetryWorks() = scratch { root ->

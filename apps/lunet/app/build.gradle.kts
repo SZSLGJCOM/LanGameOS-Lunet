@@ -128,9 +128,9 @@ android {
         applicationId = "com.langame.lunet"
         minSdk = 29 // Reliable hardware/software codec identity is available from API 29.
         targetSdk = 37
-        versionCode = providers.gradleProperty("lunetVersionCode").orElse("14").get().toInt()
+        versionCode = providers.gradleProperty("lunetVersionCode").orElse("15").get().toInt()
             .also { require(it in 1..2_100_000_000) }
-        versionName = providers.gradleProperty("lunetVersionName").orElse("0.0.4").get()
+        versionName = providers.gradleProperty("lunetVersionName").orElse("0.0.5").get()
             .also { require(it.isNotBlank() && it.toByteArray().size <= 128 && it.none(Char::isISOControl)) }
         testInstrumentationRunner = "com.langame.lunet.ProbeInstrumentation"
         manifestPlaceholders["exportLinuxSession"] = "false"

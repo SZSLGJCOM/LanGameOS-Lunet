@@ -18,7 +18,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.CRC32
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
@@ -26,8 +26,7 @@ import javax.net.ssl.SSLException
 
 /** Fetch only Valve's native ARM64 updater. Steam itself installs the rest on first launch. */
 internal object SteamBootstrap {
-    const val MANIFEST_URL = "https://client-update.steamstatic.com/steam_client_publicbeta_linuxarm64"
-    private const val BASE_URL = "https://client-update.steamstatic.com/"
+    const val MANIFEST_URL = "https://${SteamCdn.PRIMARY}/steam_client_publicbeta_linuxarm64"
     // Despite its name, steam_steamrt_linuxarm64 contains an x86-64 steamrt64/steam.
     private const val PACKAGE_KEY = "bins_linuxarm64_linuxarm64"
     const val SEED_PATH = "steamrtarm64/steam"
@@ -40,7 +39,7 @@ internal object SteamBootstrap {
     private val publishLock = Any()
 
     data class Package(val file: String, val size: Long, val sha256: String) {
-        val url: String get() = BASE_URL + file
+        fun address(host: String) = "https://$host/$file"
     }
 
     enum class Phase { Manifest, Download, Verify, Install }
@@ -66,15 +65,20 @@ internal object SteamBootstrap {
 
     class Cancellation {
         private val flag = AtomicBoolean()
-        private val connection = AtomicReference<HttpURLConnection?>()
+        private val connections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
         val cancelled: Boolean get() = flag.get()
-        fun cancel() { flag.set(true); connection.get()?.disconnect() }
+        fun cancel() { flag.set(true); disconnect() }
+        internal fun disconnect() = connections.forEach { it.disconnect() }
         fun check() { if (cancelled) throw Cancelled() }
         internal fun attach(value: HttpURLConnection) {
-            connection.set(value)
-            if (cancelled) { value.disconnect(); throw Cancelled() }
+            connections.add(value)
+            if (cancelled || Thread.currentThread().isInterrupted) {
+                connections.remove(value)
+                value.disconnect()
+                throw Cancelled()
+            }
         }
-        internal fun detach(value: HttpURLConnection) { connection.compareAndSet(value, null) }
+        internal fun detach(value: HttpURLConnection) { connections.remove(value) }
     }
 
     fun ready(steamDir: File): Boolean = runCatching {
@@ -104,47 +108,36 @@ internal object SteamBootstrap {
         }
         cancellation.check()
         val manifest = fetchManifestWithRetry(cancellation, progress)
-        val pkg = parseManifest(manifest)
+        installPackage(steamDir, parseManifest(manifest), cancellation, progress)
+    }
+
+    internal fun installPackage(steamDir: File, pkg: Package, cancellation: Cancellation, progress: (Progress) -> Unit) {
         if (!steamDir.isDirectory && !steamDir.mkdirs()) throw IOException(uiText(R.string.steam_create_directory_failed))
 
         val partName = ".lunet-steam-${pkg.sha256.take(16)}.zip.part"
         pruneStaleParts(steamDir, keepName = partName)
         val archive = File(steamDir, partName)
-        var resumedFromDisk = archive.isFile && archive.length() in 1..pkg.size
-
-        // Check available space before starting transfer.
-        val already = if (archive.isFile && archive.length() <= pkg.size) archive.length() else 0L
-        val needed = (pkg.size - already).coerceAtLeast(0L) + SPACE_HEADROOM_BYTES
+        val already = archive.length().takeIf { archive.isFile && it in 1..pkg.size } ?: 0L
+        val needed = pkg.size - already + SPACE_HEADROOM_BYTES
         val free = steamDir.usableSpace
         if (steamDir.totalSpace > 0L && free < needed) {
             throw SetupProblem(uiText(R.string.steam_space_required, StoragePolicy.size(needed), StoragePolicy.size(free)))
         }
 
-        try {
-            var verified = false
-            var checksumRetries = 0
-            while (!verified) {
-                downloadArchiveWithRetry(archive, pkg, cancellation, progress)
-                try {
-                    installArchive(steamDir, archive, pkg, cancellation, progress)
-                    verified = true
-                } catch (mismatch: ChecksumMismatchException) {
-                    archive.delete()
-                    if (resumedFromDisk && checksumRetries == 0) {
-                        // A resumed part file from an interrupted earlier run was corrupt; retry fresh once.
-                        resumedFromDisk = false
-                        checksumRetries++
-                    } else {
-                        throw mismatch
-                    }
-                }
+        // Closing setup keeps this package's bytes. A corrupt resumed archive gets one fresh download.
+        var canRestart = already > 0L
+        while (true) {
+            downloadArchiveWithRetry(archive, pkg, cancellation, progress)
+            try {
+                installArchive(steamDir, archive, pkg, cancellation, progress)
+                break
+            } catch (mismatch: ChecksumMismatchException) {
+                archive.delete()
+                if (!canRestart) throw mismatch
+                canRestart = false
             }
-            archive.delete()
-        } catch (c: Cancelled) {
-            // Keep resumable bytes on network errors, but clean up on explicit user cancellation.
-            archive.delete()
-            throw c
         }
+        archive.delete()
     }
 
     private fun fetchManifestWithRetry(cancellation: Cancellation, progress: (Progress) -> Unit): String {
@@ -179,70 +172,71 @@ internal object SteamBootstrap {
         cancellation: Cancellation,
         progress: (Progress) -> Unit,
     ) {
-        var lastError: Throwable? = null
+        val candidates = SteamCdn.hosts.toMutableList()
+        if (archive.length() > pkg.size) FileOutputStream(archive).close()
         for (attempt in 1..MAX_DOWNLOAD_ATTEMPTS) {
             cancellation.check()
-            var existing = if (archive.isFile) archive.length() else 0L
-            if (existing > pkg.size) {
-                archive.delete()
-                existing = 0L
+            val offset = archive.length()
+            progress(Progress(Phase.Download, offset, pkg.size, attempt = attempt))
+            cancellation.check()
+            if (offset == pkg.size) return
+
+            val sample = if (candidates.size > 1 && pkg.size - offset > SteamCdn.SAMPLE_BYTES * 2L) {
+                selectCdn(pkg, candidates, offset, cancellation)
+            } else null
+            cancellation.check()
+            val host = sample?.host ?: candidates.first()
+            if (sample != null) {
+                FileOutputStream(archive, true).use { it.write(sample.bytes) }
+                progress(Progress(Phase.Download, archive.length(), pkg.size, attempt = attempt))
             }
-            if (existing == pkg.size) {
-                progress(Progress(Phase.Download, bytes = pkg.size, total = pkg.size, attempt = attempt))
-                return
-            }
-            progress(Progress(Phase.Download, bytes = existing, total = pkg.size, attempt = attempt))
+            val start = archive.length()
             try {
-                val rangeHeader = if (existing > 0L) "bytes=$existing-" else null
-                request(pkg.url, cancellation, rangeHeader) { response ->
+                val range = if (start > 0L) "bytes=$start-" else null
+                request(pkg.address(host), cancellation, range) { response ->
                     when (response.status) {
-                        416 -> {
-                            archive.delete()
-                            throw HttpStatusException(416, uiText(R.string.steam_invalid_offset))
+                        206 -> if (!SteamCdn.matchesRange(response.contentRange, start, pkg.size - 1, pkg.size)) {
+                            throw InterruptedDownload(uiText(R.string.steam_invalid_range))
                         }
-                        206 -> {
-                            val expectedPrefix = "bytes $existing-"
-                            if (existing <= 0L || response.contentRange?.startsWith(expectedPrefix) != true) {
-                                archive.delete()
-                                throw InterruptedDownload(uiText(R.string.steam_invalid_range))
-                            }
-                            streamToArchive(archive, append = true, startOffset = existing, pkg = pkg, input = response.stream, attempt = attempt, cancellation = cancellation, progress = progress)
-                        }
-                        200 -> {
-                            streamToArchive(archive, append = false, startOffset = 0L, pkg = pkg, input = response.stream, attempt = attempt, cancellation = cancellation, progress = progress)
+                        200 -> if (start > 0L && candidates.size > 1) {
+                            throw InterruptedDownload(uiText(R.string.steam_invalid_range))
                         }
                         else -> throw HttpStatusException(response.status, uiText(R.string.steam_download_http, response.status))
                     }
+                    val from = if (response.status == 206) start else 0L
+                    streamToArchive(archive, from, pkg, response.stream, attempt, cancellation, progress)
                 }
                 return
-            } catch (c: Cancelled) {
-                throw c
-            } catch (t: Throwable) {
-                lastError = t
-                val retry416 = t is HttpStatusException && t.status == 416
-                if ((!retry416 && !isRetryable(t)) || attempt >= MAX_DOWNLOAD_ATTEMPTS) throw t
-                val waitSec = if (retry416) 1 else attempt
-                val currentBytes = if (archive.isFile) archive.length().coerceAtMost(pkg.size) else 0L
-                sleepCancellable(waitSec, cancellation) { rem ->
-                    progress(
-                        Progress(
-                            phase = Phase.Download,
-                            bytes = currentBytes,
-                            total = pkg.size,
-                            attempt = attempt + 1,
-                            maxAttempts = MAX_DOWNLOAD_ATTEMPTS,
-                            retryWaitSec = rem,
-                        ),
-                    )
-                }
+            } catch (error: IOException) {
+                cancellation.check()
+                if (error is Cancelled || error is SetupProblem || attempt == MAX_DOWNLOAD_ATTEMPTS) throw error
+                candidates.remove(host)
             }
         }
-        throw lastError ?: IOException(uiText(R.string.steam_download_failed))
+    }
+
+    private fun selectCdn(
+        pkg: Package, candidates: List<String>, offset: Long, cancellation: Cancellation,
+    ): SteamCdn.Sample? {
+        val last = offset + SteamCdn.SAMPLE_BYTES - 1
+        try {
+            return SteamCdn.fastest(candidates) { host ->
+                request(pkg.address(host), cancellation, "bytes=$offset-$last") { response ->
+                    if (response.status != 206 || !SteamCdn.matchesRange(response.contentRange, offset, last, pkg.size)) {
+                        throw InterruptedDownload(uiText(R.string.steam_invalid_range))
+                    }
+                    val out = ByteArrayOutputStream(SteamCdn.SAMPLE_BYTES)
+                    copyBounded(response.stream, out::write, SteamCdn.SAMPLE_BYTES.toLong(), cancellation)
+                    out.toByteArray()
+                }
+            }
+        } finally {
+            cancellation.disconnect()
+        }
     }
 
     private fun streamToArchive(
         archive: File,
-        append: Boolean,
         startOffset: Long,
         pkg: Package,
         input: InputStream,
@@ -254,7 +248,8 @@ internal object SteamBootstrap {
         var lastSampleNs = System.nanoTime()
         var lastSampleBytes = 0L
         var emaBps = 0L
-        FileOutputStream(archive, append).use { output ->
+        val window = SteamCdn.RateWindow(lastSampleNs)
+        FileOutputStream(archive, startOffset > 0L).use { output ->
             val copied = copyBounded(input, output::write, remainingLimit, cancellation) { written ->
                 val now = System.nanoTime()
                 val elapsedNs = now - lastSampleNs
@@ -266,6 +261,9 @@ internal object SteamBootstrap {
                     }
                     lastSampleNs = now
                     lastSampleBytes = written
+                    if (attempt < MAX_DOWNLOAD_ATTEMPTS && remainingLimit - written > SteamCdn.SAMPLE_BYTES &&
+                        window.slow(now, written)
+                    ) throw InterruptedDownload(uiText(R.string.steam_interrupted))
                     progress(
                         Progress(
                             phase = Phase.Download,
@@ -662,14 +660,15 @@ internal object SteamBootstrap {
         var url = URL(address)
         repeat(4) {
             cancellation.check()
-            if (url.protocol != "https" || url.host != "client-update.steamstatic.com" ||
-                url.userInfo != null || url.port !in listOf(-1, 443)) throw IOException(uiText(R.string.steam_invalid_source))
+            if (!SteamCdn.allows(url, manifest = address == MANIFEST_URL)) {
+                throw IOException(uiText(R.string.steam_invalid_source))
+            }
             val connection = url.openConnection() as HttpURLConnection
             cancellation.attach(connection)
             try {
                 connection.instanceFollowRedirects = false
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 30_000
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 12_000
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 if (rangeHeader != null) connection.setRequestProperty("Range", rangeHeader)
                 val status = connection.responseCode
