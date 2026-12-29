@@ -49,33 +49,6 @@ case "$1" in
         fi
         ;;
 esac
-# Avoid two simultaneous wineservers on titles for which Steam probes D3D12.
-# Only accept a line written in this session. Log rotation cancels the wait.
-case "$id/$1" in
-    3478050/run|3478050/waitforexitandrun|4148240/run|4148240/waitforexitandrun)
-        base=${LUNET_STEAM_SHADER_BASE:-}
-        case $base in
-            ''|*[!0-9]*|????????????*) ;;
-            *)
-                log=$steam/logs/shader_log.txt
-                waited=0
-                while [ "$waited" -lt 15 ]; do
-                    if [ -f "$log" ]; then
-                        size=$(stat -c %s "$log" 2>/dev/null || echo 0)
-                        [ "$size" -ge "$base" ] || break
-                        case $(tail -c "+$((base + 1))" "$log" 2>/dev/null | tail -c 65536) in
-                            *"base directory: /opt/steam/shader_cache_temp_dir_d3d12_64/fozpipelinesv"*) break ;;
-                        esac
-                    fi
-                    sleep 1
-                    waited=$((waited + 1))
-                done
-                echo "lunet-proton-mobile: D3D probe wait ${waited}s for $id" >&2
-                ;;
-        esac
-        ;;
-esac
-
 # Keep the client's Xwayland, graphics driver and Python settings out of the
 # game. Never add a runtime libc, GL or Vulkan provider to the guest.
 unset DISPLAY MESA_VK_WSI_DEBUG WINEPREFIX WINEDLLOVERRIDES WINELOADER WINESERVER WINEDLLPATH
@@ -96,5 +69,25 @@ export PROTON_USE_ARM64=1 PROTON_NO_ESYNC=1 PROTON_NO_FSYNC=1 PROTON_DISABLE_NVA
 export PROTON_USE_XALIA=0
 export GST_REGISTRY_FORK=no PYTHONHOME="$files/python"
 # The helper uses the device path only for xattrs during XP-style cloud migration.
-exec "$PYTHONHOME/bin/python3.12" -BsS "$tool/proton-prefix.py" \
+verb=$1 target=${2:-}
+set -- "$PYTHONHOME/bin/python3.12" -BsS "$tool/proton-prefix.py" \
     "${real%/}/steamapps/compatdata/$id" "$@"
+
+# Steam runs its D3D queries in compatdata/0. A shared lock follows each
+# query through exec and disappears on exit, even if the query crashes.
+probe="$steam/steamapps/compatdata/0"
+if [ -d "$probe" ] && [ ! -L "$probe" ] && command -v flock >/dev/null; then
+    case "$id/$verb" in
+        0/run)
+            case "${target##*/}" in
+                d3ddriverquery*.exe) set -- flock -s -F "$probe" "$@" ;;
+            esac
+            ;;
+        0/*) ;;
+        */run|*/waitforexitandrun)
+            # Only wait for probes that are running now. Never hold the lock in a game.
+            flock -w 15 9 9<"$probe" || echo "lunet-proton: continuing without waiting for the D3D probe" >&2
+            ;;
+    esac
+fi
+exec "$@"

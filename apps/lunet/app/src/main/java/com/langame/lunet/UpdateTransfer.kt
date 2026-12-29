@@ -90,15 +90,16 @@ internal class UpdateTransfer(
         }
     }
 
+    /** Return the route that finished a verified network transfer. Cached and local reads have none. */
     fun obtain(
         spec: UpdateFile, file: File, addresses: List<String>,
         progress: (Long) -> Unit, local: (() -> InputStream)? = null,
-    ) {
+    ): String? {
         val directory = requireNotNull(file.parentFile)
         require(directory.isDirectory || directory.mkdirs())
         active()
         if (file.length() > spec.size) check(file.delete())
-        if (file.length() == spec.size && verify(file, spec)) return
+        if (file.length() == spec.size && verify(file, spec)) return null
         fun checkSpace() {
             active()
             check(directory.usableSpace >= spec.size - file.length()) { uiText(R.string.update_no_space) }
@@ -110,7 +111,7 @@ internal class UpdateTransfer(
                 checkSpace()
                 val start = file.length()
                 local().use { copy(it, file, start, spec.size, start, progress) }
-                if (verify(file, spec)) return
+                if (verify(file, spec)) return null
             } while (start > 0)
             error(uiText(R.string.update_digest_mismatch))
         }
@@ -137,7 +138,7 @@ internal class UpdateTransfer(
                     // Redirect, encoding or range mismatch. Recheck on the other mirror.
                     break
                 }
-                if (verify(file, spec)) return
+                if (verify(file, spec)) return url
                 monitor = false
             } while (resumed && url != slow)
             if (file.length() >= spec.size) check(file.delete())

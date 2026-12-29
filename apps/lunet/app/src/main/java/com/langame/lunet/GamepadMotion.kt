@@ -19,8 +19,11 @@ internal inline fun rightStickAxes(hasAxis: (Int) -> Boolean): RightStickAxes? =
 internal fun stickAxis(value: Float, flat: Float): Float =
     if (abs(value) <= flat) 0f else value.coerceIn(-1f, 1f)
 
-private fun MotionEvent.axis(pad: InputDevice?, id: Int, defaultFlat: Float): Float =
-    stickAxis(getAxisValue(id), pad?.getMotionRange(id, source)?.flat ?: defaultFlat)
+private fun MotionEvent.sample(axis: Int, history: Int): Float =
+    if (history < 0) getAxisValue(axis) else getHistoricalAxisValue(axis, history)
+
+private fun MotionEvent.axis(pad: InputDevice?, id: Int, defaultFlat: Float, history: Int): Float =
+    stickAxis(sample(id, history), pad?.getMotionRange(id, source)?.flat ?: defaultFlat)
 
 /** Leave Y positive down until the Linux or streaming input boundary. */
 internal inline fun MotionEvent.readGamepadMotion(
@@ -29,13 +32,18 @@ internal inline fun MotionEvent.readGamepadMotion(
 ) {
     val pad = device
     val right = rightStickAxes { pad?.getMotionRange(it, source) != null } ?: RightStickAxes.Z_RZ
-    consume(
-        axis(pad, MotionEvent.AXIS_X, defaultFlat), axis(pad, MotionEvent.AXIS_Y, defaultFlat),
-        axis(pad, right.x, defaultFlat), axis(pad, right.y, defaultFlat),
-        getAxisValue(MotionEvent.AXIS_HAT_X), getAxisValue(MotionEvent.AXIS_HAT_Y),
-        maxOf(0f, axis(pad, MotionEvent.AXIS_LTRIGGER, defaultFlat), axis(pad, MotionEvent.AXIS_BRAKE, defaultFlat)),
-        maxOf(0f, axis(pad, MotionEvent.AXIS_RTRIGGER, defaultFlat), axis(pad, MotionEvent.AXIS_GAS, defaultFlat)),
-    )
+    // Android can batch an entire D-pad tap or trigger pull into one MOVE.
+    val past = historySize
+    for (index in 0..past) {
+        val history = if (index < past) index else -1
+        consume(
+            axis(pad, MotionEvent.AXIS_X, defaultFlat, history), axis(pad, MotionEvent.AXIS_Y, defaultFlat, history),
+            axis(pad, right.x, defaultFlat, history), axis(pad, right.y, defaultFlat, history),
+            sample(MotionEvent.AXIS_HAT_X, history), sample(MotionEvent.AXIS_HAT_Y, history),
+            maxOf(0f, axis(pad, MotionEvent.AXIS_LTRIGGER, defaultFlat, history), axis(pad, MotionEvent.AXIS_BRAKE, defaultFlat, history)),
+            maxOf(0f, axis(pad, MotionEvent.AXIS_RTRIGGER, defaultFlat, history), axis(pad, MotionEvent.AXIS_GAS, defaultFlat, history)),
+        )
+    }
 }
 
 internal fun KeyEvent.hasTriggerAxis(): Boolean {

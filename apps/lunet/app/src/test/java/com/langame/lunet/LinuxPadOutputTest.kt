@@ -235,4 +235,28 @@ class LinuxPadOutputTest {
         assertTrue(pad.physicalKey(lt, lt, false, 3))
         assertEquals(listOf("key $a true", "key $a false"), events)
     }
+
+    @Test fun remappedTriggerUsesOneButtonAcrossAnalogDigitalAndHotplug() {
+        val remap = mapOf(lt to a)
+        pad.motion(3, remap, lt = .4f)
+        pad.motion(3, remap, lt = .23f)
+        assertTrue(pad.physicalKey(lt, a, true, 3, hasTriggerAxis = true))
+        pad.motion(7, remap, lt = .6f)
+        pad.releaseDevice(3, remap)
+        assertEquals(listOf("key $a true"), events)
+        pad.releaseDevice(7, remap)
+        assertEquals(listOf("key $a true", "key $a false"), events)
+    }
+
+    @Test fun swappedTriggersPreservePressureAndIgnoreDuplicateDigitalEdges() {
+        val rt = KeyEvent.KEYCODE_BUTTON_R2
+        val remap = mapOf(lt to rt, rt to lt)
+        assertTrue(pad.physicalKey(lt, rt, true, 3, hasTriggerAxis = true))
+        pad.motion(3, remap, lt = .4f)
+        assertTrue(pad.physicalKey(lt, rt, false, 3))
+        pad.motion(3, remap, rt = .6f)
+        pad.motion(3, remap)
+        assertEquals(listOf("trigger 0.4", "trigger 0.6", "aim true", "trigger 0.0", "trigger 0.0", "aim false"),
+            events)
+    }
 }

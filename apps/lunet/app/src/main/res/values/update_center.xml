@@ -17,8 +17,8 @@
     <string name="update_version_available">发现新版本 %1$s</string>
     <string name="update_components_available">运行组件清单有更新</string>
     <string name="update_current">没有可用更新</string>
-    <string name="update_partial">更新检查未完成</string>
-    <string name="update_partial_desc">暂未发现新版本。请稍后重试。</string>
+    <string name="update_partial">暂未发现新版本</string>
+    <string name="update_partial_desc">部分更新服务暂时不可用，请稍后重试。</string>
     <string name="update_install">安装更新</string>
     <string name="update_install_desc">%1$s · 由系统确认安装</string>
     <string name="update_review">查看驱动与组件更新</string>
@@ -53,12 +53,8 @@
     <string name="update_method">更新方式</string>
     <string name="update_online">在线更新</string>
     <string name="update_advanced">高级选项</string>
-    <string name="update_global">海外线路优先</string>
-    <string name="update_china">国内线路优先</string>
-    <string name="update_route">优先使用线路 %1$d</string>
     <string name="update_custom">自定义镜像</string>
     <string name="update_folder">离线目录</string>
-    <string name="update_auto">自动选择线路</string>
     <string name="update_automatic">自动检查</string>
     <string name="update_automatic_paused">使用离线目录时暂停</string>
     <string name="update_automatic_enabled">已开启 · 应用在前台时每四小时检查</string>
@@ -67,8 +63,8 @@
     <string name="update_stable">稳定版</string>
     <string name="update_beta">测试版</string>
     <string name="update_channel_notice">切回稳定版会保留已安装的版本，直到有更新的稳定版。</string>
-    <string name="update_auto_desc">优先使用响应快的线路，下载中断时自动切换</string>
-    <string name="update_folder_desc">选择含签名清单及安装文件的文件夹</string>
+    <string name="update_auto_desc">按当前网络自动选择，下载中断后可续传</string>
+    <string name="update_folder_desc">选择包含更新文件和安装包的文件夹</string>
     <string name="update_folder_picker_error">无法选择目录</string>
     <string name="update_enable_picker">请启用系统文件选择器。</string>
     <string name="update_mirror_address">HTTPS 目录地址</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="setup_checking">Checking the game runtime on this device…</string>
-    <string name="setup_connecting">Connecting to the download source…</string>
+    <string name="setup_connecting">Preparing download…</string>
     <string name="setup_verifying">Download complete. Verifying and installing…</string>
     <string name="setup_background">Installation continues if you close this window. Start the game again to check progress. It will launch automatically when ready.</string>
     <string name="setup_cancel_download">Cancel download</string>
@@ -70,10 +70,10 @@
     <string name="setup_step">Item %1$d/%2$d · %3$s (%4$s, %5$s)</string>
     <string name="setup_downloaded">Downloaded %1$s / %2$s (%3$d%%)</string>
     <string name="setup_progress">This item · %1$s\nTotal · %2$s / %3$s (%4$d%%)</string>
-    <string name="setup_fallback">\u0020using a backup source</string>
+    <string name="setup_fallback">\u0020on another connection</string>
     <string name="setup_retry_wait">%1$s. Retrying in %2$d s (%3$d/%4$d)%5$s. Downloaded data will be kept.</string>
     <string name="setup_interrupted">Download interrupted</string>
-    <string name="setup_unreachable">Can’t reach the download source</string>
+    <string name="setup_unreachable">Can’t reach the server</string>
     <string name="setup_timeout">Connection timed out</string>
     <string name="setup_disconnected">Network connection lost</string>
     <string name="setup_slot_rootfs">Base Linux system</string>

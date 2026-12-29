@@ -122,7 +122,7 @@ static uint16_t dns_port(void)
 	return 53u;
 }
 
-static bool read_vfs_text_file(const char *guest_path, char *buf, size_t buf_sz)
+static bool read_vfs_text_file(const char *guest_path, char *buf, size_t buf_sz, struct stat *identity)
 {
 	char host[PATH_MAX];
 	if (!lunet_vfs_translate_guest(AT_FDCWD, guest_path, true, host, sizeof(host)))
@@ -130,6 +130,8 @@ static bool read_vfs_text_file(const char *guest_path, char *buf, size_t buf_sz)
 	int fd = lunet_vfs_raw_openat(AT_FDCWD, host, O_RDONLY | O_CLOEXEC, 0);
 	if (fd < 0)
 		return false;
+	if (identity && fstat(fd, identity) < 0)
+		identity->st_ino = 0;
 	size_t total = 0;
 	while (total + 1 < buf_sz) {
 		ssize_t n = read(fd, buf + total, buf_sz - 1 - total);
@@ -230,12 +232,12 @@ static int lookup_vfs_hosts(const char *node, int req_family, struct dns_addr *o
 	return count;
 }
 
-static int parse_resolv_nameservers(struct dns_ns *ns_out, int max_ns)
+static int parse_resolv_nameservers(struct dns_ns *ns_out, int max_ns, struct stat *identity)
 {
 	int count = 0;
 	uint16_t port = dns_port();
 	char buf[8192];
-	if (read_vfs_text_file("/etc/resolv.conf", buf, sizeof(buf))) {
+	if (read_vfs_text_file("/etc/resolv.conf", buf, sizeof(buf), identity)) {
 		char *p = buf;
 		while (*p && count < max_ns) {
 			char *line = p;
@@ -396,43 +398,6 @@ static bool dns_decode_name(const uint8_t *pkt, size_t pkt_len, size_t *off,
 	return false;
 }
 
-/* Skip a compressed RFC 1035 domain name at offset *off. Returns true on success. */
-static bool dns_skip_name(const uint8_t *pkt, size_t pkt_len, size_t *off)
-{
-	size_t pos = *off;
-	bool jumped = false;
-	size_t end_off = 0;
-	int jumps = 0;
-
-	while (pos < pkt_len) {
-		uint8_t len = pkt[pos];
-		if (len == 0) {
-			pos++;
-			*off = jumped ? end_off : pos;
-			return true;
-		}
-		if ((len & 0xC0u) == 0xC0u) {
-			if (pos + 1 >= pkt_len || ++jumps > 32)
-				return false;
-			if (!jumped) {
-				end_off = pos + 2;
-				jumped = true;
-			}
-			size_t ptr = ((size_t)(len & 0x3Fu) << 8) | (size_t)pkt[pos + 1];
-			if (ptr >= pkt_len)
-				return false;
-			pos = ptr;
-		} else if ((len & 0xC0u) == 0) {
-			pos += 1u + (size_t)len;
-			if (pos > pkt_len)
-				return false;
-		} else {
-			return false;
-		}
-	}
-	return false;
-}
-
 static ssize_t dns_exchange_tcp(const struct dns_ns *ns, const uint8_t *q, size_t qlen,
 				uint8_t *resp, size_t resp_cap)
 {
@@ -500,7 +465,7 @@ static ssize_t dns_exchange_tcp(const struct dns_ns *ns, const uint8_t *q, size_
 }
 
 static ssize_t dns_exchange(const struct dns_ns *ns, const uint8_t *q, size_t qlen,
-			    uint16_t txid, uint8_t *resp, size_t resp_cap)
+			    int timeout_ms, uint8_t *resp, size_t resp_cap)
 {
 	int fd = socket(ns->family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 	if (fd < 0)
@@ -509,38 +474,100 @@ static ssize_t dns_exchange(const struct dns_ns *ns, const uint8_t *q, size_t ql
 		close(fd);
 		return -1;
 	}
-	for (int attempt = 0; attempt < 2; attempt++) {
-		if (send(fd, q, qlen, MSG_NOSIGNAL) != (ssize_t)qlen)
-			break;
-		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		int pr = poll(&pfd, 1, attempt == 0 ? 1200 : 1800);
-		if (pr > 0 && (pfd.revents & POLLIN)) {
-			ssize_t n = recv(fd, resp, resp_cap, 0);
-			if (n >= 12) {
-				uint16_t rid = (uint16_t)(((uint16_t)resp[0] << 8) | resp[1]);
-				uint16_t flags = (uint16_t)(((uint16_t)resp[2] << 8) | resp[3]);
-				if (rid == txid && (flags & 0x8000u)) {
-					close(fd);
-					if (flags & 0x0200u) {
-						/* Truncated (TC=1): retry over TCP. */
-						ssize_t tn = dns_exchange_tcp(ns, q, qlen, resp, resp_cap);
-						if (tn >= 12)
-							return tn;
-					}
-					return n;
-				}
-			}
-		}
-	}
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+	ssize_t n = -1;
+	if (send(fd, q, qlen, MSG_NOSIGNAL) == (ssize_t)qlen &&
+	    poll(&pfd, 1, timeout_ms) > 0 && (pfd.revents & POLLIN))
+		n = recv(fd, resp, resp_cap, 0);
 	close(fd);
-	return -1;
+	if (n < 12 || memcmp(resp, q, 2) || !(resp[2] & 0x80))
+		return -1;
+	if (resp[2] & 0x02) {
+		n = dns_exchange_tcp(ns, q, qlen, resp, resp_cap);
+		if (n < 12 || memcmp(resp, q, 2) || (resp[2] & 0x82) != 0x80)
+			return -1;
+	}
+	return n;
 }
 
-/* Query a single DNS record type (A or AAAA). Returns >=0 address count added, or -1 on network fail. */
-static int dns_query_type(const char *host, uint16_t qtype, const struct dns_ns *nss, int ns_count,
-			  struct dns_addr *out, int *out_count, int *rcode_out,
-			  char *canon_out, size_t canon_sz)
+/* SteamPipe repeatedly resolves a small set of delivery hosts. Cache only
+ * positive answers in the Steam process. Android atomically replaces the
+ * resolver file on network changes, even when two routers share an IP. */
+#define CONTENT_CACHE_SIZE 16
+#define CONTENT_MAX_TTL 30u
+struct content_answer {
+	char host[256], canon[256];
+	uint16_t type;
+	struct stat resolver;
+	time_t expires;
+	int count;
+	struct dns_addr addrs[DNS_MAX_ADDRS];
+};
+
+static struct content_answer content_cache[CONTENT_CACHE_SIZE];
+static pthread_mutex_t content_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool steam_content_host(const char *host)
 {
+	const char suffix[] = ".steamcontent.com";
+	size_t len = strlen(host);
+	return len >= sizeof(suffix) && len < sizeof(content_cache[0].host) &&
+	       !strcasecmp(host + len - (sizeof(suffix) - 1), suffix) && lunet_vfs_is_steam();
+}
+
+static int content_lookup(const char *host, uint16_t type, const struct stat *resolver,
+			  struct dns_addr *out, char *canon_out, size_t canon_sz)
+{
+	struct timespec now;
+	if (clock_gettime(CLOCK_BOOTTIME, &now) || pthread_mutex_trylock(&content_lock))
+		return 0;
+	int count = 0;
+	for (unsigned i = 0; i < CONTENT_CACHE_SIZE; i++) {
+		const struct content_answer *answer = &content_cache[i];
+		const struct stat *seen = &answer->resolver;
+		if (answer->expires <= now.tv_sec || answer->type != type ||
+		    seen->st_dev != resolver->st_dev || seen->st_ino != resolver->st_ino ||
+		    seen->st_mtim.tv_sec != resolver->st_mtim.tv_sec ||
+		    seen->st_mtim.tv_nsec != resolver->st_mtim.tv_nsec || strcasecmp(answer->host, host))
+			continue;
+		count = answer->count;
+		memcpy(out, answer->addrs, count * sizeof(*out));
+		if (canon_out && canon_sz)
+			snprintf(canon_out, canon_sz, "%s", answer->canon);
+		break;
+	}
+	pthread_mutex_unlock(&content_lock);
+	return count;
+}
+
+static void content_save(const char *host, uint16_t type, const struct stat *resolver,
+			 const struct dns_addr *addrs, int count, const char *canon, uint32_t ttl)
+{
+	static unsigned next;
+	struct timespec now;
+	if (clock_gettime(CLOCK_BOOTTIME, &now) || pthread_mutex_trylock(&content_lock))
+		return;
+	struct content_answer *answer = &content_cache[next++ % CONTENT_CACHE_SIZE];
+	strcpy(answer->host, host);
+	strcpy(answer->canon, canon);
+	answer->type = type;
+	answer->resolver = *resolver;
+	answer->expires = now.tv_sec + ttl;
+	answer->count = count;
+	memcpy(answer->addrs, addrs, count * sizeof(*addrs));
+	pthread_mutex_unlock(&content_lock);
+}
+
+/* Query A or AAAA. Returns the address count, or -1 on network failure. */
+static int dns_query_type(const char *host, uint16_t qtype, const struct dns_ns *nss, int ns_count,
+			  struct dns_addr *out, int *rcode_out,
+			  char *canon_out, size_t canon_sz, const struct stat *resolver)
+{
+	if (resolver && resolver->st_ino) {
+		int cached = content_lookup(host, qtype, resolver, out, canon_out, canon_sz);
+		if (cached)
+			return cached;
+	}
 	uint8_t pkt[512];
 	static _Atomic uint32_t g_tx_seq = 0x1357u;
 	uint16_t txid = (uint16_t)((atomic_fetch_add(&g_tx_seq, 1u) ^ (uint32_t)getpid()) & 0xFFFFu);
@@ -562,8 +589,17 @@ static int dns_query_type(const char *host, uint16_t qtype, const struct dns_ns 
 
 	uint8_t resp[DNS_MAX_PACKET];
 	bool got_reply = false;
-	for (int i = 0; i < ns_count; i++) {
-		ssize_t rlen = dns_exchange(&nss[i], pkt, qlen, txid, resp, sizeof(resp));
+	/* Try the other resolvers before retrying a stalled one. Keep the second
+	 * pass for high-latency networks and never query outside Android's list. */
+	bool refused[DNS_MAX_NS] = { false };
+	bool rotate = resolver && ns_count > 1;
+	for (int attempt = 0; attempt < 2 * ns_count; attempt++) {
+		int i = rotate ? attempt % ns_count : attempt / 2;
+		if (refused[i])
+			continue;
+		bool retry = rotate ? attempt >= ns_count : attempt % 2;
+		int timeout = retry ? 1800 : (rotate ? 300 : 1200);
+		ssize_t rlen = dns_exchange(&nss[i], pkt, qlen, timeout, resp, sizeof(resp));
 		if (rlen < 12)
 			continue;
 		got_reply = true;
@@ -571,56 +607,72 @@ static int dns_query_type(const char *host, uint16_t qtype, const struct dns_ns 
 		int rcode = (int)(flags & 0x000Fu);
 		if (rcode_out)
 			*rcode_out = rcode;
-		if (rcode == 2 /* SERVFAIL */ || rcode == 5 /* REFUSED */)
+		if (rcode == 2 /* SERVFAIL */ || rcode == 5 /* REFUSED */) {
+			refused[i] = true;
 			continue;
+		}
 		if (rcode != 0)
 			return 0; /* NXDOMAIN / NOTIMP / FORMERR */
 
 		uint16_t qdcount = (uint16_t)(((uint16_t)resp[4] << 8) | resp[5]);
 		uint16_t ancount = (uint16_t)(((uint16_t)resp[6] << 8) | resp[7]);
 		size_t off = 12;
-		bool ok = true;
-		for (uint16_t q = 0; q < qdcount; q++) {
-			if (!dns_skip_name(resp, (size_t)rlen, &off) || off + 4 > (size_t)rlen) {
-				ok = false;
+		char name[256];
+		if (qdcount != 1 || !dns_decode_name(resp, (size_t)rlen, &off, name, sizeof(name)) ||
+		    off + 4 > (size_t)rlen || memcmp(resp + off, pkt + qlen - 4, 4))
+			continue;
+		off += 4;
+
+		int count = 0;
+		uint32_t ttl = strcasecmp(name, host) ? 0 : CONTENT_MAX_TTL;
+		char canonical[256] = "";
+		for (uint16_t a = 0; a < ancount; a++) {
+			if (!dns_decode_name(resp, (size_t)rlen, &off, name, sizeof(name)) ||
+			    off + 10 > (size_t)rlen) {
+				ttl = 0;
 				break;
 			}
-			off += 4;
-		}
-		if (!ok)
-			continue;
-
-		int before = *out_count;
-		for (uint16_t a = 0; a < ancount; a++) {
-			if (!dns_skip_name(resp, (size_t)rlen, &off) || off + 10 > (size_t)rlen)
-				break;
 			uint16_t rtype = (uint16_t)(((uint16_t)resp[off] << 8) | resp[off + 1]);
 			uint16_t rclass = (uint16_t)(((uint16_t)resp[off + 2] << 8) | resp[off + 3]);
 			uint16_t rdlen = (uint16_t)(((uint16_t)resp[off + 8] << 8) | resp[off + 9]);
+			uint32_t life;
+			memcpy(&life, resp + off + 4, sizeof(life));
+			life = ntohl(life);
+			/* Bound the whole answer by the shortest TTL, including aliases. */
+			if (life > INT32_MAX || strcasecmp(name, canonical[0] ? canonical : host))
+				ttl = 0;
+			else if (life < ttl)
+				ttl = life;
 			off += 10;
-			if (off + rdlen > (size_t)rlen)
+			if (off + rdlen > (size_t)rlen) {
+				ttl = 0;
 				break;
-			if (rclass == DNS_CLASS_IN && rtype == DNS_TYPE_CNAME &&
-			    canon_out && canon_sz > 0) {
+			}
+			if (rclass == DNS_CLASS_IN && rtype == DNS_TYPE_CNAME) {
 				size_t cname_off = off;
-				char cname[256];
-				if (dns_decode_name(resp, (size_t)rlen, &cname_off,
-						    cname, sizeof(cname)) && cname[0])
-					snprintf(canon_out, canon_sz, "%s", cname);
+				if (!dns_decode_name(resp, (size_t)rlen, &cname_off, canonical, sizeof(canonical)) ||
+				    !canonical[0] || cname_off != off + rdlen) {
+					canonical[0] = '\0';
+					ttl = 0;
+				}
 			} else if (rclass == DNS_CLASS_IN && rtype == DNS_TYPE_A && rdlen == 4 &&
 				   qtype == DNS_TYPE_A) {
 				char ip[INET_ADDRSTRLEN];
 				if (inet_ntop(AF_INET, resp + off, ip, sizeof(ip)))
-					add_unique_addr(out, out_count, AF_INET, ip);
+					add_unique_addr(out, &count, AF_INET, ip);
 			} else if (rclass == DNS_CLASS_IN && rtype == DNS_TYPE_AAAA && rdlen == 16 &&
 				   qtype == DNS_TYPE_AAAA) {
 				char ip[INET6_ADDRSTRLEN];
 				if (inet_ntop(AF_INET6, resp + off, ip, sizeof(ip)))
-					add_unique_addr(out, out_count, AF_INET6, ip);
+					add_unique_addr(out, &count, AF_INET6, ip);
 			}
 			off += rdlen;
 		}
-		return *out_count - before;
+		if (canon_out && canon_sz)
+			snprintf(canon_out, canon_sz, "%s", canonical);
+		if (resolver && resolver->st_ino && count && ttl)
+			content_save(host, qtype, resolver, out, count, canonical, ttl);
+		return count;
 	}
 	return got_reply ? 0 : -1;
 }
@@ -766,28 +818,25 @@ static int resolve_host_vfs(const char *node, int req_family, struct dns_addr *a
 		return count;
 
 	struct dns_ns nss[DNS_MAX_NS];
-	int ns_count = parse_resolv_nameservers(nss, DNS_MAX_NS);
+	struct stat identity;
+	struct stat *resolver = steam_content_host(node) ? &identity : NULL;
+	int ns_count = parse_resolv_nameservers(nss, DNS_MAX_NS, resolver);
 	if (!ns_count) {
 		if (gai_err_out)
 			*gai_err_out = EAI_AGAIN;
 		return 0;
 	}
 	int rcode = 0;
-	bool any_reply = false;
-
-	if (req_family == AF_UNSPEC || req_family == AF_INET) {
-		int rc = dns_query_type(node, DNS_TYPE_A, nss, ns_count, addrs, &count,
-					&rcode, canon_out, canon_sz);
-		if (rc >= 0)
-			any_reply = true;
+	uint16_t type = req_family == AF_INET6 ? DNS_TYPE_AAAA : DNS_TYPE_A;
+	count = dns_query_type(node, type, nss, ns_count, addrs, &rcode, canon_out, canon_sz, resolver);
+	bool any_reply = count >= 0;
+	if (req_family == AF_UNSPEC && count <= 0) {
+		count = dns_query_type(node, DNS_TYPE_AAAA, nss, ns_count, addrs, &rcode,
+				       canon_out, canon_sz, resolver);
+		any_reply |= count >= 0;
 	}
-	/* Query AAAA when explicitly requested, or for AF_UNSPEC if A returned no addresses. */
-	if (req_family == AF_INET6 || (req_family == AF_UNSPEC && count == 0)) {
-		int rc = dns_query_type(node, DNS_TYPE_AAAA, nss, ns_count, addrs, &count,
-					&rcode, canon_out, canon_sz);
-		if (rc >= 0)
-			any_reply = true;
-	}
+	if (count < 0)
+		count = 0;
 
 	if (count > 1 && !strcasecmp(node, "api.steampowered.com") && lunet_vfs_is_steam())
 		prefer_steam_api(addrs, count);

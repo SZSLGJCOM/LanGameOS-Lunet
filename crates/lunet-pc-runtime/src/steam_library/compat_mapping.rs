@@ -816,10 +816,41 @@ fn read_game(
     Ok(site(&nodes, app_id)?.entry.and_then(entry_value))
 }
 
-/// The guest uses the current tool even if a later Steam edit invalidated
-/// Lunet's permission to manage the entry. Never expose the launch options.
-pub fn selected_game_tool(paths: &CompatPaths, app_id: u32) -> Result<Option<String>, CompatError> {
-    Ok(read_game(paths, app_id)?.map(|value| value.name))
+/// Resolve an explicit game choice before the default, including unknown tools.
+pub fn effective_tool(paths: &CompatPaths, app_id: u32) -> Result<Option<String>, CompatError> {
+    let nodes = validate(&fs::read(&paths.config)?)?;
+    let entry = site(&nodes, app_id)?.entry.or(site(&nodes, 0)?.entry);
+    Ok(entry.and_then(entry_value).map(|value| value.name))
+}
+
+/// A first-time Steam Play download may resume only for a game that actually
+/// inherits our untouched default. Do not infer ownership from a tool name.
+pub fn inherits_managed_default(paths: &CompatPaths, app_id: u32, tool: &str) -> Result<bool, CompatError> {
+    if app_id == 0 || !valid_tool(tool) {
+        return Err(CompatError::InvalidIntent);
+    }
+    let nodes = validate(&fs::read(&paths.config)?)?;
+    if site(&nodes, app_id)?.entry.is_some() {
+        return Ok(false);
+    }
+    let current = site(&nodes, 0)?.entry.and_then(entry_value);
+    let journal = load_journal(paths)?;
+    let previous = journal.iter().find(|j| j.app_id == 0);
+    Ok(selection(current.as_ref(), previous, tool) == GameMapping::Managed
+        && previous.is_some_and(|j| j.previous.is_none()))
+}
+
+/// Only parse Steam's config if we have a matching write to compare against.
+/// A user choosing the same tool outside Lunet does not give us ownership.
+pub fn has_managed_game(paths: &CompatPaths, app_id: u32, tool: &str) -> Result<bool, CompatError> {
+    if app_id == 0 || !valid_tool(tool) {
+        return Err(CompatError::InvalidIntent);
+    }
+    let journal = load_journal(paths)?;
+    let Some(entry) = journal.iter().find(|j| j.app_id == app_id && j.written.name == tool) else {
+        return Ok(false);
+    };
+    Ok(read_game(paths, app_id)?.as_ref() == Some(&entry.written))
 }
 
 /// Compare all candidate tools against one config read and one journal read.
@@ -990,41 +1021,64 @@ pub fn apply_intents(
     steam_running: &dyn Fn() -> bool,
     writer: &dyn ConfigWriter,
 ) -> Result<Vec<(u32, ApplyOutcome)>, CompatError> {
-    apply_intents_with_default(paths, now_unix, steam_running, writer, false)
+    apply_intents_with_default(paths, now_unix, steam_running, writer, None)
 }
 
-/// Optionally fill an absent Steam default in the same checked edit as pending user choices.
-/// Never queue an automatic intent before the write succeeds: a failed launch could otherwise
-/// replace a default chosen in Steam before the next attempt.
+pub struct DefaultTool<'a> {
+    pub name: &'a str,
+    /// Last automatic choice. Only the first launch can seed an absent entry.
+    pub previous: Option<&'a str>,
+}
+
+/// Upgrade a default only if the original intent, journal and Steam still agree.
+/// Never queue an automatic choice before the config write succeeds.
 pub fn apply_intents_with_default(
     paths: &CompatPaths,
     now_unix: u64,
     steam_running: &dyn Fn() -> bool,
     writer: &dyn ConfigWriter,
-    seed_default: bool,
+    default: Option<DefaultTool<'_>>,
 ) -> Result<Vec<(u32, ApplyOutcome)>, CompatError> {
     if steam_running() {
         return Err(CompatError::SteamRunning);
     }
     let mut intents = load_intents(paths)?;
-    if intents.is_empty() && !seed_default {
+    if intents.is_empty() && default.as_ref().is_none_or(|d| d.previous.is_some()) {
         return Ok(Vec::new());
     }
     let original = fs::read(&paths.config)?;
     let mut journal = load_journal(paths)?;
-    let seed = seed_default
-        && !intents.iter().any(|i| i.app_id == 0)
-        && !journal.iter().any(|j| j.app_id == 0)
-        && site(&validate(&original)?, 0)?.entry.is_none();
-    if seed {
-        intents.push(CompatIntent::lunet_wine(0));
+    let mut update = None;
+    if let Some(default) = default {
+        if !valid_tool(default.name) {
+            return Err(CompatError::InvalidIntent);
+        }
+        let nodes = validate(&original)?;
+        let entry = site(&nodes, 0)?.entry;
+        let old = intents.iter().find(|i| i.app_id == 0).cloned();
+        let owned = journal.iter().find(|j| j.app_id == 0);
+        let change = match (&old, owned, default.previous) {
+            (None, None, None) => entry.is_none(),
+            (Some(i), Some(j), Some(previous)) => {
+                i.tool == previous && i.tool != default.name && j.written == i.value()
+                    && j.previous.is_none() && entry.and_then(entry_value).as_ref() == Some(&j.written)
+            }
+            _ => false,
+        };
+        if change {
+            let next = CompatIntent { app_id: 0, tool: default.name.into(), priority: DEFAULT_PRIORITY };
+            intents.retain(|i| i.app_id != 0);
+            intents.push(next.clone());
+            update = Some((old, next));
+        }
     }
     let mut text = original.clone();
     let mut outcomes = Vec::new();
     let mut added = Vec::new();
     let mut superseded = Vec::new();
     for intent in &intents {
-        let journaled = journal.iter().any(|j| j.app_id == intent.app_id);
+        let replacing = intent.app_id == 0 && update.is_some();
+        let journaled = !replacing && journal.iter().any(|j| j.app_id == intent.app_id);
         match plan_apply(&text, intent, journaled)? {
             Plan::Keep(outcome) => {
                 if outcome == ApplyOutcome::UserChanged {
@@ -1038,6 +1092,11 @@ pub fn apply_intents_with_default(
                 created_block,
             } => {
                 text = edited;
+                let (previous, created_block) = if replacing && let Some(j) = journal.iter().find(|j| j.app_id == 0) {
+                    (j.previous.clone(), j.created_block)
+                } else {
+                    (previous, created_block)
+                };
                 added.push(JournalEntry {
                     app_id: intent.app_id,
                     created_block,
@@ -1058,6 +1117,9 @@ pub fn apply_intents_with_default(
                 .iter()
                 .try_for_each(|j| check_value(b, j.app_id, Some(&j.written)))
         })?;
+        if update.is_some() {
+            journal.retain(|j| j.app_id != 0);
+        }
         journal.extend(added);
     }
     journal.retain(|j| !superseded.contains(&j.app_id));
@@ -1069,12 +1131,15 @@ pub fn apply_intents_with_default(
         }
         return Err(e);
     }
-    if seed || !superseded.is_empty() {
+    if update.is_some() || !superseded.is_empty() {
         // A user may have queued another choice while the config was being written.
         let mut left = load_intents(paths)?;
         left.retain(|i| !superseded.contains(&i.app_id) || !intents.contains(i));
-        if seed && !left.iter().any(|i| i.app_id == 0) {
-            left.push(CompatIntent::lunet_wine(0));
+        if let Some((old, next)) = update
+            && left.iter().find(|i| i.app_id == 0) == old.as_ref()
+        {
+            left.retain(|i| i.app_id != 0);
+            left.push(next);
         }
         save_intents(paths, &left)?;
     }
@@ -1489,7 +1554,7 @@ mod tests {
         assert_eq!(load_intents(&f.paths).unwrap().len(), 1);
         forget_intent(&f.paths, choice.app_id).unwrap();
         assert_eq!(switch("setup"), ApplyOutcome::Written);
-        assert_eq!(selected_game_tool(&f.paths, choice.app_id).unwrap(), Some(choice.tool.clone()));
+        assert_eq!(effective_tool(&f.paths, choice.app_id).unwrap(), Some(choice.tool.clone()));
         undo(&f, Some(&[choice.app_id]), 3);
         assert_eq!(read(&f), original.as_bytes());
     }

@@ -101,11 +101,17 @@ def prepare(name, dest, cache):
         raise ValueError("DXVK gitlinks do not match dxvk.pins")
     if name == "fex" and links.keys() != FEX_LINKS | {"."}:
         raise ValueError("FEX module set changed")
-    with (HERE / f"{name}.patch").open("rb") as patch:
-        subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"], cwd=target, stdin=patch, check=True)
     # Upstream Meson falls back to a constant when run outside a checkout.
     # Include the Lunet patch identity so cache keys cannot alias upstream builds.
-    build = hashlib.sha256(ROOTS[name][0].encode() + (HERE / f"{name}.patch").read_bytes()).hexdigest()
+    identity = hashlib.sha256(ROOTS[name][0].encode())
+    patches = [HERE / f"{name}.patch"]
+    if name == "dxvk":
+        patches.append(RECIPE / "patches/dxvk-sm3.patch")
+    for path in patches:
+        patch = path.read_bytes()
+        subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"], cwd=target, input=patch, check=True)
+        identity.update(patch)
+    build = identity.hexdigest()
     if name == "fex":
         (dest / "fex-build-id").write_text(build[:40], encoding="ascii")
     if name == "dxvk":

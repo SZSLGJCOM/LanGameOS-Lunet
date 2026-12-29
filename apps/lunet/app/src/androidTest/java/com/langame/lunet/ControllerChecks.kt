@@ -94,12 +94,22 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
                 check(pad.dispatch(KeyEvent(now, now, if (pressed) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
                     key, 0, 0, deviceId, 0, 0, InputDevice.SOURCE_GAMEPAD)))
             }
-            fun joystick(deviceId: Int, axes: MotionEvent.PointerCoords.() -> Unit) {
+            fun joystick(deviceId: Int, releaseInBatch: Boolean = false, axes: MotionEvent.PointerCoords.() -> Unit) {
                 val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE, 1,
                     arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
                     arrayOf(MotionEvent.PointerCoords().apply(axes)), 0, 0, 1f, 1f, deviceId, 0, InputDevice.SOURCE_JOYSTICK, 0)
+                if (releaseInBatch) event.addBatch(now + 1, arrayOf(MotionEvent.PointerCoords()), 0)
                 try { check(pad.motion(event)) } finally { event.recycle() }
             }
+            events.clear()
+            joystick(404, releaseInBatch = true) {
+                setAxisValue(MotionEvent.AXIS_HAT_Y, -1f)
+                setAxisValue(MotionEvent.AXIS_RTRIGGER, .75f)
+            }
+            check(events == listOf("button:10:true", "axis:5:24575", "button:10:false", "axis:5:0")) {
+                "A batched D-pad tap or trigger pull was lost: $events"
+            }
+            pad.releaseDevice(404)
             val a = button("A")
             events.clear()
             one(a, MotionEvent.ACTION_DOWN)
@@ -183,7 +193,8 @@ internal fun verifyControllerControls(instrumentation: Instrumentation) {
             check(events.last() == "button:1:false")
 
             events.clear()
-            val stick = children().single { it.contentDescription == "手柄 L 摇杆" }
+            val leftStick = uiText(R.string.controls_gamepad_stick, "L")
+            val stick = children().filterIsInstance<ControllerStick>().single { it.contentDescription == leftStick }
             one(stick, MotionEvent.ACTION_DOWN, x = stick.width.toFloat())
             check(events.contains("axis:0:32767"))
             touch(stick, MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),

@@ -173,6 +173,7 @@ private open class GuestImeConnection(
         val old = Selection.getSelectionStart(text)
         if (start == old && end == Selection.getSelectionEnd(text)) return true
         if (start !in 0..text.length || end !in 0..text.length) return false
+        if (text.splitsSurrogate(start) || text.splitsSurrogate(end)) return false
         val composing = getComposingSpanStart(text)
         if (composing >= 0) {
             val span = composing..getComposingSpanEnd(text)
@@ -180,7 +181,6 @@ private open class GuestImeConnection(
         } else {
             // The guest exposes relative keys, not arbitrary Android selection ranges.
             if (start != end || old < 0 || old != Selection.getSelectionEnd(text)) return false
-            if (start in 1 until text.length && Character.isSurrogatePair(text[start - 1], text[start])) return false
             val steps = if (start < old) -Character.codePointCount(text, start, old)
                 else Character.codePointCount(text, old, start)
             if (!apply(sequence.moveCursor(steps))) return false
@@ -389,19 +389,17 @@ private class GuestImeReplacementConnection(view: GuestImeAnchor, output: ImeOut
         start: Int, end: Int, text: CharSequence, newCursorPosition: Int,
         textAttribute: android.view.inputmethod.TextAttribute?,
     ): Boolean {
-        if (!view.sensitive) return super.replaceText(start, end, text, newCursorPosition, textAttribute)
         val local = editable ?: return false
         val left = minOf(start, end)
         val right = maxOf(start, end)
+        if (left < 0 || right > local.length || local.splitsSurrogate(left) || local.splitsSurrogate(right)) return false
         val composing = getComposingSpanStart(local)
         if (composing >= 0) {
             if (left != composing || right != getComposingSpanEnd(local)) return false
         } else {
             // A guest has only relative edits. Never delete an unrelated range on a stale request.
             val cursor = Selection.getSelectionStart(local)
-            if (left < 0 || right > local.length || cursor !in left..right ||
-                cursor != Selection.getSelectionEnd(local)
-            ) return false
+            if (cursor !in left..right || cursor != Selection.getSelectionEnd(local)) return false
             if (left != right && !deleteSurroundingText(cursor - left, right - cursor)) return false
         }
         return commitText(text, newCursorPosition)

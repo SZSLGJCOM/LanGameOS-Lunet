@@ -1,0 +1,56 @@
+Lunet D3D9 fix for DXVK b1a1c99 and dxbc-spirv bf14419.
+TEXKILL reads a destination token. Track its register and use the swizzle
+selected by the converter, never reinterpret a write mask as a swizzle.
+https://learn.microsoft.com/windows-hardware/drivers/ddi/d3d9types/ne-d3d9types-_d3dshader_instruction_opcode_type
+
+--- a/src/d3d9/d3d9_shader_analysis.cpp
++++ b/src/d3d9/d3d9_shader_analysis.cpp
+@@ -102,6 +102,9 @@
+      * because in that case, we'll need to copy the immediate constants
+      * into the constant buffer inside DXVK. */
+-    for (uint32_t i = 0u; i < op.getSrcCount(); i++) {
+-      const auto& src = op.getSrc(i);
++    // TEXKILL reads a single operand encoded as a destination token.
++    const bool readsDst = op.getOpCode() == OpCode::eTexKill;
++    const uint32_t readCount = readsDst ? 1u : op.getSrcCount();
++    for (uint32_t i = 0u; i < readCount; i++) {
++      const auto& src = readsDst ? op.getDst() : op.getSrc(i);
+       auto registerType = src.getRegisterType();
+
+--- a/subprojects/dxbc-spirv/sm3/sm3_converter.cpp
++++ b/subprojects/dxbc-spirv/sm3/sm3_converter.cpp
+@@ -1381,5 +1381,5 @@
+     case RegisterType::eConstInt:
+     case RegisterType::eConstBool:
+-      loadDef = m_resources.emitConstantLoad(builder, operand, mask, type);
++      loadDef = m_resources.emitConstantLoad(builder, operand, mask, swizzle, type);
+       break;
+
+--- a/subprojects/dxbc-spirv/sm3/sm3_resources.cpp
++++ b/subprojects/dxbc-spirv/sm3/sm3_resources.cpp
+@@ -56,7 +56,6 @@
+     const Operand&                operand,
+           WriteMask               componentMask,
++          Swizzle                 swizzle,
+           ir::ScalarType          scalarType) {
+-  ShaderInfo info = m_converter.getShaderInfo();
+-
+   uint32_t registerIndex = operand.getIndex();
+   RegisterType registerType = operand.getRegisterType();
+@@ -132,5 +131,5 @@
+   /* Build result vector */
+   return composite(builder, makeVectorType(scalarType, componentMask),
+-    components.data(), operand.getSwizzle(info), componentMask);
++    components.data(), swizzle, componentMask);
+ }
+
+--- a/subprojects/dxbc-spirv/sm3/sm3_resources.h
++++ b/subprojects/dxbc-spirv/sm3/sm3_resources.h
+@@ -106,6 +106,7 @@
+           ir::Builder&            builder,
+     const Operand&                operand,
+           WriteMask               componentMask,
++          Swizzle                 swizzle,
+           ir::ScalarType          scalarType);
+
+   void emitImmediateConstant(

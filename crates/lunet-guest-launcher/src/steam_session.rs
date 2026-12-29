@@ -45,9 +45,8 @@ pub const OPEN_READY_FILE: &str = "steam-open.ready";
 pub const STEAM_HOME: &str = "/home/lunet";
 /// Fixed client flags: PRoot cannot host CEF's sandbox; no crash-monitor process.
 pub const CLIENT_ARGS: [&str; 2] = ["-no-cef-sandbox", "-nocrashmonitor"];
-/// A client or setup session opens Big Picture. A game request leaves Steam in the background.
+/// Keep Big Picture available after a game launched by URI exits.
 pub const UI_ARG: &str = "-gamepadui";
-const GAME_ARG: &str = "-silent";
 /// CEF software compositing; the GPU path renders black under Xwayland with glamor off.
 pub const CEF_GPU_OFF_ARGS: [&str; 2] = ["-cef-disable-gpu", "-cef-disable-gpu-compositing"];
 /// Guest file of extend-only user args (comma or whitespace separated, `#` comment lines).
@@ -249,12 +248,11 @@ impl SteamOverrides {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SteamSessionProfile {
     pub overrides: SteamOverrides,
-    game_launch: bool,
 }
 
 impl SteamSessionProfile {
     pub fn new(overrides: SteamOverrides) -> Self {
-        Self { overrides, game_launch: false }
+        Self { overrides }
     }
 
     /// Publish this launch's arguments before the guest can read them.
@@ -263,12 +261,9 @@ impl SteamSessionProfile {
         rootfs: &Path,
         runtime_dir: &Path,
         cef_gpu_env: Option<&str>,
-        request: &[String],
     ) -> io::Result<Self> {
         let cef_gpu = cef_gpu_env.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("1");
-        let mut profile = Self::new(SteamOverrides::from_rootfs_and_env(rootfs, Some(cef_gpu)));
-        // A Proton install may also carry a game pin. Only the actual request selects the UI.
-        profile.game_launch = matches!(request, [uri] if uri.starts_with("steam://rungameid/"));
+        let profile = Self::new(SteamOverrides::from_rootfs_and_env(rootfs, Some(cef_gpu)));
         profile.write_plan(runtime_dir)?;
         Ok(profile)
     }
@@ -276,8 +271,7 @@ impl SteamSessionProfile {
     /// Session args after the fixed client flags: UI, CEF GPU-off (unless opted out), the device
     /// language (`-language <name>`, see [`SteamOverrides::language`]), then the user's extras. Extend-only: a user arg never replaces or removes a default.
     pub fn args(&self) -> Vec<String> {
-        let ui = if self.game_launch { GAME_ARG } else { UI_ARG };
-        let mut out: Vec<String> = vec![ui.into()];
+        let mut out: Vec<String> = vec![UI_ARG.into()];
         if !self.overrides.cef_gpu {
             out.extend(CEF_GPU_OFF_ARGS.iter().map(|a| (*a).to_owned()));
         }
@@ -286,12 +280,6 @@ impl SteamSessionProfile {
             out.push(language.clone());
         }
         for a in &self.overrides.user_args {
-            if self.game_launch && matches!(
-                a.to_ascii_lowercase().as_str(),
-                "-gamepadui" | "-bigpicture" | "-tenfoot" | "-steamdeck" | "-steamos"
-            ) {
-                continue;
-            }
             if !out.contains(a) && !CLIENT_ARGS.contains(&a.as_str()) {
                 out.push(a.clone());
             }
@@ -311,7 +299,6 @@ impl SteamSessionProfile {
     pub fn env(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = SESSION_ENV
             .iter()
-            .filter(|(key, _)| !self.game_launch || *key == "STEAM_RUNTIME")
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
         if self.overrides.cef_gpu {

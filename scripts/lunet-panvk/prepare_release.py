@@ -49,18 +49,16 @@ def verify(path, expected):
 
 
 def download_turnip(directory):
-    """The GitHub and GitCode release mirrors must yield exactly the same bytes."""
     name = "Lunet-0.0.1-Turnip-5a07217f-arm64-Sources.zip"
     dest = directory / name
-    for host in ("github.com", "gitcode.com"):
-        url = f"https://{host}/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.1/{name}"
-        with dest.open("xb") as stream:
-            result = subprocess.run(["curl", "--proto", "=https", "--connect-timeout", "15", "-fsSL", url],
-                                    stdout=stream)
-        if result.returncode == 0 and digest(dest) == TURNIP_SHA:
-            return dest
+    url = f"https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.1/{name}"
+    with dest.open("xb") as stream:
+        result = subprocess.run(["curl", "--proto", "=https", "--connect-timeout", "15", "-fsSL", url],
+                                stdout=stream)
+    if result.returncode or digest(dest) != TURNIP_SHA:
         dest.unlink()
-    raise ValueError("Neither release mirror provided the pinned Turnip source ZIP")
+        raise ValueError(f"Could not download and verify {name} from GitHub")
+    return dest
 
 
 def tree_digest(root):

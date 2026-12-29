@@ -271,9 +271,9 @@ fn host_export_ring_stops_being_full_as_soon_as_copy_returns_the_source() {
     assert_eq!(msg.producer_copy, FrameCopy::Direct);
     pool.note_commit(ids[1]).unwrap();
     pool.note_commit(ids[2]).unwrap();
-    assert!(!pool_pressure(&pool, ids.into_iter()));
+    assert_eq!(pool.free_slots(), 1);
     pool.note_commit(msg.buffer_id).unwrap();
-    assert!(pool_pressure(&pool, ids.into_iter()));
+    assert_eq!(pool.free_slots(), 0);
     let tracker = TransferTracker::default();
     let returned = Cell::new(false);
     finish_copy(
@@ -283,7 +283,7 @@ fn host_export_ring_stops_being_full_as_soon_as_copy_returns_the_source() {
         |fd| {
             assert_eq!(fd, 18);
             assert!(pool.note_sf_release(msg.buffer_id));
-            assert!(!pool_pressure(&pool, ids.into_iter()));
+            assert_eq!(pool.free_slots(), 1);
             assert!(pool.take_guest_owed(msg.buffer_id));
             assert!(!pool.take_guest_owed(msg.buffer_id));
             returned.set(true);

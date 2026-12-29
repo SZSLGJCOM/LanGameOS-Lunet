@@ -1,8 +1,9 @@
-//! Per-title Steam tool installation, separate from the direct Wine slot.
+//! Steam Play defaults and explicit game choices, separate from the direct Wine slot.
 mod mobile;
 mod payload;
 
 use std::fs::{self, File};
+use std::io::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,7 +32,7 @@ impl Tool {
         };
         match (tool, op) {
             (_, "status" | "route" | "install" | "enable" | "auto" | "setup")
-            | (Self::Overlay, "recommend" | "restore") => Ok((tool, op)),
+            | (Self::Overlay, "resume" | "restore" | "pending") => Ok((tool, op)),
             _ => Err("未知的兼容工具操作".into()),
         }
     }
@@ -87,6 +88,19 @@ fn accessible_config(steam: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Before the first sign-in Steam has no config yet. Give it a place to read
+/// the default on that very first run, without replacing any player file.
+pub(crate) fn prepare_config(steam: &Path) -> Result<(), String> {
+    if accessible_config(steam)? {
+        return Ok(());
+    }
+    let dir = steam.join("config");
+    fs::create_dir_all(&dir).map_err(|_| "无法创建 Steam 配置目录")?;
+    let mut config = File::create_new(dir.join("config.vdf")).map_err(|_| "无法创建 Steam 配置")?;
+    config.write_all(br#""InstallConfigStore" { "Software" { "Valve" { "Steam" { } } } }"#)
+        .map_err(|_| "无法写入 Steam 配置".into())
+}
+
 fn mapping_error(e: mapping::CompatError) -> String {
     match e {
         mapping::CompatError::SteamRunning => BUSY,
@@ -105,7 +119,7 @@ pub(crate) fn launch_tool(files: &Path, steam: &Path, game: u32) -> Option<&'sta
         return None;
     }
     let paths = CompatPaths::new(steam, &files.join("guest/steam-compat"));
-    let selected = mapping::selected_game_tool(&paths, game).ok()??;
+    let selected = mapping::effective_tool(&paths, game).ok()??;
     [payload::TOOL, mobile::TOOL].into_iter().find(|id| *id == selected)
 }
 
@@ -182,11 +196,60 @@ fn local_tree(files: &Path) -> Result<std::path::PathBuf, String> {
 }
 
 /// Steam may start a game from its own library after the initial login.
-pub(crate) fn mobile_bridge(files: &Path, steam: &Path) -> Option<[(String, String); 3]> {
-    if steam != files.join("steam") || !mobile::status(steam, false).ok()? {
+pub(crate) struct SteamPlay {
+    pub default_tool: &'static str,
+    pub bridge: Option<[(String, String); 3]>,
+    version: String,
+}
+
+impl SteamPlay {
+    /// Keep readiness probes cheap. Verify the APK's DLL pair once when
+    /// building the actual session, after Steam has supplied its bridge.
+    pub(crate) fn mobile_binds(self, files: &Path) -> std::io::Result<Option<Vec<(String, String)>>> {
+        let Some(bridge) = self.bridge else { return Ok(None) };
+        let mut binds = Vec::from(bridge);
+        binds.extend(mobile::d3d9_binds(files, &self.version)?);
+        Ok(Some(binds))
+    }
+}
+
+pub(crate) fn steam_play(files: &Path, steam: &Path) -> Option<SteamPlay> {
+    if steam != files.join("steam") {
         return None;
     }
-    payload::mobile_bridge(steam).ok()?
+    let version = mobile::installed_version(steam, false).ok()??;
+    let bridge = payload::mobile_bridge(steam).ok()?;
+    Some(SteamPlay {
+        default_tool: if bridge.is_some() { mobile::TOOL } else { VALVE_TOOL },
+        bridge,
+        version,
+    })
+}
+
+/// Keep existing Mobile installations on the same per-launch policy as a new
+/// install. The signed tool and each game's prefix stay untouched on disk.
+pub(crate) fn mobile_scripts(runtime: &Path) -> std::io::Result<Vec<(String, String)>> {
+    use mapping::ConfigWriter;
+
+    const LAUNCHER: &str = include_str!("../../../apps/lunet/tools/x86-runtime-build/proton/launcher.sh");
+    const BOOTSTRAP: &str = include_str!("../../../apps/lunet/tools/x86-runtime-build/proton/lunet_bootstrap.py");
+    let mut binds = Vec::with_capacity(2);
+    for (name, script) in [("lunet-proton", LAUNCHER), ("lunet_bootstrap.py", BOOTSTRAP)] {
+        let path = runtime.join(name);
+        if payload::read_text(&path, script.len() as u64).as_deref() != Some(script) {
+            FsWriter.write_atomic(&path, script.as_bytes())?;
+        }
+        #[cfg(unix)]
+        if name == "lunet-proton" {
+            use std::os::unix::fs::PermissionsExt;
+            let file = File::open(&path)?;
+            if file.metadata()?.permissions().mode() & 0o100 == 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        binds.push((path.to_string_lossy().into_owned(), format!("compatibilitytools.d/{}/{name}", mobile::TOOL)));
+    }
+    Ok(binds)
 }
 
 /// Bind the updated driver and launcher only inside the guest. The Steam
@@ -231,38 +294,13 @@ fn install(
     payload::install(steam, &tree)
 }
 
-/// Inspect just the selected title, off the UI thread. Leave mixed Linux/Windows
-/// installs to Steam and never interpret a filename alone as a Windows executable.
-fn recommend(files: &Path, steam: &Path, game: u32) -> Option<&'static str> {
-    use lunet_components::{direct_launch, library};
-    use std::io::Read;
-
-    if let Some(tool) = launch_tool(files, steam, game) {
-        return Some(tool);
-    }
-    let (dir, _) = library::installed_game(steam, u64::from(game))?;
-    let target = direct_launch::find_target(&dir)?;
-    if target.anti_cheat.is_some() {
-        return None;
-    }
-    for entry in dir.read_dir().ok()? {
-        let entry = entry.ok()?;
-        if !entry.file_type().ok()?.is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        if matches!(ext, "x86" | "x86_64" | "aarch64" | "sh" | "run") {
-            return None;
-        }
-        if ext.is_empty() {
-            let mut magic = [0; 4];
-            if File::open(&path).ok()?.read(&mut magic).ok()? == 4 && &magic == b"\x7fELF" {
-                return None;
-            }
-        }
-    }
-    Some(mobile::TOOL)
+/// A Steam Play session started without the official bridge. Steam installs the
+/// depots on Play, but the guest mounts are fixed until the next session.
+fn can_resume(files: &Path, steam: &Path, paths: &CompatPaths, game: u32) -> Result<bool, String> {
+    Ok(accessible_config(steam)?
+        && mapping::inherits_managed_default(paths, game, VALVE_TOOL).map_err(mapping_error)?
+        && lunet_components::library::installed_game(steam, u64::from(game)).is_some()
+        && steam_play(files, steam).is_some_and(|plan| plan.default_tool == mobile::TOOL && plan.bridge.is_some()))
 }
 
 pub(crate) fn handle(
@@ -292,8 +330,15 @@ pub(crate) fn handle(
         })
         .transpose()?;
     let paths = CompatPaths::new(steam, &files.join("guest/steam-compat"));
-    if mode == "recommend" {
-        return Ok(json!({"tool": game.and_then(|id| recommend(files, steam, id))}));
+    if mode == "pending" {
+        let id = game.ok_or("缺少 Steam 游戏 ID")?;
+        let pending = accessible_config(steam)?
+            && mapping::has_managed_game(&paths, id, VALVE_TOOL).map_err(mapping_error)?;
+        return Ok(json!({"pending": pending}));
+    }
+    if mode == "resume" {
+        let id = game.ok_or("缺少 Steam 游戏 ID")?;
+        return Ok(json!({"ready": can_resume(files, steam, &paths, id)?}));
     }
     if matches!(mode, "status" | "route") {
         let configured = accessible_config(steam)?;

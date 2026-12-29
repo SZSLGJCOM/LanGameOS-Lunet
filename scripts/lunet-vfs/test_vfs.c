@@ -28,6 +28,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -507,20 +508,21 @@ static void test_sysvipc_and_posix_shm(void)
 	puts("PASS test_sysvipc_and_posix_shm");
 }
 
-struct mock_dns_server { int fd; int queries; };
+struct mock_dns_server { int fd; atomic_int queries; };
 
 static void *mock_dns_server_fn(void *arg)
 {
 	struct mock_dns_server *server = arg;
 	int fd = server->fd;
-	for (int handled = 0; handled < server->queries; handled++) {
+	for (;;) {
 		uint8_t req[512];
 		struct sockaddr_in cli;
 		socklen_t cl = sizeof(cli);
 		ssize_t n = recvfrom(fd, req, sizeof(req), 0, (struct sockaddr *)&cli, &cl);
-		if (n < 16)
+		if (n < 18)
 			break;
-		uint8_t resp[512];
+		server->queries++;
+		uint8_t resp[512 + 32];
 		memcpy(resp, req, (size_t)n);
 		resp[2] = 0x81; /* QR=1, RD=1 */
 		resp[3] = 0x80; /* RA=1, RCODE=0 */
@@ -537,7 +539,7 @@ static void *mock_dns_server_fn(void *arg)
 		resp[pos++] = 0x00;
 		resp[pos++] = 0x00;
 		resp[pos++] = 0x00;
-		resp[pos++] = 0x3C;
+		resp[pos++] = !memcmp(req + 12, "\004zero", 5) ? 0 : 60;
 		resp[pos++] = 0x00;
 		resp[pos++] = 0x04;
 		resp[pos++] = 93;
@@ -547,6 +549,7 @@ static void *mock_dns_server_fn(void *arg)
 		memcpy(resp + pos, resp + n, 16);
 		pos += 16;
 		resp[pos - 1] = 35;
+		resp[pos - 7] = 60;
 		(void)sendto(fd, resp, pos, 0, (struct sockaddr *)&cli, cl);
 	}
 	return NULL;
@@ -579,6 +582,58 @@ static void test_dns_offline(void)
 	int status;
 	assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 	assert(!rename("/etc/resolv.saved", "/etc/resolv.conf"));
+}
+
+static void test_steam_content_dns(int steam, struct mock_dns_server *server, struct sockaddr_in addr)
+{
+	const char *host = "cache.example.steamcontent.com";
+	assert(gethostbyname(host));
+	int queries = server->queries;
+	struct addrinfo hints = { .ai_socktype = SOCK_STREAM, .ai_flags = AI_CANONNAME };
+	struct addrinfo *res = NULL;
+	assert(!getaddrinfo(host, "https", &hints, &res));
+	assert(res && res->ai_next && !res->ai_next->ai_next);
+	assert(!strcmp(res->ai_canonname, host));
+	struct sockaddr_in *sin = (struct sockaddr_in *)res->ai_addr;
+	assert(ntohs(sin->sin_port) == 443);
+	assert(sin->sin_addr.s_addr == inet_addr("93.184.216.34"));
+	freeaddrinfo(res);
+	assert(server->queries == queries + !steam);
+	hints.ai_family = AF_INET6;
+	assert(getaddrinfo(host, "https", &hints, &res) == EAI_NODATA);
+	queries = server->queries;
+
+	/* The app replaces this file when changing networks. The same router
+	 * address on the new network must not preserve the previous result. */
+	FILE *fp = fopen("/etc/resolv.next", "w");
+	assert(fp && fputs("nameserver 127.0.0.1\n", fp) >= 0 && !fclose(fp));
+	assert(!rename("/etc/resolv.next", "/etc/resolv.conf"));
+	assert(gethostbyname(host) && server->queries == queries + 1);
+	queries = server->queries;
+	assert(gethostbyname("zero.example.steamcontent.com"));
+	assert(gethostbyname("zero.example.steamcontent.com"));
+	assert(server->queries == queries + 2);
+	queries = server->queries;
+	assert(gethostbyname("cache.example.steamcontent.com.invalid"));
+	assert(gethostbyname("cache.example.steamcontent.com.invalid"));
+	assert(server->queries == queries + 2);
+	if (!steam)
+		return;
+
+	/* A stalled primary gets a single query before the secondary responds. */
+	int stalled = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+	addr.sin_addr.s_addr = inet_addr("127.0.0.2");
+	assert(stalled >= 0 && !bind(stalled, (struct sockaddr *)&addr, sizeof(addr)));
+	assert(!rename("/etc/resolv.conf", "/etc/resolv.saved"));
+	fp = fopen("/etc/resolv.conf", "w");
+	assert(fp && fputs("nameserver 127.0.0.2\nnameserver 127.0.0.1\n", fp) >= 0 && !fclose(fp));
+	assert(gethostbyname(host));
+	char packet[512];
+	assert(recv(stalled, packet, sizeof(packet), 0) > 0);
+	assert(recv(stalled, packet, sizeof(packet), 0) == -1 && errno == EAGAIN);
+	close(stalled);
+	assert(!rename("/etc/resolv.saved", "/etc/resolv.conf"));
+	puts("PASS test_steam_content_dns");
 }
 
 static void test_vfs_dns(int steam)
@@ -641,7 +696,7 @@ static void test_vfs_dns(int steam)
 	setenv("LUNET_VFS_DNS_PORT", port_str, 1);
 
 	pthread_t tid;
-	struct mock_dns_server server = {srv, 5};
+	struct mock_dns_server server = { .fd = srv };
 	assert(pthread_create(&tid, NULL, mock_dns_server_fn, &server) == 0);
 	const char *hint = "/run/lunet/steam-api.preferred";
 	FILE *fp = fopen(hint, "w");
@@ -681,6 +736,8 @@ static void test_vfs_dns(int steam)
 		freeaddrinfo(res);
 	}
 	assert(!unlink(hint));
+	test_steam_content_dns(steam, &server, bind_sa);
+	assert(!sendto(srv, "", 0, 0, (struct sockaddr *)&bind_sa, sizeof(bind_sa)));
 	pthread_join(tid, NULL);
 	close(srv);
 	unsetenv("LUNET_VFS_DNS_PORT");

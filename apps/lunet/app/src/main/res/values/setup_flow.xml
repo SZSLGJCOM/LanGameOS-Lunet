@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="setup_checking">正在检查本机的游戏运行环境…</string>
-    <string name="setup_connecting">正在连接下载源…</string>
+    <string name="setup_connecting">正在准备下载…</string>
     <string name="setup_verifying">下载完成，正在校验并安装…</string>
     <string name="setup_background">关闭这个窗口不会中断安装，再次启动时可以继续查看进度，装完会自动继续。</string>
     <string name="setup_cancel_download">取消下载</string>
@@ -68,10 +68,10 @@
     <string name="setup_step">第 %1$d/%2$d 项：%3$s（%4$s，%5$s）</string>
     <string name="setup_downloaded">已下载 %1$s / %2$s（%3$d%%）</string>
     <string name="setup_progress">本项%1$s\n总进度 %2$s / %3$s（%4$d%%）</string>
-    <string name="setup_fallback">，将改用备用下载源</string>
+    <string name="setup_fallback">，自动切换线路</string>
     <string name="setup_retry_wait">%1$s，%2$d 秒后自动重试（第 %3$d/%4$d 次）%5$s。已下载的部分会保留。</string>
     <string name="setup_interrupted">下载中断</string>
-    <string name="setup_unreachable">无法连接下载源</string>
+    <string name="setup_unreachable">无法连接服务器</string>
     <string name="setup_timeout">连接超时</string>
     <string name="setup_disconnected">网络连接中断</string>
     <string name="setup_slot_rootfs">基础 Linux 系统</string>

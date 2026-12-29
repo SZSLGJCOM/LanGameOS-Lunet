@@ -30,6 +30,7 @@ const DPAD_FIRST: i32 = 10;
 pub(super) struct GuestPad {
     pub(super) feed: GamepadFeed,
     dpad: u8,
+    diagnostics: bool,
 }
 
 impl GuestPad {
@@ -63,20 +64,16 @@ fn with_pad(handle: jlong, f: impl FnOnce(&mut GuestPad, u64) -> bool) -> bool {
 }
 
 /// Gamepad button from `NativeBridge.gamepadButton` (`GamepadControls` index order).
-fn pad_diag_enabled() -> bool {
-    lunet_input_ring::pad_diag::enabled_from_env(std::env::var_os("LUNET_PAD_DIAG").as_deref())
-}
-
 pub(crate) fn gamepad_button(handle: jlong, index: i32, pressed: bool) -> bool {
     with_pad(handle, |pad, now| {
         if let Some(&code) = usize::try_from(index).ok().and_then(|i| PAD_BUTTONS.get(i)) {
-            if pad_diag_enabled() {
+            if pad.diagnostics {
                 eprintln!(
                     "lunet-pad-diag stage=android-send slot={PAD_SLOT} kind=button evdev={code} pressed={pressed} (no text recorded)"
                 );
             }
             let wrote = pad.feed.button(PAD_SLOT, code, pressed, now);
-            if pad_diag_enabled() {
+            if pad.diagnostics {
                 eprintln!(
                     "lunet-pad-diag stage=ring-write slot={PAD_SLOT} kind=button evdev={code} pressed={pressed} time_ns={now} ok={wrote} (no text recorded)"
                 );
@@ -84,7 +81,7 @@ pub(crate) fn gamepad_button(handle: jlong, index: i32, pressed: bool) -> bool {
             wrote
         } else if (DPAD_FIRST..DPAD_FIRST + 4).contains(&index) {
             let (hat_x, hat_y) = pad.update_hat(index, pressed);
-            if pad_diag_enabled() {
+            if pad.diagnostics {
                 eprintln!(
                     "lunet-pad-diag stage=android-send slot={PAD_SLOT} kind=hat index={index} pressed={pressed} hat_x={hat_x} hat_y={hat_y} (no text recorded)"
                 );
@@ -92,7 +89,7 @@ pub(crate) fn gamepad_button(handle: jlong, index: i32, pressed: bool) -> bool {
             let wrote = pad
                 .feed
                 .axis_pair(PAD_SLOT, ABS_HAT0X, hat_x, ABS_HAT0Y, hat_y, now);
-            if pad_diag_enabled() {
+            if pad.diagnostics {
                 eprintln!(
                     "lunet-pad-diag stage=ring-write slot={PAD_SLOT} kind=hat index={index} pressed={pressed} hat_x={hat_x} hat_y={hat_y} time_ns={now} ok={wrote} (no text recorded)"
                 );
@@ -123,13 +120,13 @@ pub(crate) fn gamepad_axis(handle: jlong, index: i32, value: i32) -> bool {
         return false;
     };
     with_pad(handle, |pad, now| {
-        if pad_diag_enabled() && value.abs() >= lunet_input_ring::pad_diag::AXIS_ABS_THRESHOLD {
+        if pad.diagnostics && value.abs() >= lunet_input_ring::pad_diag::AXIS_ABS_THRESHOLD {
             eprintln!(
                 "lunet-pad-diag stage=android-send slot={PAD_SLOT} kind=axis evdev={code} value={value} (no text recorded)"
             );
         }
         let wrote = pad.feed.axis(PAD_SLOT, code, value, now);
-        if pad_diag_enabled() && value.abs() >= lunet_input_ring::pad_diag::AXIS_ABS_THRESHOLD {
+        if pad.diagnostics && value.abs() >= lunet_input_ring::pad_diag::AXIS_ABS_THRESHOLD {
             eprintln!(
                 "lunet-pad-diag stage=ring-write slot={PAD_SLOT} kind=axis evdev={code} value={value} time_ns={now} ok={wrote} (no text recorded)"
             );
@@ -156,7 +153,7 @@ pub(crate) fn gamepad_axis_pair(
         let wrote = pad
             .feed
             .axis_pair(PAD_SLOT, code_a, val_a, code_b, val_b, now);
-        if pad_diag_enabled()
+        if pad.diagnostics
             && (val_a.abs() >= lunet_input_ring::pad_diag::AXIS_ABS_THRESHOLD
                 || val_b.abs() >= lunet_input_ring::pad_diag::AXIS_ABS_THRESHOLD)
         {
@@ -209,7 +206,13 @@ pub(super) fn reset_gamepad_feed(
     if !feed.attach(PAD_SLOT, DEFAULT_VENDOR, DEFAULT_PRODUCT, monotonic_ns()) {
         return Err("input ring attach".into());
     }
-    *pad = Some(GuestPad { feed, dpad: 0 });
+    let diagnostics =
+        lunet_input_ring::pad_diag::enabled_from_env(std::env::var_os("LUNET_PAD_DIAG").as_deref());
+    *pad = Some(GuestPad {
+        feed,
+        dpad: 0,
+        diagnostics,
+    });
     Ok(())
 }
 

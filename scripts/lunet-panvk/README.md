@@ -11,7 +11,7 @@ work="$(mktemp -d)/panvk"
 sudo env LUNET_BUILD_JOBS=4 bash build-release.sh - "$work"
 ```
 
-将 `-` 换成已有的 `Lunet-0.0.1-Turnip-5a07217f-arm64-Sources.zip` 路径即可复用 [GitHub](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/tag/v0.0.1) 或 [GitCode](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases) 上的 0.0.1 源码附件。脚本只读取其中的原始 Mesa 快照，不应用 Turnip 补丁。
+`-` 表示从 [GitHub 0.0.1 发布页](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/tag/v0.0.1) 下载源码。也可以改为本地 `Lunet-0.0.1-Turnip-5a07217f-arm64-Sources.zip` 的路径。脚本校验 SHA-256 后只读取原始 Mesa 快照，不应用 Turnip 补丁。
 
 有完整缓存时可离线复现。下例的 `INPUTS` 是保留了固定 kbase 源码归档、干净交叉工具链和运行库的目录。工具链由 `build-panvk-cross.sh rootfs` 创建，必须是未挂载的专用构建系统。脚本复制后再检查版本，原目录不会被用作构建输出。
 

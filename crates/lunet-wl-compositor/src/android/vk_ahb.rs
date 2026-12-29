@@ -16,10 +16,13 @@ pub(super) const COLOR_SUBRESOURCE: vk::ImageSubresourceRange = vk::ImageSubreso
     layer_count: 1,
 };
 
+#[derive(Clone, Copy)]
 pub(super) enum AhbUsage {
     BlitSource,
-    Clear,
-    Interpolation { storage: bool },
+    TransferSource,
+    TransferDestination,
+    History,
+    Synthesis,
 }
 
 impl AhbUsage {
@@ -35,21 +38,18 @@ impl AhbUsage {
                 super::vk_import_probe::check_blit_features(features)?;
                 Ok(Usage::TRANSFER_SRC)
             }
-            Self::Clear => {
+            Self::TransferSource => Ok(Usage::TRANSFER_SRC),
+            Self::History => Ok(Usage::SAMPLED | Usage::TRANSFER_DST),
+            Self::Synthesis if format == vk::Format::R8G8B8A8_UNORM
+                && features.contains(Feature::STORAGE_IMAGE) =>
+            {
+                Ok(Usage::STORAGE)
+            }
+            Self::TransferDestination | Self::Synthesis => {
                 if !features.contains(Feature::TRANSFER_DST) {
-                    return Err(format!("AHB {format:?} cannot be cleared"));
+                    return Err(format!("AHB {format:?} cannot receive transfers"));
                 }
                 Ok(Usage::TRANSFER_DST)
-            }
-            Self::Interpolation { storage } => {
-                let mut usage = Usage::SAMPLED | Usage::TRANSFER_SRC | Usage::TRANSFER_DST;
-                if *storage
-                    && format == vk::Format::R8G8B8A8_UNORM
-                    && features.contains(Feature::STORAGE_IMAGE)
-                {
-                    usage |= Usage::STORAGE;
-                }
-                Ok(usage)
             }
         }
     }
@@ -73,6 +73,17 @@ pub(super) struct AhbVkImage {
     pub features: vk::FormatFeatureFlags,
     pub supports_storage_rgba8: bool,
     pub size: (u32, u32),
+}
+
+impl AhbVkImage {
+    pub(super) fn check_blit_from(&self, source: vk::FormatFeatureFlags) -> Result<(), String> {
+        if !source.contains(vk::FormatFeatureFlags::BLIT_SRC)
+            || !self.features.contains(vk::FormatFeatureFlags::BLIT_DST)
+        {
+            return Err(format!("AHB format conversion to {:?} unavailable", self.format));
+        }
+        Ok(())
+    }
 }
 
 impl AhbImporter {
@@ -148,7 +159,8 @@ impl AhbImporter {
             if !usage.contains(vk::ImageUsageFlags::STORAGE) {
                 return Err(format!("unsupported AHB import {format:?} {usage:?}"));
             }
-            usage &= !vk::ImageUsageFlags::STORAGE;
+            // Synthesis can write to an intermediate image and transfer into this AHB.
+            usage = AhbUsage::TransferDestination.flags(format, features)?;
             if !self.supports_image(format, usage, width, height) {
                 return Err(format!("unsupported AHB import {format:?} {usage:?}"));
             }
@@ -194,7 +206,7 @@ impl AhbImporter {
             .map_err(|e| format!("vkAllocateMemory(AHB): {e:?}"))?;
         unsafe { device.bind_image_memory(image, binding.memory, 0) }
             .map_err(|e| format!("vkBindImageMemory(AHB): {e:?}"))?;
-        if matches!(purpose, AhbUsage::Interpolation { .. }) {
+        if usage.intersects(vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::STORAGE) {
             let view = vk::ImageViewCreateInfo::default()
                 .image(image)
                 .view_type(vk::ImageViewType::TYPE_2D)

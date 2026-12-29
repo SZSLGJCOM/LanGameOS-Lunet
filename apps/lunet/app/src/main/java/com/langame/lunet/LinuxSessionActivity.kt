@@ -190,8 +190,9 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
                                 GuestLaunchStatus.cursor(status)?.let { pointerInput.syncCursor(it, seatRevision) }
                             }
                             val setup = if (h != 0L && h == handle()) startup?.takeSetup() else null
-                            if (setup != null && svc != null) {
-                                finishSteamSetup(svc, setup)
+                            if (setup != null) {
+                                pendingSteamSetup = setup
+                                restartLaunch(Intent(intent).putExtra(EXTRA_GAME, setup.game))
                                 false
                             } else applyPoll(status, xim, steam)
                         } catch (t: Throwable) {
@@ -238,7 +239,8 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
     /** Returns false when polling should stop (quiet session end). */
     private fun applyPoll(status: String?, xim: List<String>, steam: SteamStartup.Progress?): Boolean {
         if (takeover.failed) return false
-        if (sessionFiles != SessionFiles.Pending || awaitingRootfsImport || preparingSteamBootstrap) return true
+        if (sessionFiles != SessionFiles.Pending || pendingSteamSetup != null ||
+            awaitingRootfsImport || preparingSteamBootstrap) return true
         // The player logged out of the desktop (or the host stopped it): no error, back to the home's Linux tab.
         if (GuestLaunchStatus.sessionEnd(status)?.quiet == true) {
             HomeReturnFocus.request(SystemTab.Linux)
@@ -455,6 +457,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
 
     private var pendingSteamAction: SteamClientAction? = null
     private var pendingSetupTool: SteamProtonTool? = null
+    @Volatile private var pendingSteamSetup: SteamStartup.Setup? = null
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -463,6 +466,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             restartProgressPolling()
             pendingSteamAction = null
             pendingSetupTool = null
+            pendingSteamSetup = null
             if (awaitingRootfsImport) {
                 rootfsInstaller?.cancel()
                 rootfsInstaller = null
@@ -710,6 +714,17 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         sessionFiles = SessionFiles.Preparing
         val app = applicationContext
         io.execute {
+            if (!PlaySessionNative.awaitGuestStop(LocalRuntimeState.STOP_TIMEOUT_MS)) {
+                ui.post {
+                    if (isFinishing || isDestroyed || endGuard.requested) return@post
+                    sessionFiles = SessionFiles.Pending
+                    showFailure(
+                        TakeoverError(HomeUiText.takeoverErrorTitle, uiText(R.string.session_still_closing), SessionRecovery.Retry),
+                        stage = "session_stop_timeout",
+                    )
+                }
+                return@execute
+            }
             val failure = try {
                 GuestRuntimeFiles.stageSessionFiles(app)
                 null
@@ -718,7 +733,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
             }
             ui.post {
                 if (isFinishing || isDestroyed || endGuard.requested) return@post
-                sessionFiles = if (failure == null) SessionFiles.Ready else SessionFiles.Pending
+                sessionFiles = SessionFiles.Pending
                 if (takeover.failed) return@post
                 if (failure != null) {
                     val hint = if (failure is IOException || failure.cause is IOException) {
@@ -731,11 +746,17 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
                         failure.stackTraceToString(),
                         stage = "session_files_failed",
                     )
-                } else if (activityStarted) {
-                    surfaceHolder?.takeIf { it.surface.isValid }?.let(::attach)
+                } else {
+                    val setup = pendingSteamSetup
+                    if (setup == null) sessionFilesReady() else finishSteamSetup(setup)
                 }
             }
         }
+    }
+
+    private fun sessionFilesReady() {
+        sessionFiles = SessionFiles.Ready
+        if (activityStarted) surfaceHolder?.takeIf { it.surface.isValid }?.let(::attach)
     }
 
     private fun attach(holder: SurfaceHolder) {
@@ -1024,31 +1045,32 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
         }
     }
 
-    private fun finishSteamSetup(svc: LinuxSessionService, setup: SteamStartup.Setup) {
-        val launch = intent
-        svc.stopSession()
+    private fun finishSteamSetup(setup: SteamStartup.Setup) {
         sessionFiles = SessionFiles.Preparing
-        takeover.reveal()
-        takeover.showStep(TakeoverState(TakeoverStep.Preparing, HomeUiText.takeoverPreparing, null, false))
         ComponentManager.submit({
-            SteamProtonSetup.complete(applicationContext, setup)
+            if (pendingSteamSetup === setup && !endGuard.requested) {
+                SteamProtonSetup.complete(applicationContext, setup)
+            }
         }) { result ->
             ui.post {
-                if (isFinishing || isDestroyed || endGuard.requested || intent !== launch) return@post
-                sessionFiles = SessionFiles.Pending
-                result.fold(
-                    onSuccess = { restartLaunch(Intent(launch)) },
-                    onFailure = { showFailure(TakeoverError(uiText(R.string.steam_tool_failed),
-                        it.message ?: uiText(R.string.steam_prepare_failed))) },
-                )
+                if (isFinishing || isDestroyed || endGuard.requested) return@post
+                val failure = result.exceptionOrNull()?.takeIf { pendingSteamSetup === setup }
+                pendingSteamSetup = null
+                if (failure != null) {
+                    sessionFiles = SessionFiles.Pending
+                    showFailure(TakeoverError(uiText(R.string.steam_tool_failed),
+                        failure.message ?: uiText(R.string.steam_prepare_failed)))
+                } else {
+                    sessionFilesReady()
+                }
             }
         }
     }
 
-    /** Starts [next] in place after a failure: fresh takeover, same Surface. */
+    /** Reuse the Surface for the next launch after setup or a retry. */
     private fun restartLaunch(next: Intent) {
         restartProgressPolling()
-        service?.stopSession()
+        service?.takeIf { it.handle != 0L }?.stopSession()
         setIntent(next)
         bindTakeoverGame(next)
         preparingSteamBootstrap = false
@@ -2155,6 +2177,7 @@ class LinuxSessionActivity : LunetActivity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        pendingSteamSetup = null
         lanPermission.close()
         if (this::sessionRefresh.isInitialized) sessionRefresh.pause()
         pollGeneration.close()

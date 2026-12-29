@@ -20,8 +20,7 @@ internal object ComponentsSheet {
         "adrenoA7xx" -> "Adreno 7xx"
         "adrenoA8xx" -> "Adreno 8xx"
         "mali" -> "Mali / Immortalis"
-        "other" -> uiText(R.string.setup_gpu_other)
-        else -> tier
+        else -> null
     }
 
     /**
@@ -77,8 +76,8 @@ internal object ComponentsSheet {
             Source.BUNDLED -> R.string.setup_offline_copy
         }
         val sheet = LunetSheet(activity, HomeUiText.components)
-            .text(uiText(R.string.setup_components_info, tier, devTier, uiText(sourceLabel)))
-            .action(uiText(R.string.update_check), description = uiText(R.string.setup_check_desc)) { LunetUpdates.show(activity) }
+            .text(if (tier == null) uiText(sourceLabel) else uiText(R.string.setup_components_info, tier, devTier, uiText(sourceLabel)))
+            .action(uiText(R.string.update_center), description = uiText(R.string.update_scope)) { LunetUpdates.show(activity) }
         if (status.optBoolean("canRollback")) {
             sheet.action(uiText(R.string.setup_rollback), description = uiText(R.string.setup_rollback_desc)) {
                 LunetSheet(activity, uiText(R.string.setup_rollback))
@@ -108,10 +107,7 @@ internal object ComponentsSheet {
             sheet.show()
             return
         }
-        sheet.text(when (status.optString("signature")) {
-            "verified" -> uiText(R.string.setup_signature_ok)
-            else -> uiText(R.string.setup_signature_unknown)
-        })
+        if (status.optString("signature") != "verified") sheet.text(uiText(R.string.setup_signature_unknown))
         val profiles = status.optJSONObject("profiles")
         if (profiles != null) {
             val labels = listOf("steam" to "Steam", WineLayer.PROFILE to uiText(R.string.setup_profile_windows))
@@ -127,12 +123,9 @@ internal object ComponentsSheet {
             // The Steam tool must also be registered with the client. Use its dedicated row above.
             if (slotName == "steamProton") continue
             val active = slot.optString("active").takeIf { !slot.isNull("active") }
-            sheet.section(ComponentSetupText.slotLabel(slotName))
             val candidates = slot.getJSONArray("candidates")
-            if (candidates.length() == 0) {
-                sheet.text(uiText(R.string.setup_no_candidates))
-                continue
-            }
+            if (candidates.length() == 0 && !slot.getBoolean("fallback")) continue
+            sheet.section(ComponentSetupText.slotLabel(slotName))
             if (slot.getBoolean("fallback")) {
                 sheet.text(if (active == null) uiText(R.string.setup_select_again) else uiText(R.string.setup_using_fallback, active))
             }
@@ -233,7 +226,7 @@ internal object ComponentsSheet {
                     main.post { line.text = uiText(progress, size(bytes), size(total), percent) }
                 }
             }, installing = {
-                main.post { line.text = uiText(if (offline) R.string.setup_copy_complete else R.string.setup_download_complete) }
+                main.post { line.text = uiText(if (offline) R.string.setup_copy_complete else R.string.setup_verifying) }
             }, retrying = { notice -> main.post { line.text = ComponentSetupText.retrying(notice) } })
         }
     }

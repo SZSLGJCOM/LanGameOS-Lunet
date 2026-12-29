@@ -38,6 +38,7 @@
     <string name="session_space_help">Check available storage and try again.</string>
     <string name="session_retry_setup">Try again. If the problem persists, download the package again.</string>
     <string name="session_prepare_error">Could not prepare game components</string>
+    <string name="session_still_closing">The previous session is still closing. Try again in a moment.</string>
     <string name="session_test_invalid">Invalid menu test request.</string>
     <string name="session_expired_steam">Steam request expired</string>
     <string name="session_select_again">Return to the library and select the game again.</string>

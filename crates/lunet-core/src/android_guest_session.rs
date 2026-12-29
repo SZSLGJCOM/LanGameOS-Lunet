@@ -66,7 +66,7 @@ use sidecars::EvdevdHostGuard;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -83,35 +83,55 @@ const IDLE_WAIT: Duration = Duration::from_millis(40);
 const INPUT_RETRY: Duration = Duration::from_millis(8);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(HANDLE_BASE);
-/// Lock order (never invert; never join a live worker while holding these):
-/// 1. `reap_finished_stop` takes a finished stop handle then joins *after* dropping `START_STOP`.
-/// 2. `start_session` may hold `START_STOP` then briefly take `GUEST`; a busy start returns
-///    immediately (`session stopping`) and must not wait on the caller/main thread.
-/// 3. `stop_handle` takes `GUEST` first (releases it) then stores a stop thread in `START_STOP`
-///    without joining an unfinished worker.
-/// 4. JNI `set_surface`/`with_shared` holds `GUEST` then `window`.
-/// 5. The worker never takes `GUEST` or `START_STOP`; it takes `window` then `guest.poll`.
+/// Lock order: START_STOP.stopping, GUEST, window, guest.poll. Only background preparation
+/// waits for teardown. An Android start must return immediately while the old guest exits.
 static GUEST: Mutex<Option<GuestSession>> = Mutex::new(None);
-static START_STOP: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+static START_STOP: GuestTransitions = GuestTransitions {
+    stopping: Mutex::new(false),
+    stopped: Condvar::new(),
+};
 
-fn reap_finished_stop() {
-    let pending = START_STOP.lock().ok().and_then(|mut slot| {
-        if slot.as_ref().is_some_and(|handle| handle.is_finished()) {
-            slot.take()
-        } else {
-            None
+#[derive(Default)]
+struct GuestTransitions {
+    stopping: Mutex<bool>,
+    stopped: Condvar,
+}
+
+impl GuestTransitions {
+    fn begin_stop<T>(&self, take: impl FnOnce() -> Option<T>) -> Option<(T, StopCompletion<'_>)> {
+        let mut stopping = self.stopping.lock().ok()?;
+        if *stopping {
+            return None;
         }
-    });
-    if let Some(pending) = pending {
-        let _ = pending.join();
+        let session = take()?;
+        *stopping = true;
+        Some((session, StopCompletion(self)))
+    }
+
+    fn wait_for_stop(&self, timeout: Duration) -> bool {
+        let Ok(stopping) = self.stopping.lock() else {
+            return false;
+        };
+        self.stopped
+            .wait_timeout_while(stopping, timeout, |active| *active)
+            .is_ok_and(|(active, _)| !*active)
     }
 }
 
-fn stop_in_progress() -> bool {
-    START_STOP
-        .lock()
-        .ok()
-        .is_some_and(|slot| slot.as_ref().is_some_and(|handle| !handle.is_finished()))
+/// The worker owns the signal until it has released the guest's files and final status.
+struct StopCompletion<'a>(&'a GuestTransitions);
+
+impl Drop for StopCompletion<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.0.stopping.lock() {
+            *active = false;
+            self.0.stopped.notify_all();
+        }
+    }
+}
+
+pub(crate) fn await_stop(timeout: Duration) -> bool {
+    START_STOP.wait_for_stop(timeout)
 }
 
 fn worker_finished(session: &GuestSession) -> bool {
@@ -571,31 +591,24 @@ pub(crate) fn start_session(window: Option<Window>, config: SessionConfig) -> Re
     if window.is_none() && config.frontend == Frontend::NativeBridge {
         return Err("present Surface is null".into());
     }
-    reap_finished_stop();
-    if stop_in_progress() {
+    let stopping = START_STOP
+        .stopping
+        .lock()
+        .map_err(|_| "start/stop lock poisoned")?;
+    if *stopping {
         return Err("session stopping".into());
     }
-    let _start_stop = START_STOP.lock().map_err(|_| "start/stop lock poisoned")?;
-    if _start_stop
-        .as_ref()
-        .is_some_and(|handle| !handle.is_finished())
-    {
-        return Err("session stopping".into());
-    }
-    let prev = GUEST.lock().ok().and_then(|mut slot| slot.take());
-    if let Some(prev) = prev {
-        if !worker_finished(&prev) {
-            if let Ok(mut slot) = GUEST.lock() {
-                if slot.is_none() {
-                    *slot = Some(prev);
-                } else {
-                    let _ = std::thread::spawn(move || prev.stop());
-                }
-            } else {
-                let _ = std::thread::spawn(move || prev.stop());
-            }
+    let prev = {
+        let mut guest = GUEST.lock().map_err(|_| "guest lock poisoned")?;
+        if guest
+            .as_ref()
+            .is_some_and(|session| !worker_finished(session))
+        {
             return Err("session stopping".into());
         }
+        guest.take()
+    };
+    if let Some(prev) = prev {
         prev.stop();
     }
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
@@ -862,25 +875,17 @@ fn stop_retired(session: GuestSession) {
 
 /// Stops the session if `handle` is the live one; returns whether it was.
 pub(crate) fn stop_handle(handle: u64) -> bool {
-    let session = GUEST.lock().ok().and_then(|mut slot| {
-        let matches = slot.as_ref().is_some_and(|s| s.id == handle);
-        if matches { slot.take() } else { None }
+    let Some((session, completion)) =
+        START_STOP.begin_stop(|| GUEST.lock().ok()?.take_if(|s| s.id == handle))
+    else {
+        return false;
+    };
+    retire(&session);
+    std::thread::spawn(move || {
+        let _completion = completion;
+        stop_retired(session);
     });
-    let found = session.is_some();
-    if let Some(session) = session {
-        retire(&session);
-        reap_finished_stop();
-        if let Ok(mut slot) = START_STOP.lock() {
-            if slot.as_ref().is_some_and(|handle| !handle.is_finished()) {
-                let _ = std::thread::spawn(move || stop_retired(session));
-            } else {
-                *slot = Some(std::thread::spawn(move || stop_retired(session)));
-            }
-        } else {
-            let _ = std::thread::spawn(move || stop_retired(session));
-        }
-    }
-    found
+    true
 }
 
 /// Asks a live desktop session to log out (`plasma-quit`) and records that the app asked, so
@@ -1229,16 +1234,8 @@ pub extern "system" fn Java_com_langame_lunet_NativeBridge_stopSession(
     handle: jlong,
 ) {
     native_entry(unowned_env, |_env| {
-        let session = GUEST.lock().ok().and_then(|mut slot| {
-            let matches = slot
-                .as_ref()
-                .is_some_and(|s| u64::try_from(handle).is_ok_and(|h| h == s.id));
-            if matches { slot.take() } else { None }
-        });
-        if let Some(session) = session {
-            let _ = std::thread::Builder::new()
-                .name("lunet-xim-stop".into())
-                .spawn(move || session.stop());
+        if let Ok(id) = u64::try_from(handle) {
+            stop_handle(id);
         }
     })
 }
@@ -1563,7 +1560,6 @@ fn drive_inner(config: &SessionConfig, shared: &Arc<Shared>) -> Result<(), Worke
         config,
         &dirs,
         shared,
-        files_dir,
         input,
         &translator,
         audio_mixer.is_some(),
@@ -2501,6 +2497,23 @@ mod tests {
     use super::{
         HANDLE_BASE, jlong, owns, parse_sha, release_pointer_for_handle, rollback_matches_session,
     };
+
+    #[test]
+    fn guest_stop_timeout_does_not_release_the_next_launch() {
+        use std::time::Duration;
+
+        let transitions = super::GuestTransitions::default();
+        assert!(transitions.begin_stop(|| None::<u64>).is_none());
+        assert!(transitions.wait_for_stop(Duration::ZERO));
+        let (_, completion) = transitions.begin_stop(|| Some(1)).unwrap();
+        assert!(!transitions.wait_for_stop(Duration::from_millis(1)));
+        assert!(transitions.begin_stop(|| Some(2)).is_none());
+        std::thread::scope(|scope| {
+            scope.spawn(move || drop(completion));
+            assert!(transitions.wait_for_stop(Duration::from_secs(2)));
+        });
+        assert!(transitions.wait_for_stop(Duration::ZERO));
+    }
 
     #[test]
     fn guest_handles_are_separate_from_stream_handles() {

@@ -4,9 +4,7 @@
     <string name="setup_install_detail">%1$s（%2$s，%3$s）</string>
     <string name="setup_copying">复制中：%1$s / %2$s（%3$d%%）</string>
     <string name="setup_downloading">下载中：%1$s / %2$s（%3$d%%）</string>
-    <string name="setup_copy_complete">复制完成，正在校验 SHA-256 并安装…</string>
-    <string name="setup_download_complete">下载完成，正在校验 SHA-256 并安装…</string>
-    <string name="setup_gpu_other">其他 GPU</string>
+    <string name="setup_copy_complete">复制完成，正在校验并安装…</string>
     <string name="setup_change_config">更换安装配置</string>
     <string name="setup_components_ready">组件已就绪</string>
     <string name="setup_components_missing">缺少组件</string>
@@ -15,8 +13,7 @@
     <string name="setup_debug_override">（调试覆盖）</string>
     <string name="setup_offline_copy">从安装包复制，无需联网</string>
     <string name="setup_resumable">下载中断后可以续传</string>
-    <string name="setup_components_info">%1$s%2$s · %3$s。安装前会核对文件大小和完整性。</string>
-    <string name="setup_check_desc">查看 Lunet 和运行组件的新版本</string>
+    <string name="setup_components_info">%1$s%2$s · %3$s</string>
     <string name="setup_rollback">恢复上次组件版本</string>
     <string name="setup_rollback_desc">使用更新前保留的清单和安装包</string>
     <string name="setup_rollback_body">恢复后会使用上次更新前的组件清单和版本。游戏、存档和 Wine 前缀会保留。请先结束 Linux 会话。</string>
@@ -25,10 +22,8 @@
     <string name="setup_restored">已恢复上次配置</string>
     <string name="setup_rolled_back">上次安装未完成，已回滚。</string>
     <string name="setup_rolled_forward">上次安装已在重启后完成。</string>
-    <string name="setup_signature_ok">组件清单签名已验证</string>
     <string name="setup_signature_unknown">未验证组件清单签名。请只使用可信来源。</string>
     <string name="setup_unknown_state">无法确定组件状态</string>
-    <string name="setup_no_candidates">清单中没有适用于此 GPU 的组件。</string>
     <string name="setup_select_again">已选版本不可用，请重新选择。</string>
     <string name="setup_using_fallback">已选版本不可用，暂用 %1$s。</string>
     <string name="setup_pinned">%1$s · 已固定</string>
@@ -42,7 +37,7 @@
     <string name="setup_installed">已安装 · 点按切换</string>
     <string name="setup_switch">切换组件</string>
     <string name="setup_unpin_first">请先解除当前版本的固定状态</string>
-    <string name="setup_source_missing">未配置下载源</string>
+    <string name="setup_source_missing">暂时无法下载</string>
     <string name="setup_upgrade">从 %1$s 更新</string>
     <string name="setup_install_offline">离线安装</string>
     <string name="setup_in_package">安装包内</string>

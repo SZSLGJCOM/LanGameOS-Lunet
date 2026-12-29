@@ -37,6 +37,10 @@ internal object SteamProtonSetup {
 
     /** Called only after the setup session has released Steam's configuration. */
     fun complete(context: Context, setup: SteamStartup.Setup) {
+        if (setup.inherited) {
+            check(ComponentManager.canResumeSteam(context, setup.dir, setup.game)) { uiText(R.string.steam_choice_changed) }
+            return
+        }
         fun request(action: String) = ComponentManager.steamProton(
             context, setup.dir, setup.game, setup.tool.operation(action))
         val plan = request("route")

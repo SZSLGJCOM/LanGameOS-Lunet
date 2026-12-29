@@ -86,6 +86,9 @@ internal fun arcadePauseSheet(
             contentDescription = label
             isFocusableInTouchMode = false
             minWidth = dp(124)
+            setHorizontallyScrolling(false)
+            compoundDrawablePadding = dp(4)
+            setPadding(dp(10), 0, dp(10), 0)
             setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1, TypedValue.COMPLEX_UNIT_SP)
         }
     fun actionRow(first: Button, second: Button, top: Int) {

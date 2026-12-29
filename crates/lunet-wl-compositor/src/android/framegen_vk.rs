@@ -925,12 +925,12 @@ impl VulkanPipeline {
         &self,
         width: u32,
         height: u32,
-        want_storage: bool,
+        purpose: AhbUsage,
     ) -> Result<AhbVkImage, String> {
         // STORAGE requires GPU_DATA_BUFFER on the actual allocation. Drivers
         // without this scanout combination use the existing transfer image.
         let rgba = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
-        let storage = want_storage.then(|| unsafe {
+        let storage = matches!(purpose, AhbUsage::Synthesis).then(|| unsafe {
             self.ahb_fns.allocate_buffer(
                 width,
                 height,
@@ -946,20 +946,21 @@ impl VulkanPipeline {
                     .or_else(|_| self.ahb_fns.allocate_guest_scanout(width, height))
             }?,
         };
-        let storage = want_storage && desc.usage & AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER != 0;
+        let purpose = match purpose {
+            AhbUsage::Synthesis if desc.usage & AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER == 0 => {
+                AhbUsage::TransferDestination
+            }
+            other => other,
+        };
         unsafe {
-            self.importer.import(
-                self.ahb_fns.take_owned(ahb),
-                (width, height),
-                AhbUsage::Interpolation { storage },
-            )
+            self.importer.import(self.ahb_fns.take_owned(ahb), (width, height), purpose)
         }
     }
 
-    fn rebuild_history(&mut self, width: u32, height: u32) -> Result<(), String> {
+    fn rebuild_history(&mut self, width: u32, height: u32, purpose: AhbUsage) -> Result<(), String> {
         self.destroy_targets();
         for _ in 0..HISTORY_SLOTS {
-            match unsafe { self.alloc_host_ahb(width, height, false) } {
+            match unsafe { self.alloc_host_ahb(width, height, purpose) } {
                 Ok(img) => self.history.push(img),
                 Err(error) => {
                     self.destroy_targets();
@@ -975,7 +976,7 @@ impl VulkanPipeline {
 
     pub(super) fn prepare_copy(&mut self, width: u32, height: u32) -> Result<(), String> {
         if self.targets.is_some() || self.history_extent != Some((width, height)) {
-            self.rebuild_history(width, height)?;
+            self.rebuild_history(width, height, AhbUsage::TransferDestination)?;
         }
         Ok(())
     }
@@ -987,7 +988,7 @@ impl VulkanPipeline {
         {
             return Ok(());
         }
-        self.rebuild_history(width, height)?;
+        self.rebuild_history(width, height, AhbUsage::History)?;
 
         // Bound optical-flow work independently of the final full-resolution synthesis.
         const MAX_FLOW_L0_LONG_EDGE: u32 = 448;
@@ -1010,7 +1011,15 @@ impl VulkanPipeline {
         let mut synth = Vec::with_capacity(SYNTH_SLOTS);
         let mut all_direct_storage = true;
         for _ in 0..SYNTH_SLOTS {
-            let img = unsafe { self.alloc_host_ahb(width, height, true)? };
+            let img = unsafe { self.alloc_host_ahb(width, height, AhbUsage::Synthesis)? };
+            if img.format != vk::Format::R8G8B8A8_UNORM {
+                let source = unsafe {
+                    self.instance.get_physical_device_format_properties(
+                        self.physical, vk::Format::R8G8B8A8_UNORM,
+                    )
+                };
+                img.check_blit_from(source.optimal_tiling_features)?;
+            }
             all_direct_storage &= img.supports_storage_rgba8;
             synth.push(img);
         }
@@ -1420,11 +1429,17 @@ impl VulkanPipeline {
                 .map_err(|e| format!("wait for guest imports: {e:?}"))?;
             self.guest_cache.remove(0);
         }
+        // Vulkan AHB imports must match the physical descriptor (VUID 02388).
+        // The history copy below uses just the visible swapchain rectangle.
+        let storage = unsafe { self.ahb_fns.description(ahb) };
+        if storage.layers != 1 || storage.width != width || storage.height < height {
+            return Err("guest hardware buffer does not cover the frame".into());
+        }
         let img = unsafe {
             self.importer.import(
                 self.ahb_fns.retain(ahb),
-                (width, height),
-                AhbUsage::Interpolation { storage: false },
+                (storage.width, storage.height),
+                AhbUsage::TransferSource,
             )?
         };
         self.guest_cache.push(CachedGuestAhb { buffer_id, img });
@@ -1461,6 +1476,11 @@ impl VulkanPipeline {
         let guest_pos = self.get_or_import_guest(buffer_id, guest_ahb, width, height)?;
         let guest_image = self.guest_cache[guest_pos].img.image;
         let guest_format = self.guest_cache[guest_pos].img.format;
+        let dst = &self.history[curr_idx];
+        let (dst_image, dst_format) = (dst.image, dst.format);
+        if guest_format != dst_format {
+            dst.check_blit_from(self.guest_cache[guest_pos].img.features)?;
+        }
 
         let slot_idx = self.cmd_cursor;
         self.cmd_cursor = (self.cmd_cursor + 1) % CMD_SLOTS;
@@ -1473,19 +1493,12 @@ impl VulkanPipeline {
         };
 
         let cmd = self.cmd_slots[slot_idx].cmd;
-        let dst = &self.history[curr_idx];
-        let (dst_image, dst_format) = (dst.image, dst.format);
         if let Some(t) = self.targets.as_mut() {
             for owner in &mut t.pyr_owner_history_idx {
                 if *owner == Some(curr_idx) {
                     *owner = None;
                 }
             }
-        } else if guest_format != dst_format
-            && (!self.guest_cache[guest_pos].img.features.contains(vk::FormatFeatureFlags::BLIT_SRC)
-                || !dst.features.contains(vk::FormatFeatureFlags::BLIT_DST))
-        {
-            return Err("adaptive scanout format conversion unavailable".into());
         }
 
         unsafe {
@@ -2180,4 +2193,41 @@ impl Drop for VulkanPipeline {
             self.instance.destroy_instance(None);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires Vulkan AHB imports, foreign queues and sync files"]
+fn padded_guest_copy_preserves_storage_and_reuses_import() {
+    use super::ahb_gpu_host;
+    use crate::sync_file::{FenceStatus, fence_status};
+
+    let mut pipe = VulkanPipeline::new().unwrap();
+    let api = pipe.ahb_fns;
+    let (raw, desc) = unsafe {
+        api.allocate_guest_scanout_format(1280, 700, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM)
+    }.unwrap();
+    let guest = unsafe { api.take_owned(raw) };
+    unsafe { ahb_gpu_host::clear_ahb(guest.as_ptr(), 1280, 700, desc.usage, 0) }.unwrap();
+    ahb_gpu_host::shutdown();
+
+    pipe.prepare_copy(1280, 698).unwrap();
+    assert!(pipe.get_or_import_guest(5, guest.as_ptr(), 1280, 701).is_err());
+    for _ in 0..2 {
+        let slot = pipe.next_history_slot().unwrap();
+        let (idx, fd) = pipe.ingest_guest_frame(guest.as_ptr(), 5, -1, slot).unwrap();
+        let ready = FdGuard::new(fd);
+        unsafe { pipe.device.queue_wait_idle(pipe.queue) }.unwrap();
+        if ready.0 >= 0 {
+            assert_eq!(fence_status(ready.0), FenceStatus::Signaled);
+        }
+        assert_eq!(pipe.history[idx].size, (1280, 698));
+        assert_eq!(pipe.history[idx].view, vk::ImageView::null());
+        assert_eq!(pipe.guest_cache.len(), 1);
+        assert_eq!(pipe.guest_cache[0].img.size, (1280, 700));
+        assert_eq!(pipe.guest_cache[0].img.view, vk::ImageView::null());
+    }
+    pipe.ensure_targets(1280, 698).unwrap();
+    assert!(pipe.guest_cache.is_empty());
+    assert!(pipe.history.iter().all(|img| img.view != vk::ImageView::null()));
 }

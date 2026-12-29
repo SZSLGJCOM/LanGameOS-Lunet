@@ -225,14 +225,7 @@ if [ -z "${LUNET_STEAM_NO_SYSTEM_DBUS:-}" ] && [ ! -f /var/lib/lunet/steam_no_sy
     fi
   fi
 fi
-GAME_LAUNCH=0
-if [[ "${1:-}" == steam://rungameid/* ]]; then
-  GAME_LAUNCH=1
-  export STEAM_RUNTIME=0
-  unset STEAMOS SteamDeck
-else
-  export STEAM_RUNTIME=0 STEAMOS=1 SteamDeck=${SteamDeck:-1}
-fi
+export STEAM_RUNTIME=0 STEAMOS=1 SteamDeck=${SteamDeck:-1}
 # Engineering-only optional env for test runs (PANVK_DEBUG, MESA_VK_*, BL_*).
 # Absent file = no behaviour change. Never required for the product path.
 # Sourced before the GL gate. To stop lunet-gl-gate forcing MESA_VK_WSI_DEBUG=sw,
@@ -501,11 +494,7 @@ add() { local a; for a in "$@"; do case " ${ARGS[*]} " in *" $a "*) ;; *) ARGS+=
 if [ -r "$PLAN" ]; then
   while IFS= read -r a; do [ -n "$a" ] && add "$a"; done < "$PLAN"
 else
-  if [[ "$GAME_LAUNCH" == 1 ]]; then
-    add -silent
-  else
-    add -gamepadui
-  fi
+  add -gamepadui
   [ -f "$CEF_GPU_OPT_OUT" ] && [ ! -f "$CEF_GPU_FAILED" ] || add -cef-disable-gpu -cef-disable-gpu-compositing
   # Was `add $(grep -v '^#' file | tr , ' ')`; without grep(1) that added nothing. Same rule in
   # pure bash: skip lines starting with '#', commas become spaces, unquoted word splitting.
@@ -561,19 +550,6 @@ while IFS= read -r a; do
 done < <(lunet_split_user_args "${LUNET_STEAM_USER_ARGS-${P26_STEAM_ARGS-}}")
 export LUNET_WH_DEBUG_ARGS
 [ -n "$LUNET_WH_DEBUG_ARGS" ] && echo "lunet-steam: webhelper debug args: $LUNET_WH_DEBUG_ARGS"
-# The guest can also receive a standalone args file or flags from the environment.
-if [[ "$GAME_LAUNCH" == 1 ]]; then
-  _game_args=()
-  for a in "${ARGS[@]}"; do
-    case "${a,,}" in
-      -gamepadui|-bigpicture|-tenfoot|-steamdeck|-steamos) ;;
-      *) _game_args+=("$a") ;;
-    esac
-  done
-  ARGS=("${_game_args[@]}")
-  unset _game_args
-  add -silent
-fi
 # Plan or env may disagree; the failed marker and LUNET_STEAM_CEF_GPU win at launch time.
 if lunet_cef_gpu_wanted; then
   _gpu_args=()
@@ -1268,24 +1244,14 @@ lunet_steam_launch_request() {
   LAUNCH_PASSTHROUGH_ARGS=()
   DEFERRED_STEAM_URI=
   WAIT_LUNET_PROTON=
+  unset LUNET_STEAM_SHADER_BASE
   [ "$#" -gt 0 ] || return 0
   [ "$#" -eq 1 ] && lunet_steam_request_allowed "$1" || return 1
   if [ -n "${LUNET_STEAM_NO_DEFER_URI:-}" ]; then
     LAUNCH_PASSTHROUGH_ARGS=("$1")
   elif [[ "$1" == steam://rungameid/* && "${LUNET_STEAM_COMPAT_TOOL:-}" == proton-lunet-mobile-arm64 ]]; then
-    # The mobile tool has its own Wine, Python and media stack. Do not wait
-    # for Valve depots. Only the two titles affected by concurrent D3D probes
-    # need a byte offset for the launcher's bounded wait.
-    unset LUNET_STEAM_SHADER_BASE
-    case "${1#steam://rungameid/}" in
-      3478050|4148240)
-        LUNET_STEAM_SHADER_BASE=0
-        if [[ -f "$S/logs/shader_log.txt" ]]; then
-          LUNET_STEAM_SHADER_BASE=$(wc -c < "$S/logs/shader_log.txt" 2>/dev/null | tr -d '[:space:]')
-        fi
-        export LUNET_STEAM_SHADER_BASE
-        ;;
-    esac
+    # Installed Mobile builds use this offset to ignore probes from previous sessions.
+    LUNET_STEAM_SHADER_BASE=$(steam_log_bytes "$S/logs/shader_log.txt") && export LUNET_STEAM_SHADER_BASE
     if [[ -n "${LUNET_VFS_ROOTFS:-}" ]] && lunet_game_installed "${1#steam://rungameid/}"; then
       LAUNCH_PASSTHROUGH_ARGS=("$1")
     else
@@ -1402,8 +1368,8 @@ if [ -n "$DEFERRED_STEAM_URI" ]; then
   _login_base=0
   _ui_base=0
   _shader_base=0
-  if [[ -n "$WAIT_LUNET_PROTON" && -f "$S/logs/shader_log.txt" ]]; then
-    _shader_base=$(wc -c < "$S/logs/shader_log.txt" 2>/dev/null | tr -d '[:space:]')
+  if [[ "$WAIT_LUNET_PROTON" == 1 ]]; then
+    _shader_base=$(steam_log_bytes "$S/logs/shader_log.txt")
   fi
   if [[ -n "$WAIT_LUNET_PROTON" && -f "$S/logs/webhelper_js.txt" ]]; then
     _ui_base=$(wc -c < "$S/logs/webhelper_js.txt" 2>/dev/null | tr -d '[:space:]')

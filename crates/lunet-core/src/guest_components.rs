@@ -271,6 +271,7 @@ pub(crate) fn prepare_for_title(
         game.as_ref().map(|(_, c)| c),
         &host_freqs,
         host_ram_mib,
+        |path| std::fs::File::open(path).is_ok(),
     );
     if spec.epic_client == Some(EpicSession::Launcher) {
         env.push(("LUNET_EPIC_LAUNCHER".into(), "1".into()));
@@ -671,30 +672,31 @@ pub(crate) fn install_steam_compat(
 
 const DEFAULT_COMPAT_SEEDED_FILE: &str = "default-compat-seeded";
 
-/// Apply user choices before Steam starts. Only fill a missing default when neither Steam
-/// nor the user has already selected a tool for `app_id = 0`.
-///
-/// - When `config.vdf` does not exist yet (fresh Steam install before first login), returns
-///   `Ok(empty)` without writing the seed marker so the next session applies it once Steam creates
-///   the file.
-/// - Seeds `0 -> lunet-wine` at most once (tracked by `default-compat-seeded` in `state_dir`), so
-///   if the user later selects a different compatibility tool in Steam, `apply_intents` records
-///   `UserChanged` and subsequent sessions preserve the user's choice instead of overwriting it.
-/// - Never logs or returns `config.vdf` contents (which may include account fields).
+/// Steam selects Windows compatibility tools for both library clicks and launch URIs.
+/// Keep the last automatic default so a player edit or removal always wins.
 pub(crate) fn ensure_steam_compat_mapping(
     host_steam_dir: &Path,
     rootfs: &Path,
     state_dir: &Path,
+    tool: &str,
 ) -> Result<Vec<(u32, lunet_pc_runtime::steam_library::compat_mapping::ApplyOutcome)>, String> {
     use lunet_pc_runtime::steam_library::compat_mapping::{
-        CompatPaths, FsWriter, apply_intents_with_default, steam_pid_running,
+        CompatPaths, DefaultTool, FsWriter, LUNET_TOOL, apply_intents_with_default, steam_pid_running,
     };
     let paths = CompatPaths::new(host_steam_dir, state_dir);
     if !paths.config.is_file() {
         return Ok(Vec::new());
     }
     let seed_marker = state_dir.join(DEFAULT_COMPAT_SEEDED_FILE);
-    let seeding = !seed_marker.is_file();
+    let marker = match std::fs::read_to_string(&seed_marker) {
+        Ok(value) => Some(value),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("steam default: {e}")),
+    };
+    let previous = marker.as_deref().map(|v| match v.trim() {
+        "1" => LUNET_TOOL,
+        name => name,
+    });
     let pid_file = rootfs.join("home").join("lunet").join(".steam").join("steam.pid");
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -705,12 +707,14 @@ pub(crate) fn ensure_steam_compat_mapping(
         now_unix,
         &|| steam_pid_running(&pid_file, Path::new("/proc")),
         &FsWriter,
-        seeding,
+        Some(DefaultTool { name: tool, previous }),
     )
     .map_err(|e| format!("steam compat mapping: {e}"))?;
-    if seeding {
-        let _ = std::fs::create_dir_all(state_dir);
-        let _ = std::fs::write(&seed_marker, b"1\n");
+    if marker.is_none() || outcomes.iter().any(|(id, out)| {
+        *id == 0 && *out == lunet_pc_runtime::steam_library::compat_mapping::ApplyOutcome::Written
+    }) {
+        std::fs::create_dir_all(state_dir).and_then(|_| std::fs::write(&seed_marker, tool))
+            .map_err(|e| format!("steam default: {e}"))?;
     }
     Ok(outcomes)
 }

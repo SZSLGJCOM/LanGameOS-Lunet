@@ -792,7 +792,7 @@ fn steam_compat_mapping_first_launch_preserves_steam_choices_and_pending_intents
     let state = root.join("steam-compat");
     let paths = CompatPaths::new(&steam, &state);
     fs::create_dir_all(steam.join("config")).unwrap();
-    let launch = || super::ensure_steam_compat_mapping(&steam, &root.join("rootfs"), &state);
+    let launch = || super::ensure_steam_compat_mapping(&steam, &root.join("rootfs"), &state, "lunet-wine");
     let game = r#""570" { "name" "proton_9" "priority" "250" }"#;
     let default = r#""0" { "name" "proton_experimental" "priority" "75" }"#;
     let config = format!(
@@ -822,7 +822,7 @@ fn steam_compat_mapping_first_launch_preserves_steam_choices_and_pending_intents
     let intent = CompatIntent { app_id: 0, tool: "proton_11".into(), priority: 250 };
     record_intent(&paths, &intent).unwrap();
     fs::write(&paths.config, config.replace(default, "")).unwrap();
-    let applied = super::ensure_steam_compat_mapping(&steam, &root.join("rootfs"), &pending).unwrap();
+    let applied = super::ensure_steam_compat_mapping(&steam, &root.join("rootfs"), &pending, "lunet-wine").unwrap();
     assert_eq!(applied, vec![(0, ApplyOutcome::Written)]);
     assert_eq!(load_intents(&paths).unwrap(), vec![intent]);
     let after = fs::read_to_string(&paths.config).unwrap();
@@ -844,7 +844,7 @@ fn steam_compat_mapping_seeds_once_and_respects_user_changes() {
 
     // Missing config.vdf: no-op and does not write seed marker yet.
     assert!(
-        super::ensure_steam_compat_mapping(&steam, &rootfs, &state)
+        super::ensure_steam_compat_mapping(&steam, &rootfs, &state, "lunet-wine")
             .unwrap()
             .is_empty()
     );
@@ -854,7 +854,7 @@ fn steam_compat_mapping_seeds_once_and_respects_user_changes() {
     let initial = "\"InstallConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"AutoUpdateWindowEnabled\"\t\t\"0\"\n\t\t\t}\n\t\t}\n\t}\n}\n";
     let cfg = steam.join("config/config.vdf");
     fs::write(&cfg, initial).unwrap();
-    let first = super::ensure_steam_compat_mapping(&steam, &rootfs, &state).unwrap();
+    let first = super::ensure_steam_compat_mapping(&steam, &rootfs, &state, "lunet-wine").unwrap();
     assert_eq!(first, vec![(0, ApplyOutcome::Written)]);
     assert!(state.join("default-compat-seeded").is_file());
     let after = fs::read_to_string(&cfg).unwrap();
@@ -862,21 +862,55 @@ fn steam_compat_mapping_seeds_once_and_respects_user_changes() {
     assert!(after.contains("\"lunet-wine\""));
 
     // Second launch sees AlreadyApplied and touches nothing.
-    let second = super::ensure_steam_compat_mapping(&steam, &rootfs, &state).unwrap();
+    let second = super::ensure_steam_compat_mapping(&steam, &rootfs, &state, "lunet-wine").unwrap();
     assert_eq!(second, vec![(0, ApplyOutcome::AlreadyApplied)]);
 
     // User manually switches default tool in Steam: Lunet detects UserChanged and stops
     // overwriting on subsequent launches.
     let user_edited = after.replace("\"lunet-wine\"", "\"proton_9\"");
     fs::write(&cfg, &user_edited).unwrap();
-    let third = super::ensure_steam_compat_mapping(&steam, &rootfs, &state).unwrap();
+    let third = super::ensure_steam_compat_mapping(&steam, &rootfs, &state, "lunet-wine").unwrap();
     assert_eq!(third, vec![(0, ApplyOutcome::UserChanged)]);
     assert!(fs::read_to_string(&cfg).unwrap().contains("\"proton_9\""));
 
-    let fourth = super::ensure_steam_compat_mapping(&steam, &rootfs, &state).unwrap();
+    let fourth = super::ensure_steam_compat_mapping(&steam, &rootfs, &state, "lunet-wine").unwrap();
     assert!(fourth.is_empty());
     assert!(fs::read_to_string(&cfg).unwrap().contains("\"proton_9\""));
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn steam_play_upgrades_only_its_own_default_and_restores_the_original_config() {
+    use lunet_pc_runtime::steam_library::compat_mapping::{
+        ApplyOutcome, CompatPaths, FsWriter, effective_tool, inherits_managed_default, restore,
+    };
+    let root = scratch();
+    let steam = root.join("steam");
+    let state = root.join("steam-compat");
+    let paths = CompatPaths::new(&steam, &state);
+    fs::create_dir_all(steam.join("config")).unwrap();
+    let config = r#""InstallConfigStore" { "Software" { "Valve" { "Steam" {
+        "CompatToolMapping" { "666" { "name" "custom" "config" "test" "priority" "250" } }
+    } } } }"#;
+    fs::write(&paths.config, config).unwrap();
+    let launch = |tool| super::ensure_steam_compat_mapping(&steam, &root, &state, tool).unwrap();
+    let mobile = "proton-lunet-mobile-arm64";
+    let valve = "proton_11-arm64";
+    launch("lunet-wine");
+    fs::write(state.join("default-compat-seeded"), "1\n").unwrap();
+    assert_eq!(launch(valve), [(0, ApplyOutcome::Written)]);
+    assert!(inherits_managed_default(&paths, 42, valve).unwrap());
+    assert!(!inherits_managed_default(&paths, 666, valve).unwrap());
+    assert_eq!(launch(mobile), [(0, ApplyOutcome::Written)]);
+    for app in [0, 42, 12345678] {
+        assert_eq!(effective_tool(&paths, app).unwrap().as_deref(), Some(mobile));
+    }
+    assert_eq!(effective_tool(&paths, 666).unwrap().as_deref(), Some("custom"));
+    assert_eq!(launch(mobile), [(0, ApplyOutcome::AlreadyApplied)]);
+    restore(&paths, Some(&[0]), 100, &|| false, &FsWriter).unwrap();
+    assert_eq!(fs::read_to_string(&paths.config).unwrap(), config);
+    assert!(launch(mobile).is_empty());
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -922,6 +956,7 @@ fn panvk_bc_auto_is_only_set_for_a_lunet_default() {
             None,
             &[],
             None,
+            |_| false,
         );
         let get = |name| env.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
         assert_eq!(get("PANVK_BC_MODE"), Some(explicit.unwrap_or("lowmem")));
@@ -969,6 +1004,7 @@ fn automatic_wine_affinity_obeys_the_game_profile_and_explicit_overrides() {
             Some(&game),
             &PHONE_CPUS,
             None,
+            |_| false,
         );
         env
     };
@@ -998,8 +1034,10 @@ fn mali_wine_and_fex_defaults_follow_the_selected_cores() {
         None,
         &PHONE_CPUS,
         None,
+        |_| false,
     );
     assert_eq!(get(&mali_env, "MESA_SHADER_CACHE_MAX_SIZE"), Some("2G"));
+    assert_eq!(get(&mali_env, "PANVK_KBASE_DMA_HEAP"), None);
     assert_eq!(get(&mali_env, "TU_DEBUG"), None, "Mali must not receive TU_DEBUG");
     assert_eq!(get(&mali_env, "WINE_CPU_TOPOLOGY"), Some("4:4,5,6,7"));
     assert_eq!(get(&mali_env, "LUNET_WINE_AUTO_TOPOLOGY"), Some("4:4,5,6,7"));
@@ -1014,6 +1052,7 @@ fn mali_wine_and_fex_defaults_follow_the_selected_cores() {
         None,
         &PHONE_CPUS,
         None,
+        |_| false,
     );
     assert_eq!(get(&manual, "LUNET_WINE_AUTO_TOPOLOGY"), None);
     assert_eq!(get(&manual, "LUNET_WINE_CPU_MASK"), None);
@@ -1075,6 +1114,7 @@ fn dxvk_defaults_preserve_custom_keys_and_skip_mobile_flags_on_other_gpus() {
         None,
         &PHONE_CPUS,
         None,
+        |_| false,
     );
     let merged = get(&custom_dxvk, "DXVK_CONFIG").unwrap();
     assert!(merged.contains("dxvk.numCompilerThreads = 3"), "{merged}");
@@ -1099,6 +1139,7 @@ fn dxvk_defaults_preserve_custom_keys_and_skip_mobile_flags_on_other_gpus() {
         None,
         &PHONE_CPUS,
         None,
+        |_| false,
     );
     let other_cfg = get(&other_dxvk, "DXVK_CONFIG").unwrap();
     assert!(other_cfg.contains("dxgi.maxFrameLatency = 3"), "{other_cfg}");
@@ -1122,6 +1163,7 @@ fn turnip_sysmem_and_cache_size_follow_the_gpu_tier_and_overrides() {
             None,
             &PHONE_CPUS,
             None,
+            |_| false,
         );
         assert_eq!(get(&env, "TU_DEBUG"), debug);
         assert_eq!(get(&env, "MESA_SHADER_CACHE_MAX_SIZE"), Some(cache));
@@ -1137,6 +1179,7 @@ fn turnip_sysmem_and_cache_size_follow_the_gpu_tier_and_overrides() {
             None,
             &PHONE_CPUS,
             None,
+            |_| false,
         );
         assert_eq!(get(&custom, "TU_DEBUG"), Some("gmem"));
         assert_eq!(get(&custom, "MESA_SHADER_CACHE_MAX_SIZE"), Some("512M"));
@@ -1162,6 +1205,7 @@ fn per_game_turnip_and_translator_settings_override_defaults() {
         Some(&opt_out),
         &PHONE_CPUS,
         None,
+        |_| false,
     );
     assert_eq!(get(&a7_opt_out, "TU_DEBUG"), None);
     assert_eq!(get(&a7_opt_out, "WINE_CPU_TOPOLOGY"), None, "AllCores skips pinning");
@@ -1181,6 +1225,7 @@ fn homogeneous_cores_do_not_request_fex_hybrid_masking() {
         None,
         &homogeneous,
         None,
+        |_| false,
     );
     assert_eq!(get(&homo_env, "FEX_HIDEHYBRID"), None);
 }
@@ -1198,6 +1243,7 @@ fn mali_memory_defaults_scope_driver_limits_to_the_selected_runtime() {
         None,
         &PHONE_CPUS,
         Some(12_288),
+        |path| path == "/dev/dma_heap/system-uncached",
     );
     let ram_dxvk = get(&ram_env, "DXVK_CONFIG").unwrap();
     assert!(ram_dxvk.contains("dxgi.maxDeviceMemory = 3072"), "{ram_dxvk}");
@@ -1236,7 +1282,7 @@ fn mali_memory_defaults_scope_driver_limits_to_the_selected_runtime() {
     assert_eq!(get(&ram_env, "PANVK_MEM_BUDGET_HEADROOM_MB"), Some("0"));
     assert_eq!(get(&ram_env, "LUNET_VK_DMAHEAP_MIN_MB"), Some("16"));
     assert_eq!(get(&ram_env, "LUNET_VK_DMAHEAP_MAX_MB"), Some("2250"));
-    // SteamOS-only Mali session (no Wine/VKD3D) still gets PANVK_WSI_SW_CACHED=1 for fast CEF readback.
+    // Steam supplies its own Proton. Only the driver defaults apply at session start.
     let mut steam_mali_env = vec![];
     super::tuning::apply(
         &mut steam_mali_env,
@@ -1245,8 +1291,14 @@ fn mali_memory_defaults_scope_driver_limits_to_the_selected_runtime() {
         None,
         &PHONE_CPUS,
         Some(12_288),
+        |path| path == "/dev/dma_heap/system-uncached",
     );
     assert_eq!(get(&steam_mali_env, "PANVK_WSI_SW_CACHED"), Some("1"));
+    assert_eq!(
+        get(&steam_mali_env, "PANVK_KBASE_DMA_HEAP"),
+        Some("/dev/dma_heap/system-uncached")
+    );
+    assert_eq!(get(&steam_mali_env, "VKD3D_CONFIG"), None);
     assert_eq!(get(&steam_mali_env, "PANVK_KBASE_HEAP_CHUNKS"), None);
     // Limit DXGI reporting while leaving the physical Vulkan heap intact.
     assert_eq!(get(&ram_env, "LUNET_VK_MAX_VRAM_MB"), None);
@@ -1256,6 +1308,7 @@ fn mali_memory_defaults_scope_driver_limits_to_the_selected_runtime() {
         ("LUNET_WINE".to_owned(), "/opt/lunet/wine/bin/wine".to_owned()),
         ("LUNET_VK_MAX_VRAM_MB".to_owned(), "1536".to_owned()),
         ("PANVK_KBASE_HEAP_CHUNKS".to_owned(), "2,48".to_owned()),
+        ("PANVK_KBASE_DMA_HEAP".to_owned(), "/dev/dma_heap/system".to_owned()),
     ];
     super::tuning::apply(
         &mut custom_vk_vram_env,
@@ -1264,9 +1317,11 @@ fn mali_memory_defaults_scope_driver_limits_to_the_selected_runtime() {
         None,
         &PHONE_CPUS,
         Some(12_288),
+        |_| panic!("unexpected DMA heap probe"),
     );
     assert_eq!(get(&custom_vk_vram_env, "LUNET_VK_MAX_VRAM_MB"), Some("1536"));
     assert_eq!(get(&custom_vk_vram_env, "PANVK_KBASE_HEAP_CHUNKS"), Some("2,48"));
+    assert_eq!(get(&custom_vk_vram_env, "PANVK_KBASE_DMA_HEAP"), Some("/dev/dma_heap/system"));
 
     let mut adreno_ram_env = vec![("LUNET_WINE".to_owned(), "/opt/lunet/wine/bin/wine".to_owned())];
     super::tuning::apply(
@@ -1276,11 +1331,13 @@ fn mali_memory_defaults_scope_driver_limits_to_the_selected_runtime() {
         None,
         &PHONE_CPUS,
         Some(12_288),
+        |_| panic!("unexpected DMA heap probe"),
     );
     assert_eq!(get(&adreno_ram_env, "LUNET_VK_MAX_VRAM_MB"), None);
     assert_eq!(get(&adreno_ram_env, "VKD3D_CONFIG"), Some("no_upload_hvv"));
     assert_eq!(get(&adreno_ram_env, "VKD3D_WORKER_THREAD_COUNT"), Some("2"));
     assert_eq!(get(&adreno_ram_env, "PANVK_KBASE_EVICTABLE"), None);
+    assert_eq!(get(&adreno_ram_env, "PANVK_KBASE_DMA_HEAP"), None);
     assert_eq!(get(&adreno_ram_env, "PANVK_KBASE_HEAP_CHUNKS"), None);
 }
 
@@ -1332,6 +1389,7 @@ fn native_dxgi_env() -> Vec<(String, String)> {
     ];
     super::tuning::apply(
         &mut env, GpuTier::Mali, &X86Translator::Box64, None, &[], Some(11_444),
+        |_| false,
     );
     env
 }

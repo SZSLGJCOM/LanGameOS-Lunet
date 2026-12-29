@@ -127,7 +127,14 @@ class LinuxSessionService : Service() {
         // Invalidate an outstanding request before any new guest can write to its prefix.
         GameCheckpoint(noBackupFilesDir).invalidateExit()
         steamStartup = if (type == GuestSessionType.STEAM && steamDir != null && !direct) {
-            SteamStartup(steamDir, game?.takeUnless { it.isBlank() }, setupTool)
+            SteamStartup(steamDir, game?.takeUnless { it.isBlank() }, setupTool) { id ->
+                try {
+                    steamDir == File(filesDir, "steam") && ComponentManager.canResumeSteam(this, steamDir, id)
+                } catch (_: IllegalStateException) {
+                    // An unconfirmed selection must leave the current Steam session running.
+                    false
+                }
+            }
         } else null
         try {
             if (type == GuestSessionType.STEAM || type == GuestSessionType.D3D11) {
@@ -225,9 +232,10 @@ class LinuxSessionService : Service() {
         if (state?.firstPresent == true) markSuspendedGame(checkpoint != null)
         if (h != 0L) endedHandle = h
         steamStartup = null
+        // Register teardown before another launch sees an idle runtime.
+        if (h != 0L) PlaySessionNative.stop(h)
         handle = 0L
         publishHandle(this, 0L)
-        if (h != 0L) PlaySessionNative.stop(h)
         if (checkpoint != null && (ticket == null ||
                 !LocalRuntimeStateProvider.checkpointAfterExit(this, checkpoint.binding.key, ticket))) {
             Handler(Looper.getMainLooper()).post {

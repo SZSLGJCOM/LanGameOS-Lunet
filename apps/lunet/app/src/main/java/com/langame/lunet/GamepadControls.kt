@@ -188,8 +188,8 @@ internal class GamepadControls(context: Context, private val actions: GamepadAct
             device.rt.motion(rt)
             device.hat = (if (hatY < -.5f) 1 shl 10 else if (hatY > .5f) 1 shl 11 else 0) or
                 (if (hatX < -.5f) 1 shl 12 else if (hatX > .5f) 1 shl 13 else 0)
+            mergePhysical()
         }
-        mergePhysical()
         return true
     }
 

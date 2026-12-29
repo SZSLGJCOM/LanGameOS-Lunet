@@ -96,8 +96,9 @@ def prepare(args):
             if component_tag and root == args.components / "site":
                 pinned[path.name] = assets[path.name]
     for path in getattr(args, "attachment", []):
-        require(path.name.endswith((".zip", ".tar.zst", ".txt", ".sig")) and path.name not in files,
-                "expected a separate source, notice or checksum attachment")
+        # Attachments go to both sites. Corresponding source belongs on GitHub only.
+        require(path.name.endswith(("-Notices.zip", ".txt", ".sig")) and path.name not in files,
+                "expected a notice or checksum attachment; link to source on GitHub")
         add_file(path)
     require(len(files) <= 1000, "too many release assets")
     for name in pinned:
@@ -186,7 +187,7 @@ def main():
     parser.add_argument("--include", nargs=2, type=Path, metavar=("SPEC", "RELEASE"), action="append", default=[],
                         help="add another signed target to the same release")
     parser.add_argument("--attachment", type=Path, action="append", default=[],
-                        help="additional source archive, notice or signed checksum file")
+                        help="notice bundle (*-Notices.zip), text notice or signed checksum file")
     parser.add_argument("--notes", help="release description as shown on both platforms")
     parser.add_argument("--component-key")
     parser.add_argument("--component-tag", help="verify and reuse an existing component release on both sites")

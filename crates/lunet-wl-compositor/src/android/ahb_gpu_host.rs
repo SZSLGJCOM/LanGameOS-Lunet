@@ -160,7 +160,9 @@ pub(super) unsafe fn clear_ahb(
         None => return Err("ahb-gpu-host: gpu slot empty".into()),
     };
     let fns = AhbFns::load().ok_or("AHB API unavailable")?;
-    let binding = unsafe { gpu.importer.import(fns.retain(ahb), (width, height), AhbUsage::Clear) }?;
+    let binding = unsafe {
+        gpu.importer.import(fns.retain(ahb), (width, height), AhbUsage::TransferDestination)
+    }?;
     let image = binding.image;
     let alloc_cmd = vk::CommandBufferAllocateInfo::default()
         .command_pool(gpu.cmd_pool)

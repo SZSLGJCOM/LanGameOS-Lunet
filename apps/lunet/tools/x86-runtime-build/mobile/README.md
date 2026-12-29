@@ -2,6 +2,19 @@
 
 本配方独立构建 Wine 所用的 FEX 翻译模块、DXVK 和 VKD3D-Proton。上级通用 Wine 和 DXVK 配方仍可单独使用。构建不会安装到设备、写入游戏前缀或清空已有缓存。
 
+## Steam 已安装运行库
+
+新构建的 DXVK 与独立 Wine 配方都应用 [SM3 修正](../patches/dxvk-sm3.patch)。`texkill` 用目的操作数编码读取寄存器。常量分析要计入这次读取，转换器要保留已经解析的分量选择。不能将目的写掩码再解释为源分量选择。可在 Linux 的已打补丁源码上执行 `python3 -B mobile/test-dxvk-sm3.py "$src/dxvk"`，需 Meson、Ninja 和 C++ 编译器。安装 `spirv-val` 时还会验证生成的 SPIR-V。
+
+已安装的 Proton Mobile 11.0-3.1 至 11.0-3.3 以及继续从同一签名目录新装的用户，通过 APK 获取修正。完成下节的 Mobile 构建后，在上级目录运行以下命令。`RUNTIME` 是传给 Android 打包脚本的 `GuestRuntimeLibraryDir`，输出子目录须不存在。
+
+```bash
+LLVM_READOBJ="$WORK/tools/llvm-mingw/bin/llvm-readobj" \
+  python3 -B mobile/export-d3d9.py "$WORK/mobile" "$RUNTIME/mobile-d3d9"
+```
+
+导出器校验构建清单和[应用固定的两个摘要](../../../../../crates/lunet-core/src/steam_proton/mobile-d3d9.json)，并整理许可材料。Steam 使用 ARM64X 和 x32 版本。启动会话前应用核对两份文件，在客体中将它们映射到 Mobile 的 `files/lib/wine/dxvk/{aarch64-windows,i386-windows}/d3d9.dll`。Proton 按原有流程在前缀锁内复制 DLL。应用不会改写工具安装目录、游戏启动项或其他兼容工具。未来工具版本直接使用自身构建的 DLL。核对实物时设置 `LUNET_MOBILE_D3D9` 为导出的目录，运行 `cargo test --locked -p lunet-core --lib mobile_d3d9_maps_real -- --ignored`。
+
 ## 构建
 
 使用 x86_64 Linux 和 Linux 文件系统上的全新工作目录。主机沿用[上级依赖](../README.md)，另需 Python 3.11 及以上、CMake 3.28、支持 C++20 的 G++、GNU binutils 的 readelf 和 zstd。交叉编译器、Meson、Ninja、glslang 及 AArch64 glibc sysroot 均由上级锁定。以下命令从 `apps/lunet/tools/x86-runtime-build` 运行。

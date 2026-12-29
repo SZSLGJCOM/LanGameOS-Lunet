@@ -64,19 +64,25 @@ class ReleaseRecipeTest(unittest.TestCase):
             link.symlink_to("other")
             self.assertNotEqual(release.tree_digest(root), before)
 
-    def test_bad_mirror_bytes_are_discarded(self):
-        responses = iter([b"wrong", b"verified"])
-
+    def test_source_download_uses_only_github_and_discards_invalid_bytes(self):
         def fetch(command, *, stdout):
-            stdout.write(next(responses))
-            return subprocess.CompletedProcess(command, 0)
+            self.assertTrue(command[-1].startswith("https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/"))
+            stdout.write(payload)
+            return subprocess.CompletedProcess(command, status)
 
-        with tempfile.TemporaryDirectory() as temp, \
-                mock.patch.object(release, "TURNIP_SHA", hashlib.sha256(b"verified").hexdigest()), \
-                mock.patch.object(release.subprocess, "run", side_effect=fetch) as run:
-            result = release.download_turnip(Path(temp))
-            self.assertEqual(result.read_bytes(), b"verified")
-            self.assertEqual(run.call_count, 2)
+        cases = [(b"wrong", 0, False), (b"verified", 22, False), (b"verified", 0, True)]
+        for payload, status, accepted in cases:
+            with self.subTest(payload=payload, status=status), tempfile.TemporaryDirectory() as temp, \
+                    mock.patch.object(release, "TURNIP_SHA", hashlib.sha256(b"verified").hexdigest()), \
+                    mock.patch.object(release.subprocess, "run", side_effect=fetch) as run:
+                root = Path(temp)
+                if accepted:
+                    self.assertEqual(release.download_turnip(root).read_bytes(), payload)
+                else:
+                    with self.assertRaisesRegex(ValueError, "GitHub"):
+                        release.download_turnip(root)
+                    self.assertFalse(list(root.iterdir()))
+                run.assert_called_once()
 
     def test_archive_mismatch_fails_before_extraction(self):
         with tempfile.TemporaryDirectory() as temp:

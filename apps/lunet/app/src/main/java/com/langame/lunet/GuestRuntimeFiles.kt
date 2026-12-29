@@ -49,6 +49,9 @@ internal object GuestRuntimeFiles {
         store.install("lunet-steamclient64.dll")
         store.install("lunet-steam-agent.exe")
         store.install("wine-media-arm64ec.tar.zst")
+        val mobile64 = store.install("dxvk-d3d9-arm64x.dll")
+        val mobile32 = store.install("dxvk-d3d9-x32.dll")
+        check(mobile64 == mobile32) { uiText(R.string.session_verify_failed) }
         ensureGuestDxvkSarekBundle(context)
     }
 

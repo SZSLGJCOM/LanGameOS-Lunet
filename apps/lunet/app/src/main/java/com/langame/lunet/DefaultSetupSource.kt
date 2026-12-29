@@ -8,7 +8,7 @@ import java.io.InputStream
 import java.net.URI
 import java.net.URL
 
-internal class SetupPreview(val bundle: String, val summary: JSONObject, val fromUpdate: Boolean = false)
+internal class SetupPreview(val bundle: String, val summary: JSONObject, val managed: Boolean = false)
 
 /**
  * A product can deliver a signed setup bundle or a local descriptor pointing to it.
@@ -148,17 +148,18 @@ internal object DefaultSetupSource {
         val includeExternal = bundled == null && !autoPreviewAvailable(context)
         val product = if (bundled == null) discoverTrustedProductJson(context, includeExternal) else null
         val remote = if (bundled == null && product == null) discoverRemoteCatalogConfig(context, includeExternal) else null
-        // The signed update index supplies two current setup URLs, including on first install.
-        // A build without the index retains its original provisioned catalog flow.
-        if (remote != null && !includeExternal) {
+        // A selected offline folder or a newer signed release takes priority over the APK seed.
+        if (bundled != null || (remote != null && !includeExternal)) {
             UpdateSources.config(context)?.let { config ->
                 val repository = UpdateRepository(context, config, cancelled)
-                val release = repository.checkRelease()
-                if (release.components != null) {
-                    val (bundle, summary) = repository.review(release)
-                    return SetupPreview(bundle, summary, fromUpdate = true)
+                if (bundled == null || !repository.acceptsBundled(UpdateProtocol.sha(bundled.toByteArray()))) {
+                    val release = repository.checkRelease()
+                    if (release.components != null) {
+                        val (bundle, summary) = repository.review(release)
+                        return SetupPreview(bundle, summary, managed = true)
+                    }
+                    check(bundled == null && UpdateSources.folder(context) == null) { uiText(R.string.setup_default_missing) }
                 }
-                check(UpdateSources.folder(context) == null) { uiText(R.string.setup_default_missing) }
             }
         }
         val (bundle, summary) = prepare(
@@ -180,7 +181,7 @@ internal object DefaultSetupSource {
                 proxyHost = summary.optString("proxyHost").takeIf { it.isNotBlank() },
             )
         }
-        return SetupPreview(bundle, summary)
+        return SetupPreview(bundle, summary, managed = bundled != null && summary.optString("proxyHost").isBlank())
     }
 
     /**

@@ -57,6 +57,8 @@ private fun checkToolbarInsets(toolbar: GameChrome) {
     check(toolbar.paddingTop == toolbar.dp(12) + 21 && toolbar.paddingBottom == toolbar.dp(12) + 12)
 }
 
+private fun hudLabel(action: Int) = uiText(R.string.session_hud_hint, uiText(action))
+
 /** Measure the real Android controls at both sides of the streaming toolbar's breakpoint. */
 private fun checkToolbars(test: Instrumentation) = test.onMainChecked("Check shared toolbar states and hit targets") {
     val context = ContextThemeWrapper(test.targetContext, R.style.LunetTheme)
@@ -76,7 +78,7 @@ private fun checkToolbars(test: Instrumentation) = test.onMainChecked("Check sha
     var closed = false
     val shortcuts = LinuxHotkeyBar(context, { _, _ -> error("unexpected key") }) { closed = true }
     shortcuts.place(320, 48)
-    val close = shortcuts.tool("隐藏快捷键栏")
+    val close = shortcuts.tool(uiText(R.string.controls_hide_hotkeys))
     val scroller = shortcuts.getChildAt(0) as HorizontalScrollView
     check(close.right <= shortcuts.width && scroller.right <= close.left && scroller.canScrollHorizontally(1))
     scroller.scrollTo(scroller.getChildAt(0).width, 0)
@@ -89,14 +91,14 @@ private fun checkToolbars(test: Instrumentation) = test.onMainChecked("Check sha
         stream.render("客厅电脑", null, true, "已连接", true, StreamInputMode.TOUCHPAD)
         stream.updateControls(0, true)
         stream.place(width, 112)
-        val input = stream.tool("输入方式")
-        val keyboard = stream.tool("键盘")
+        val input = stream.tool(uiText(R.string.stream_input))
+        val keyboard = stream.tool(uiText(R.string.controls_keyboard))
         val group = input.parent as ViewGroup
         val bounds = Rect(0, 0, group.width, group.height)
         stream.offsetDescendantRectToMyCoords(group, bounds)
         check(input.isSelected && keyboard.isSelected && bounds.left >= 0 && bounds.right == stream.width)
         check(bounds.bottom <= stream.height && bounds.top >= if (width == 384) size else 0)
-        check(keyboard.right <= input.left && input.right <= stream.tool("断开连接").left)
+        check(keyboard.right <= input.left && input.right <= stream.tool(uiText(R.string.stream_disconnect)).left)
         if (width == 720) group.captureInputControls("input-stream")
         stream.render("客厅电脑", null, true, "已连接", false, StreamInputMode.WATCH)
         stream.updateControls(0, false)
@@ -131,7 +133,7 @@ private fun checkToolbars(test: Instrumentation) = test.onMainChecked("Check sha
         pad.place(width, 412)
         comparison.place(width, 432)
         val collapse = headers.map { header ->
-            val button = header.tool("收起工具栏")
+            val button = header.tool(uiText(R.string.session_collapse))
             Rect(0, 0, button.width, button.height).also {
                 header.offsetDescendantRectToMyCoords(button, it)
                 check(it.top >= header.paddingTop && it.bottom <= header.height - header.paddingBottom) { it }
@@ -139,7 +141,7 @@ private fun checkToolbars(test: Instrumentation) = test.onMainChecked("Check sha
         }
         check(collapse.distinct().size == 1 && collapse.first().right == comparison.width - context.dp(16)) { collapse }
         for (header in listOf(linux, stream)) {
-            val gauge = header.tool("隐藏性能条，长按打开性能设置")
+            val gauge = header.tool(hudLabel(R.string.session_hide_hud))
             val rail = gauge.parent.parent as HorizontalScrollView
             check(!rail.canScrollHorizontally(1) && !rail.canScrollHorizontally(-1)) { "Clipped actions at ${width}dp" }
         }
@@ -224,18 +226,20 @@ internal fun verifySessionInputChrome(test: Instrumentation) {
         }
         test.waitForIdleSync()
         capture("input-direct")
-        val gamepad = tap("显示屏幕手柄")
-        val pointer = tap("切换到触控板模式")
+        val gamepad = tap(uiText(R.string.session_show_pad))
+        val pointer = tap(uiText(R.string.session_use_touchpad))
+        val hidePad = uiText(R.string.session_hide_pad)
+        val direct = uiText(R.string.session_use_direct)
         capture("input-touchpad")
         test.onMainChecked("Check state and gameplay drag crossing the toolbar") {
-            check(pad && relative && button("收起屏幕手柄").isSelected)
-            check(bounds(button("收起屏幕手柄")) == gamepad && bounds(button("切换到直接点按")) == pointer)
+            check(pad && relative && button(hidePad).isSelected)
+            check(bounds(button(hidePad)) == gamepad && bounds(button(direct)) == pointer)
             val outside = Rect(gamepad).apply { offset(0, height() * 2) }
             check(!touch(MotionEvent.ACTION_DOWN, outside))
             check(!touch(MotionEvent.ACTION_MOVE, gamepad) && !touch(MotionEvent.ACTION_UP, gamepad))
         }
-        val visibleHud = "隐藏性能条，长按打开性能设置"
-        val hiddenHud = "显示性能条，长按打开性能设置"
+        val visibleHud = hudLabel(R.string.session_hide_hud)
+        val hiddenHud = hudLabel(R.string.session_show_hud)
         test.onMainChecked("Performance shortcut reflects the active mode") { check(button(visibleHud).isSelected) }
         val gauge = tap(visibleHud)
         test.onMainChecked("Long-press while off does not enable the strip") {
@@ -251,7 +255,7 @@ internal fun verifySessionInputChrome(test: Instrumentation) {
         tap(hiddenHud)
         check(performance == HudMode.Pro)
         tap(SessionMenuText.keyboard)
-        val collapse = tap("收起工具栏")
+        val collapse = tap(uiText(R.string.session_collapse))
         test.onMainChecked("No folded tab or invisible touch targets remain") {
             check(keyboard == 1 && pad && relative && !chrome.toolbarVisible)
             check((0 until chrome.childCount).none { chrome.getChildAt(it).isShown })
@@ -260,10 +264,10 @@ internal fun verifySessionInputChrome(test: Instrumentation) {
         }
         test.onMainChecked("Toggle the toolbar back on") { chrome.toggleToolbar() }
         test.waitForIdleSync()
-        tap("收起屏幕手柄")
-        tap("切换到直接点按")
+        tap(hidePad)
+        tap(direct)
         check(!pad && !relative && keyboard == 1)
-        tap("游戏菜单")
+        tap(SessionMenuText.menuTitle)
         test.uiAutomation.waitForIdle(150, 4_000)
         test.saveUiScreenshot(requireNotNull(activity.getExternalFilesDir(null)).resolve("game-menu.png"))
         clickLunetDialog(test, SessionMenuText.menuTitle)
@@ -299,11 +303,11 @@ internal fun verifySessionInputChrome(test: Instrumentation) {
             hud.start(store.settings)
         }
         test.waitForIdleSync()
-        clickLunetView(test, activity, "串流菜单")
-        clickLunetDialog(test, "画面设置")
+        clickLunetView(test, activity, uiText(R.string.stream_menu))
+        clickLunetDialog(test, HomeUiText.pictureSettings)
         check(picture == 1 && exits == 1)
-        clickLunetView(test, activity, "串流菜单")
-        clickLunetDialog(test, "隐藏工具栏")
+        clickLunetView(test, activity, uiText(R.string.stream_menu))
+        clickLunetDialog(test, uiText(R.string.session_hide_toolbar))
         check(!stream.toolbarVisible)
         test.onMainChecked("Back restores the streaming toolbar") {
             stream.toggleToolbar()
@@ -336,8 +340,8 @@ internal fun verifySessionInputChrome(test: Instrumentation) {
             check(arcade.hitsToolbar(pause.exactCenterX(), pause.exactCenterY()))
             check(!arcade.hitsToolbar(pause.exactCenterX(), pause.bottom + pause.height().toFloat()))
         }
-        clickLunetView(test, activity, "街机菜单")
-        clickLunetDialog(test, "暂停菜单")
+        clickLunetView(test, activity, uiText(R.string.arcade_ui_menu))
+        clickLunetDialog(test, uiText(R.string.arcade_ui_pause_menu))
         check(pauses == 1 && exits == 1)
 
         // Start all three clocks together. Holding a finger on the Linux title suspends only its timer.
@@ -349,7 +353,9 @@ internal fun verifySessionInputChrome(test: Instrumentation) {
                 bar.setToolbarVisible(true)
             }
         }
-        test.waitForIdleSync()
+        test.awaitUi("Toolbar window regains focus after closing the arcade menu") {
+            bars.all { it.hasWindowFocus() && !it.isLayoutRequested }
+        }
         val (title, started) = test.onMainChecked("Hold Linux title and start idle timers") {
             val area = Rect(activity.dp(94), chrome.paddingTop, activity.dp(138), chrome.toolbarBottom)
             check(bars.all { it.hasWindowFocus() })

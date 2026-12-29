@@ -92,13 +92,11 @@ python3 -B tools/check-proton-arm64.py
 
 配方按 SHA-256 校验 Valve Proton 11.0-3 对应的 Wine 源码，构建启动器、wineserver、Android PE 载入补丁、Wayland 和 WineBus。WineBus 只为标有 `lunet/inputN` 的虚拟设备启用原生 evdev 读取。归档 `$WORK/out/proton-lunet-arm64.tar.gz` 仅供本地测试，未打包 Steam 客户端、官方 Proton、Steam Linux Runtime、游戏或存档。再分发前仍需单独审阅许可与对应源码。
 
-**从 Lunet 启动。** 在应用内部的 Steam 库安装游戏并登录过一次后，直接点游戏卡片上的「启动」。推荐表 `app/src/main/res/raw/steam_compatibility.json` 包含《罪恶装备 -奋战-》（1384160）、《失落城堡 2》（2445690）和《女王的游戏：盛世天下》的媚娘篇（3478050）、女帝篇（4148240）。自动模式保留用户在 Steam 选定的兼容工具。其他游戏保持原路径，可在「游戏设置 → 启动方式」单独启用或恢复。「组件管理 → Lunet Proton 11 (ARM64)」可提前安装兼容工具。无需填写 Steam 启动参数。直启与 Steam 的本地存档目录可能不同，切换启动方式不会自动迁移存档。
+**Steam Play。** 在应用内部库中，从 Steam 点击「开始游戏」和从 Lunet 发送 `steam://rungameid/<appid>` 都由同一 Steam 客户端解析平台、启动项和兼容工具。自动模式不按游戏编号选择工具，也不自行猜测可执行文件。[Valve 的工具声明](https://github.com/ValveSoftware/Proton/blob/proton_11.0/compatibilitytool.vdf.template)区分 Windows 与 Linux，[ARM64 清单](https://github.com/ValveSoftware/Proton/blob/proton_11.0/toolmanifest_arm64.vdf)声明运行时依赖。原生 Linux 启动项和玩家手选工具由 Steam 处理。
 
-首次启动时，Lunet 检查同一库的官方 `Proton 11.0 (ARM64)`（4628740）和 `Steam Linux Runtime 4.0 - Arm64`（4185400）。用户确认后，由 Steam 客户端处理缺失的下载。通常 Lunet 在这一会话内核对安装状态，两个依赖均可用后再请求启动游戏。取消下载或中途退出时，下次启动重新检测。当前工具只接受 `1795447101 proton-11.0-3-arm64`，版本变更时须重新核对 Wine 源码、ABI 和补丁。
+进入 Steam 前，Lunet 从已验证的组件目录准备适配设备的 Mobile 工具。在会话锁内，Rust 只填补空缺的默认工具，或更新仍与写入记录一致的自动选择。已有的 Steam 默认值、逐游戏设置和后续手动修改优先。「游戏设置 → 启动方式」可单独选择兼容工具，切回自动时只撤销 Lunet 管理的设置。直接启动使用另一套本地存档目录，不会迁移存档。
 
-**补齐 ARM64 运行库。** 单独请求安装 4185400 时，Steam 可能返回 `Invalid platform`。使用 Lunet Proton 的游戏缺少这个依赖时，点「打开 Steam 安装」，Lunet 会临时选择官方 Proton 11.0-3 (ARM64)，由 Steam 一并安装运行库。等下载完成后退出 Steam，再从 Lunet 启动。两个组件都就绪后，Lunet 才会切回原来的工具。期间在 Steam 中手动改过的设置优先。
-
-**冷启动。** Lunet 只在玩家同意后，为当前游戏临时选择 Steam 的 Proton。Steam 启动这个游戏时解析并安装所需组件。首次安装后，如果官方容器在出画前立即退出，Lunet 会检查安装状态和工具归属，关闭准备会话，用原有游戏设置重新启动一次。玩家在 Steam 里改过的工具不会被自动替换。
+**首次准备。** Mobile 需要同一库内匹配的官方 Proton 11.0 (ARM64)（4628740）。缺失时，先让 Steam 用官方工具解析和安装所需的 Steam Linux Runtime 4.0 ARM64（4185400）。若首次启动的官方容器在出画前迅速退出，Lunet 先确认本次游戏继承了自己设置的默认值、安装已完成且桥接库匹配。关闭准备会话后再次核对，再重新打开该游戏一次。玩家单独选择的工具使用与该游戏和库绑定的安装确认流程。
 
 Mobile 在会话内使用 Steam 安装的两个 lsteamclient.dll 和 lsteamclient.so。Rust 核对安装清单、版本及三个文件后，将其映射到对应的 Wine 加载目录。不会向 Mobile 归档添加 Valve 文件，也不会让官方 Proton 的其他库覆盖 Mobile 的图形或媒体栈。
 

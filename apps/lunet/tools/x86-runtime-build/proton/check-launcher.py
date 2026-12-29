@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from verify import MANIFEST, TOOL
 
@@ -15,6 +16,47 @@ def write(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(data)
     path.chmod(mode)
+
+
+class SteamCompiler(unittest.TestCase):
+    def setUp(self):
+        with patch.object(sys, "path", [str(package), *sys.path]):
+            import lunet_bootstrap
+        self.bootstrap = lunet_bootstrap
+        tmp = tempfile.TemporaryDirectory(prefix="lunet compiler ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_only_bind_over_the_builtin_once_and_respect_explicit_choices(self):
+        windows = self.root / "pfx/drive_c/windows"
+        target = windows / "syswow64/d3dcompiler_43.dll"
+        write(target, "MZ".ljust(64, "\0") + "Wine builtin DLL")
+        base = "/cache=/opt/lunet/cache"
+        env = {"LUNET_VFS_BINDS": base}
+        bind = self.bootstrap.bind_steam_compilers
+        with patch.object(self.bootstrap, "_cache_compiler", return_value=True) as extract:
+            bind(self.root, windows, env)
+            bind(self.root, windows, env)
+            self.assertEqual(env["LUNET_VFS_BINDS"], f"{base};/cache/directx/{target.name}={target}")
+            self.assertEqual(extract.call_count, 1)
+            env = {"LUNET_VFS_BINDS": base, "WINEDLLOVERRIDES": "d3dcompiler_43=b"}
+            bind(self.root, windows, env)
+            self.assertEqual(env["LUNET_VFS_BINDS"], base)
+            del env["WINEDLLOVERRIDES"]
+            write(target, "player's DLL")
+            bind(self.root, windows, env)
+            self.assertEqual(env["LUNET_VFS_BINDS"], base)
+            self.assertEqual(target.read_text(), "player's DLL")
+
+    def test_missing_or_altered_redistributable_is_never_decoded(self):
+        cab, dll, cab_hash, dll_hash = self.bootstrap._COMPILERS[-1]
+        source, dest = self.root / cab, self.root / dll
+        with patch.object(self.bootstrap, "_compiler_bytes") as decode:
+            self.assertFalse(self.bootstrap._cache_compiler(source, dest, cab_hash, dll_hash))
+            write(source, "incomplete download")
+            write(dest, "invalid cache")
+            self.assertFalse(self.bootstrap._cache_compiler(source, dest, cab_hash, dll_hash))
+            decode.assert_not_called()
 
 
 class Launcher(unittest.TestCase):
@@ -59,7 +101,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 exec "$TEST_PYTHON" -E -BsS -c 'import json, os; print(json.dumps({k:v for k,v in os.environ.items() if k.startswith("FEX_") or k in ("WINEDLLPATH","SteamGameId")}))'
 """, 0o755)
 
-    def launch(self, app="570", verb="runinprefix", error=None, **options):
+    def launch(self, app="570", verb="runinprefix", error=None, target="sample.exe", **options):
         data = self.steam / "steamapps/compatdata" / app
         data.mkdir(parents=True, exist_ok=True)
         env = dict(PATH=os.defpath, HOME=str(self.root), TEST_PYTHON=sys.executable,
@@ -67,7 +109,7 @@ exec "$TEST_PYTHON" -E -BsS -c 'import json, os; print(json.dumps({k:v for k,v i
                    STEAM_COMPAT_CLIENT_INSTALL_PATH=str(self.steam), STEAM_COMPAT_APP_ID=app,
                    STEAM_COMPAT_DATA_PATH=str(data), LUNET_FEX_CACHE_DIR=str(self.root / "cache"))
         env.update(options)
-        proc = subprocess.run(["/bin/sh", str(self.tool / "lunet-proton"), verb, "sample.exe"],
+        proc = subprocess.run(["/bin/sh", str(self.tool / "lunet-proton"), verb, target],
                               env=env, cwd=self.tool, text=True, capture_output=True, timeout=10)
         if error:
             self.assertNotEqual(proc.returncode, 0)
@@ -75,6 +117,20 @@ exec "$TEST_PYTHON" -E -BsS -c 'import json, os; print(json.dumps({k:v for k,v i
             return
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
+
+    def test_only_steam_driver_queries_hold_the_probe_lock(self):
+        write(self.tool / "files/python/bin/python3.12", """#!/bin/sh
+if flock -n "$TEST_STEAM/steamapps/compatdata/0" true; then
+    echo '{"busy":false}'
+else
+    echo '{"busy":true}'
+fi
+""", 0o755)
+        query = "/opt/steam/bin/d3ddriverquery64.exe"
+        self.assertTrue(self.launch(app="0", verb="run", target=query)["busy"])
+        self.assertFalse(self.launch(app="0", verb="run")["busy"])
+        self.assertFalse(self.launch(verb="run", target=query)["busy"])
+        self.assertFalse(self.launch(verb="run", LUNET_STEAM_SHADER_BASE="0")["busy"])
 
     def test_game_without_steam_does_not_require_the_bridge(self):
         env = self.launch(verb="run", SteamGameId="0")

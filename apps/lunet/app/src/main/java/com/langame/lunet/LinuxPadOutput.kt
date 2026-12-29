@@ -47,6 +47,8 @@ internal class LinuxPadOutput(
     private var physicalMouse = false
     private val mappings = InputHolds(sendMapping)
     private val triggers = floatArrayOf(0f, 0f)
+    private val triggerTargets = intArrayOf(LT, RT)
+    private val triggerButtons = IntArray(2)
     private var mappedLt = false
     private var digitalLt = false
     private var digitalRt = false
@@ -101,6 +103,7 @@ internal class LinuxPadOutput(
         val target = if (down) code else device.keys.remove(original) ?: return false
         if (nativeTrigger(original, target)) {
             val trigger = if (original == LT) device.lt else device.rt
+            if (down) triggerTargets[original - LT] = target
             trigger.key(down, hasTriggerAxis)
             mergeTriggers()
         } else if (down) {
@@ -113,7 +116,7 @@ internal class LinuxPadOutput(
     }
 
     private fun nativeTrigger(original: Int, code: Int): Boolean =
-        original == code && (code == LT || code == RT) && !(physicalMouse && profile.bindings[code]?.mouse != null)
+        original in LT..RT && code in LT..RT && !(physicalMouse && profile.bindings[code]?.mouse != null)
 
     private fun physicalButton(original: Int, code: Int, down: Boolean): Boolean {
         val binding = if (physicalMouse) profile.bindings[code] else null
@@ -172,6 +175,8 @@ internal class LinuxPadOutput(
         device.axes[1] = ly
         device.axes[2] = rx
         device.axes[3] = ry
+        triggerTargets[0] = remap[LT] ?: LT
+        triggerTargets[1] = remap[RT] ?: RT
         device.lt.motion(lt)
         device.rt.motion(rt)
         device.hat = (if (hatY < -.5f) 1 else if (hatY > .5f) 2 else 0) or
@@ -199,7 +204,28 @@ internal class LinuxPadOutput(
             lt = maxOf(lt, device.lt.value)
             rt = maxOf(rt, device.rt.value)
         }
-        physicalTriggers(lt, rt)
+        // Merge devices before mapping. A trigger swap keeps analog travel, while a
+        // button destination shares its hold with any duplicate Android key event.
+        var left = 0f
+        var right = 0f
+        for (i in triggerTargets.indices) {
+            val pressure = if (i == 0) lt else rt
+            val target = triggerTargets[i]
+            val held = triggerButtons[i]
+            val owner = TRIGGER_OWNER - i
+            if (held != 0 && (held != target || pressure <= .20f)) {
+                pad.set(held, owner, false)
+                triggerButtons[i] = 0
+            }
+            when (target) {
+                LT -> left = maxOf(left, pressure)
+                RT -> right = maxOf(right, pressure)
+                else -> if (pressure > .25f && triggerButtons[i] == 0 && pad.set(target, owner, true)) {
+                    triggerButtons[i] = target
+                }
+            }
+        }
+        physicalTriggers(left, right)
     }
 
     private fun publish(i: Int) {
@@ -250,6 +276,9 @@ internal class LinuxPadOutput(
         mappings.release()
         physicalTriggers(0f, 0f)
         pad.release()
+        triggerButtons.fill(0)
+        triggerTargets[0] = LT
+        triggerTargets[1] = RT
         wasd = 0
         hat = 0
         hatTargets.fill(0)
@@ -269,6 +298,7 @@ internal class LinuxPadOutput(
         const val TOUCH = -1
         const val WASD_OWNER = -2
         const val HAT_OWNER = -3
+        const val TRIGGER_OWNER = HAT_OWNER - 4
         val WASD = intArrayOf(KeyEvent.KEYCODE_W, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_D)
     }
 }

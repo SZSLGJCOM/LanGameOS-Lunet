@@ -34,9 +34,21 @@ const PREVIOUS_DRIVER: Entry = (
     true,
     "3baa8eb59abe51969d0b395c1c88a306a3d59f962e825e5580fee1649a7b998e",
 );
+const LAUNCHER: Entry = (
+    "lunet-proton", 6665, true,
+    "f6b34a7aa214f1497730da2902bf86feb5c415b6ead6ddf0549412cd3356178d",
+);
+const LOCAL_LAUNCHER: Entry = (
+    "lunet-proton", 6963, true,
+    "5937f23d57aeb73dd8027fca5d294004621e28e54443f1ad27dcb249ff16d303",
+);
+const PREVIOUS_LAUNCHER: Entry = (
+    "lunet-proton", 5863, true,
+    "c527751a798ef253495959ca37b33cf98da2e8876a194d996049a95c85db4e97",
+);
 
 #[rustfmt::skip]
-const fn files(previous: bool) -> [Entry; 11] {
+const fn files(driver: Entry, launcher: Entry) -> [Entry; 11] {
     [
         ("compatibilitytool.vdf", 215, false, "7775449f2fb2bc2c157a738382fb0a7301c55805e6e61987e2da8191e34dafd2"),
         ("files/bin-arm64/wine", 10744, true, "d5e9b9ced151e16caac650eb278a7047bcb3411354ff0828be18852d53618c1b"),
@@ -44,12 +56,8 @@ const fn files(previous: bool) -> [Entry; 11] {
         ("files/lib/wine/aarch64-unix/ntdll.so", 648288, true, "0ab6708c6c5abfa3a0e0f10e877c2277916f8f2a9646b7da05016367b690ad8a"),
         ("files/lib/wine/aarch64-unix/wine", 10000, true, "ddbfba713d8b270c7f3b24787165156d737314a53133dd80229950c3f7c70435"),
         ("files/lib/wine/aarch64-unix/winebus.so", 100240, true, "8b12dc392598f507f519d0d22feda102194299db80570f7ee1dece6b02ae3117"),
-        if previous { PREVIOUS_DRIVER } else { DRIVER },
-        if previous {
-            ("lunet-proton", 5863, true, "c527751a798ef253495959ca37b33cf98da2e8876a194d996049a95c85db4e97")
-        } else {
-            ("lunet-proton", 6963, true, "5937f23d57aeb73dd8027fca5d294004621e28e54443f1ad27dcb249ff16d303")
-        },
+        driver,
+        launcher,
         ("proton-prefix.py", 1381, false, "b9e20cfc83ec31f754957b5068a574396b62f90ffb9b263a12b7f91260e739b4"),
         ("toolmanifest.vdf", 108, false, "03e4600e79d6c015dca679be9cd784d4f79edd07df3c96b3668f428ac68c8d38"),
         ("wayland/aarch64-windows/winewayland.drv", 655360, true, "d0bbcaa8c1a061b0eab2d24023d303a0420e29a6f45aad52dbc767ede37ae00b"),
@@ -147,17 +155,18 @@ fn installed(steam: &Path, files: &[Entry]) -> io::Result<bool> {
 }
 
 pub(super) fn tool_status(steam: &Path) -> Result<bool, String> {
-    installed(steam, &files(false))
-        .or_else(|_| installed(steam, &files(true)))
+    installed(steam, &files(DRIVER, LAUNCHER))
+        .or_else(|_| installed(steam, &files(DRIVER, LOCAL_LAUNCHER)))
+        .or_else(|_| installed(steam, &files(PREVIOUS_DRIVER, PREVIOUS_LAUNCHER)))
         .map_err(|_| "Steam 中的 Lunet Proton 工具目录冲突或校验失败，已保留原文件".into())
 }
 
 pub(super) fn previous_tool(steam: &Path) -> bool {
-    matches!(installed(steam, &files(true)), Ok(true))
+    matches!(installed(steam, &files(PREVIOUS_DRIVER, PREVIOUS_LAUNCHER)), Ok(true))
 }
 
 pub(super) fn tool_overlay(tree: &Path) -> Option<[(String, String); 2]> {
-    verify(tree, &files(false), None).ok()?;
+    verify(tree, &files(DRIVER, LOCAL_LAUNCHER), None).ok()?;
     let root = tree.to_str()?;
     Some([WAYLAND, "lunet-proton"].map(|name| {
         (format!("{root}/{name}"), format!("{TOOLS}/{TOOL}/{name}"))
@@ -216,7 +225,13 @@ pub(super) fn publish_verified(
 }
 
 pub(super) fn install(steam: &Path, source: &Path) -> Result<(), String> {
-    install_files(steam, source, &files(false)).map_err(|e| match e.kind() {
+    // The pinned local archive predates the launcher in the source recipe.
+    let launcher = if source.file_name().is_some_and(|name| name == super::LOCAL_SHA) {
+        LOCAL_LAUNCHER
+    } else {
+        LAUNCHER
+    };
+    install_files(steam, source, &files(DRIVER, launcher)).map_err(|e| match e.kind() {
         io::ErrorKind::InvalidData | io::ErrorKind::NotFound => {
             "Lunet Proton 文件缺失、校验失败或目录冲突，已保留现有工具".into()
         }

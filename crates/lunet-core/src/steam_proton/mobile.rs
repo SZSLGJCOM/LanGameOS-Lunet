@@ -126,7 +126,7 @@ fn verify_tool<'a>(
     root: &Path,
     accepted: impl IntoIterator<Item = &'a Receipt>,
     full: bool,
-) -> Result<(), String> {
+) -> Result<&'a str, String> {
     let raw = read_manifest(root)?;
     let digest = Sha256Digest(Sha256::digest(raw.as_bytes()).into()).to_string();
     let receipt = accepted.into_iter().find(|r| r.manifest_sha256 == digest).ok_or(CONFLICT)?;
@@ -135,10 +135,14 @@ fn verify_tool<'a>(
         verify_layout(root, &entries).map_err(|_| CONFLICT)?;
         payload::verify(root, &entries, None).map_err(|_| CONFLICT)?;
     }
-    Ok(())
+    Ok(&receipt.version)
 }
 
 pub(super) fn status(steam: &Path, full: bool) -> Result<bool, String> {
+    Ok(installed_version(steam, full)?.is_some())
+}
+
+pub(super) fn installed_version(steam: &Path, full: bool) -> Result<Option<String>, String> {
     if !steam.is_absolute() || !payload::directory(steam).map_err(|_| CONFLICT)? {
         return Err(CONFLICT.into());
     }
@@ -147,14 +151,41 @@ pub(super) fn status(steam: &Path, full: bool) -> Result<bool, String> {
     if !payload::directory(&tools).map_err(|_| CONFLICT)?
         || !payload::directory(&dest).map_err(|_| CONFLICT)?
     {
-        return Ok(false);
+        return Ok(None);
     }
     // An APK update must not invalidate an existing, intact Steam installation.
     // Only an installed tree can match an older receipt. New archives use current.
     let pins = pins()?;
     let accepted = std::iter::once(&pins.current).chain(&pins.installed_only);
-    verify_tool(&dest, accepted, full)?;
-    Ok(true)
+    Ok(Some(verify_tool(&dest, accepted, full)?.to_owned()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct D3d9File<'a> {
+    file: &'a str,
+    arch: &'a str,
+    size: u64,
+    sha256: &'a str,
+}
+
+/// The signed Mobile tree stays immutable. Proton already copies both DLLs
+/// from these paths under its prefix lock, including on subsequent launches.
+pub(super) fn d3d9_binds(files: &Path, version: &str) -> io::Result<Vec<(String, String)>> {
+    if !matches!(version, "11.0-3.1" | "11.0-3.2" | "11.0-3.3") {
+        return Ok(Vec::new());
+    }
+    let pins: [D3d9File<'_>; 2] = serde_json::from_str(include_str!("mobile-d3d9.json"))?;
+    let guest = files.join("guest");
+    if !guest.join(pins[0].file).try_exists()? && !guest.join(pins[1].file).try_exists()? {
+        return Ok(Vec::new()); // Standalone builds without a Mobile payload.
+    }
+    let entries = pins.each_ref().map(|pin| (pin.file, pin.size, false, pin.sha256));
+    payload::verify(&guest, &entries, None)?;
+    Ok(pins.map(|pin| (
+        guest.join(pin.file).to_string_lossy().into_owned(),
+        format!("compatibilitytools.d/{TOOL}/files/lib/wine/dxvk/{}/d3d9.dll", pin.arch),
+    )).into())
 }
 
 pub(super) fn install(steam: &Path, archive: &Path) -> Result<(), String> {
@@ -167,7 +198,7 @@ pub(super) fn install(steam: &Path, archive: &Path) -> Result<(), String> {
             _ => io::Error::new(io::ErrorKind::InvalidData, e),
         })?;
         fs::remove_file(stage.join(extract::STAMP_NAME))?;
-        verify_tool(stage, [&receipt], true).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        verify_tool(stage, [&receipt], true).map(|_| ()).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }).map_err(|e| match e.kind() {
         io::ErrorKind::StorageFull => "存储空间不足，无法安装 Lunet Proton Mobile".into(),
         _ => CONFLICT.into(),

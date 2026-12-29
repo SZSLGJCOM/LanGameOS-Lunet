@@ -210,9 +210,13 @@ class Publisher(Offline):
         with self.assertRaisesRegex(ValueError, "each target"):
             publish.prepare(args)
         args.include = []
-        args.attachment = [self.key]
-        with self.assertRaisesRegex(ValueError, "attachment"):
-            publish.prepare(args)
+        for path in (self.key, self.root / "Sources.zip", self.root / "runtime-source.tar.zst"):
+            with self.subTest(name=path.name):
+                if path != self.key:
+                    path.write_bytes(b"source archive")
+                args.attachment = [path]
+                with self.assertRaisesRegex(ValueError, "attachment"):
+                    publish.prepare(args)
 
     def test_stable_reads_both_releases_before_promoting_and_committing_pointers(self):
         plan, files = publish.prepare(self.build())

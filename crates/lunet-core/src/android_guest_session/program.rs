@@ -13,7 +13,6 @@ pub(super) fn build_spec(
     config: &SessionConfig,
     dirs: &SessionDirs,
     shared: &Shared,
-    files_dir: Option<&str>,
     input: InputDevices,
     translator: &X86Translator,
     mixer_bound: bool,
@@ -81,7 +80,7 @@ pub(super) fn build_spec(
             program
         }
         GuestKind::Steam { host_steam_dir } => {
-            return steam_spec(dirs, host_steam_dir, files_dir, env, input, &config.steam_args);
+            return steam_spec(dirs, host_steam_dir, env, input);
         }
         GuestKind::X11Echo { .. } => {
             env.extend([
@@ -209,15 +208,13 @@ fn library_bind(dirs: &SessionDirs, host: &str, guest: String) -> Result<Bind, W
 fn steam_spec(
     dirs: &SessionDirs,
     host_steam_dir: &str,
-    files_dir: Option<&str>,
     audio_env: Vec<(String, String)>,
     input: InputDevices,
-    request: &[String],
 ) -> Result<ProotSpec, WorkerFailure> {
     let runtime = Path::new(&dirs.runtime_dir);
     let cef_gpu = std::env::var(steam_session::CEF_GPU_ENV).ok();
     let steam_plan =
-        SteamSessionProfile::prepare(Path::new(&dirs.rootfs), runtime, cef_gpu.as_deref(), request)
+        SteamSessionProfile::prepare(Path::new(&dirs.rootfs), runtime, cef_gpu.as_deref())
             .map_err(|error| invalid(format!("Steam session plan: {error}")))?;
     crate::android_diagnostics::record_application(serde_json::json!({
         "event": "steam_session_plan",
@@ -232,17 +229,6 @@ fn steam_spec(
         host_steam_dir,
         steam_session::STEAM_ROOT.to_owned(),
     )?);
-    if let Some(files) = files_dir {
-        let files = Path::new(files);
-        let steam = Path::new(host_steam_dir);
-        let mobile = crate::steam_proton::mobile_bridge(files, steam);
-        let overlay = crate::steam_proton::tool_overlay(files, steam);
-        let overrides = mobile.into_iter().flatten().chain(overlay.into_iter().flatten());
-        spec.binds.extend(overrides.map(|(host, relative)| Bind {
-            host,
-            guest: format!("{}/{relative}", steam_session::STEAM_ROOT),
-        }));
-    }
     spec.extra_env.push((
         crate::guest_gl::GUEST_GL_ENV.into(),
         crate::guest_gl::guest_gl_mode(
@@ -302,9 +288,36 @@ pub(super) fn configure_steam(
     // The component plan already carries the chosen child runtime, matching preset and game
     // variables. Do not reapply unfiltered variables or wrap the native Steam client here.
     if let GuestKind::Steam { host_steam_dir } = &config.kind {
-        // Offer Lunet Wine as a default only if Steam has no existing selection.
         let host_steam = Path::new(host_steam_dir);
-        if guest_components::install_steam_compat(&spec.extra_env, host_steam).map_err(invalid)? {
+        let files = files_dir.map(Path::new);
+        let play = files.and_then(|files| crate::steam_proton::steam_play(files, host_steam));
+        if play.is_some() {
+            crate::steam_proton::prepare_config(host_steam).map_err(invalid)?;
+        }
+        let overlay = files.and_then(|files| crate::steam_proton::tool_overlay(files, host_steam));
+        let wine = guest_components::install_steam_compat(&spec.extra_env, host_steam).map_err(invalid)?;
+        let default = play.as_ref().map(|plan| plan.default_tool)
+            .or(wine.then_some(lunet_pc_runtime::steam_library::compat_mapping::LUNET_TOOL));
+        let mobile = match play.zip(files) {
+            Some((plan, files)) => plan.mobile_binds(files)
+                .map_err(|e| invalid(format!("无法校验 Steam 图形运行库：{e}")))?,
+            None => None,
+        };
+        let scripts = mobile
+            .as_ref()
+            .map(|_| crate::steam_proton::mobile_scripts(Path::new(&dirs.runtime_dir)))
+            .transpose()
+            .map_err(|e| invalid(format!("无法准备 Steam 运行环境：{e}")))?;
+        let overrides = mobile
+            .into_iter()
+            .flatten()
+            .chain(scripts.into_iter().flatten())
+            .chain(overlay.into_iter().flatten());
+        spec.binds.extend(overrides.map(|(host, relative)| Bind {
+            host,
+            guest: format!("{}/{relative}", steam_session::STEAM_ROOT),
+        }));
+        if let Some(tool) = default {
             let compat_state = Path::new(&dirs.runtime_dir)
                 .parent()
                 .unwrap_or_else(|| Path::new(&dirs.runtime_dir))
@@ -313,6 +326,7 @@ pub(super) fn configure_steam(
                 host_steam,
                 Path::new(&dirs.rootfs),
                 &compat_state,
+                tool,
             ) {
                 Ok(outcomes) => {
                     if !outcomes.is_empty() {
@@ -321,7 +335,7 @@ pub(super) fn configure_steam(
                             .map(|(app, out)| format!("{app}:{out:?}"))
                             .collect();
                         lunet_wl_compositor::android::log::info(&format!(
-                            "steam-compat-mapping applied [{}]",
+                            "steam-compat-mapping candidate={tool} applied [{}]",
                             summary.join(",")
                         ));
                         crate::android_diagnostics::record_application(serde_json::json!({

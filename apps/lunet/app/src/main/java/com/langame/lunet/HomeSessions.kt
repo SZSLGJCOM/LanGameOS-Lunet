@@ -103,7 +103,9 @@ internal class HomeSessions(
                 )) {
                     val ready = type in readyTypes
                     sheet.action(label, enabled = ready, description = if (ready) "" else uiText(R.string.session_install_first)) {
-                        launch(type, recordLaunch = false)
+                        if (type == GuestSessionType.STEAM) {
+                            SteamProton.prepareClient(activity) { launch(type, recordLaunch = false) }
+                        } else launch(type, recordLaunch = false)
                     }
                 }
                 importImage()

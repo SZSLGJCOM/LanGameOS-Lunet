@@ -358,6 +358,7 @@ internal object ComponentSetupFlow {
         if (active === job) active = null
         job.view?.dialog?.dismiss()
         job.view = null
+        if (job.cancelled) return
         val activity = job.activity?.get()?.takeUnless { it.isFinishing || it.isDestroyed } ?: return
         result.fold(
             onSuccess = { job.onReady?.invoke() ?: ready(activity, job.target.type) },
@@ -388,11 +389,14 @@ internal object ComponentSetupFlow {
     }
 
     private fun launch(activity: Activity, type: GuestSessionType) {
-        try {
-            activity.startActivity(Intent(activity, LinuxSessionActivity::class.java).putExtra(LinuxSessionActivity.EXTRA_TYPE, type.code))
-        } catch (failure: Exception) {
-            showLaunchFailure(activity, failure)
+        fun open() {
+            try {
+                activity.startActivity(Intent(activity, LinuxSessionActivity::class.java).putExtra(LinuxSessionActivity.EXTRA_TYPE, type.code))
+            } catch (failure: Exception) {
+                showLaunchFailure(activity, failure)
+            }
         }
+        if (type == GuestSessionType.STEAM) SteamProton.prepareClient(activity, start = ::open) else open()
     }
 
     private fun showNoCatalog(

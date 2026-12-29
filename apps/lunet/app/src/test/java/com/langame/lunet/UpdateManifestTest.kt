@@ -7,15 +7,24 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 class UpdateManifestTest {
-    @Test fun regionalChoiceOnlyAppliesUntilThereIsAPreference() {
+    @Test fun completedPackagesOutrankFastFeedsUntilTheNetworkChanges() {
         val global = "https://github.com/org/project/releases/download/tag/driver"
         val local = "https://gitcode.com/org/project/releases/download/tag/driver"
         val urls = listOf(global, local)
-        assertEquals(urls.reversed(), UpdateSources.prioritize(urls, -1, "CN"))
-        assertEquals(urls, UpdateSources.prioritize(urls, -1, "US"))
-        assertEquals(urls, UpdateSources.prioritize(urls, 0, "CN"))
-        assertEquals(urls.reversed(), UpdateSources.prioritize(urls, 1, "US"))
-        assertEquals(listOf(global), UpdateSources.prioritize(listOf(global), -1, "CN"))
+        val routes = DownloadRoutes()
+        assertEquals(urls.reversed(), routes.order(urls, 1L, "CN"))
+        assertEquals(urls, routes.order(urls, 1L, "US"))
+        assertEquals(urls, routes.order(urls.reversed(), 1L, "US"))
+        routes.remember(1L, global, downloaded = false)
+        assertEquals(urls, routes.order(urls.reversed(), 1L, "CN"))
+        routes.remember(1L, local, downloaded = true)
+        routes.remember(1L, global, downloaded = false)
+        assertEquals(urls.reversed(), routes.order(urls, 1L, "US"))
+        assertEquals(listOf(global), routes.order(listOf(global), 1L, "CN"))
+        assertEquals(urls, routes.order(urls, 2L, "US"))
+        assertEquals(urls, routes.order(urls, null, "US"))
+        routes.remember(2L, global, downloaded = false)
+        assertEquals(urls, routes.order(urls, 2L, "CN"))
     }
 
     @Test fun feedAliasesShareDownloadRoutesButNeverGrantTrustOrCountAsAnotherMirror() {
@@ -29,8 +38,13 @@ class UpdateManifestTest {
         assertFalse(UpdateProtocol.validMirrors(listOf(localFeed, local), hosts))
         assertFalse(UpdateProtocol.validMirrors(listOf(global, localFeed), hosts - "api.gitcode.com"))
         val feeds = listOf(globalFeed, localFeed)
-        assertEquals(feeds.reversed(), UpdateSources.prioritize(feeds, -1, "CN"))
-        assertEquals(feeds, UpdateSources.prioritize(feeds, 0, "CN"))
+        val routes = DownloadRoutes()
+        assertEquals(feeds.reversed(), routes.order(feeds, 1L, "CN"))
+        routes.remember(1L, globalFeed, downloaded = false)
+        assertEquals(feeds, routes.order(feeds, 1L, "CN"))
+        assertEquals(listOf(global, local), routes.order(listOf(local, global), 1L, "CN"))
+        routes.remember(1L, local, downloaded = true)
+        assertEquals(feeds.reversed(), routes.order(feeds, 1L, "US"))
     }
 
     @Test fun changingOnlyAReleaseTagPreservesBothOrigins() {

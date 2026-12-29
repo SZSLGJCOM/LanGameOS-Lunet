@@ -52,7 +52,7 @@ use smithay::backend::allocator::dmabuf::{Dmabuf, WeakDmabuf};
 use lunet_pc_runtime::host_ahb_export::{
     DmaBufIdentity, ExportedHandleShape, HostAhbPool, HostExportPoolSticky, HostPoolError,
     MAX_POOL_BUFFERS, MIN_POOL_BUFFERS, PrewarmPlan, allocate_scanout, clamp_pool_count,
-    prewarm_plan, reclaim_unsent_acquire, usage_guest_render_scanout,
+    prewarm_plan, reclaim_unsent_acquire, scanout_storage_height, usage_guest_render_scanout,
 };
 use lunet_pc_runtime::host_export_image::HostExportImage;
 use lunet_pc_runtime::host_export_swapchain::Caps;
@@ -122,11 +122,11 @@ struct GrallocShapeKey {
 /// Used when the session has not published an output size and the pool is still empty.
 const FOURCC_PROBE_EXTENT: u32 = 256;
 
-fn live_image(state: &PoolState, width: u32, height: u32) -> Option<&HostExportImage> {
-    state.live.iter()
-        .filter_map(|live| state.logical.lookup_by_buffer_id(live.buffer_id))
-        .map(|slot| &slot.image)
-        .find(|image| image.width == width && image.height == height)
+fn live_image(state: &PoolState, width: u32, height: u32) -> Option<(&HostExportImage, &LiveSlot)> {
+    state.live.iter().find_map(|live| {
+        let image = &state.logical.lookup_by_buffer_id(live.buffer_id)?.image;
+        (image.width == width && image.height == height).then_some((image, live))
+    })
 }
 
 /// Advertise the measured host-export layout at the guest output size, if known.
@@ -141,7 +141,7 @@ pub unsafe fn allocatable_caps() -> Result<Caps, HostPoolError> {
         .or_else(|| state.live.first().and_then(|live| state.logical.lookup_by_buffer_id(live.buffer_id))
             .map(|slot| (slot.image.width, slot.image.height)))
         .unwrap_or((FOURCC_PROBE_EXTENT, FOURCC_PROBE_EXTENT));
-    let image = if let Some(image) = live_image(state, extent.0, extent.1) {
+    let image = if let Some((image, _)) = live_image(state, extent.0, extent.1) {
         image
     } else {
         if state.caps_probe.as_ref().map(|p| (p.image.width, p.image.height)) != Some(extent) {
@@ -294,7 +294,7 @@ unsafe fn select_for_extent(
     width: u32,
     height: u32,
 ) -> Result<ScanoutAllocation, HostPoolError> {
-    let selected = allocate_scanout(
+    let mut selected = allocate_scanout(
         |format| {
             unsafe { allocate_measured(state, width, height, format, false) }.inspect_err(|error| {
                 present_log::warn(&format!(
@@ -304,8 +304,24 @@ unsafe fn select_for_extent(
         },
         |slot| &slot.image,
     )?;
+    let storage_height = scanout_storage_height(&selected.image)?;
+    if storage_height != height {
+        let format = selected.image.ahb_format;
+        let fourcc = selected.image.drm_fourcc;
+        drop(selected);
+        selected = unsafe { allocate_measured(state, width, storage_height, format, false) }?;
+        if selected.image.drm_fourcc != fourcc
+            || selected.image.modifier != lunet_pc_runtime::present_transfer::DRM_FORMAT_MOD_LINEAR
+        {
+            return Err(HostPoolError::UnknownFormat);
+        }
+        // Recheck the *new* pitch and capacity. Keep Gralloc's physical layout in
+        // the cache. Only the exported view and SurfaceControl crop are shorter.
+        scanout_storage_height(&selected.image)?;
+        selected.image.height = height;
+    }
     present_log::info(&format!(
-        "lunet-present: host-export scanout selection {width}x{height} ahb_format={} fourcc=0x{:08x} modifier=0x{:016x}",
+        "lunet-present: host-export scanout selection {width}x{height} storage_height={storage_height} ahb_format={} fourcc=0x{:08x} modifier=0x{:016x}",
         selected.image.ahb_format, selected.image.drm_fourcc, selected.image.modifier
     ));
     Ok(selected)
@@ -318,12 +334,21 @@ unsafe fn allocate_export_in(
 ) -> Result<(), HostPoolError> {
     // Pin the actual Android format as well as the dma-buf layout for all live slots at
     // this extent. Re-evaluate at a new size: a small capability probe can allocate differently.
-    let slot = if let Some(first) = live_image(state, width, height) {
-        let (format, fourcc, modifier) = (first.ahb_format, first.drm_fourcc, first.modifier);
-        let next = unsafe { allocate_measured(state, width, height, format, true) }?;
-        if next.image.drm_fourcc != fourcc || next.image.modifier != modifier {
+    let slot = if let Some((first, live)) = live_image(state, width, height) {
+        // The guest WSI uses a single image create info for the entire pool.
+        let layout = |i: &HostExportImage| {
+            (i.drm_fourcc, i.modifier, i.planes[0], i.alloc_size, i.header_align, i.body_offset)
+        };
+        let (format, expected) = (first.ahb_format, layout(first));
+        let storage = unsafe { state.fns.description(live.ahb.as_ptr()) };
+        let mut next = unsafe { allocate_measured(state, width, storage.height, format, true) }?;
+        if layout(&next.image) != expected {
             return Err(HostPoolError::UnknownFormat);
         }
+        if scanout_storage_height(&next.image)? != storage.height {
+            return Err(HostPoolError::BadSize);
+        }
+        next.image.height = height;
         next
     } else {
         match state.caps_probe.take() {
@@ -752,7 +777,7 @@ pub(crate) unsafe fn present_by_buffer_id(
     let ahb_guard = unsafe { ahb_fns.retain(live.ahb.as_ptr()) };
     let acquire = live.take_acquire();
     let _ = state.logical.note_commit(buffer_id);
-    let pressure = adaptive_scanout::pool_pressure(&state.logical, state.live.iter().map(|s| s.buffer_id));
+    let pressure = state.logical.free_slots() == 0;
     drop(g);
     let panel = crate::framegen_policy::display_max_hz();
     let hz = crate::host_export_server::fps_limit().unwrap_or(panel).min(panel);
@@ -903,6 +928,32 @@ fn exported_planes_survive_pool_resize() {
     shutdown();
     assert!(resized.iter().all(|&id| export_buffer(id).is_none()));
     assert_eq!(identity_of_fd(plane.as_raw_fd()), Some(identity));
+}
+
+/// Exercise the real allocator, including reuse of a padded allocation for
+/// a different visible height. No Surface or game process is needed.
+#[cfg(test)]
+#[test]
+#[ignore = "requires Android hardware buffer allocation and Gralloc plane metadata"]
+fn exported_linear_pool_covers_last_gpu_tile() {
+    use lunet_pc_runtime::present_transfer::DRM_FORMAT_MOD_LINEAR;
+
+    let exe = std::env::current_exe().unwrap();
+    super::gralloc_helper::set_native_library_dir(exe.parent().unwrap().to_owned());
+    for (height, rows) in [(698, 700), (700, 700), (697, 700), (699, 700), (720, 720)] {
+        let ids = unsafe { ensure_window_pool_with_count(1280, height, 5) }.unwrap();
+        assert_eq!(ids.len(), 5);
+        for id in ids {
+            let (image, _fd) = export_buffer(id).unwrap();
+            assert_eq!((image.width, image.height), (1280, height));
+            if image.modifier == DRM_FORMAT_MOD_LINEAR {
+                let required = image.planes[0].stride * rows;
+                println!("id={id} 1280x{height} required={required} actual={}", image.alloc_size);
+                assert!(image.alloc_size >= required);
+            }
+        }
+    }
+    shutdown();
 }
 
 /// Exercise the production C bridge and Rust listener with a detached Surface.

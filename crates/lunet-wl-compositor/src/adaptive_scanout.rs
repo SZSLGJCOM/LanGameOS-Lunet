@@ -6,17 +6,6 @@ use lunet_pc_runtime::host_export_swapchain::FrameCopy;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Check the real ring after note_commit, before releasing the pool lock.
-/// No per-frame allocation: live AHB ids cover at most MAX_POOL_BUFFERS.
-pub(crate) fn pool_pressure(
-    pool: &lunet_pc_runtime::host_ahb_export::HostAhbPool,
-    mut ids: impl ExactSizeIterator<Item = u32>,
-) -> bool {
-    !pool.is_empty()
-        && pool.len() == ids.len()
-        && ids.all(|id| pool.lookup_by_buffer_id(id).is_some_and(|slot| slot.busy))
-}
-
 const INTERVALS: usize = 48;
 const SETTLE: usize = 4;
 const HOLD_WINDOWS: u8 = 8;

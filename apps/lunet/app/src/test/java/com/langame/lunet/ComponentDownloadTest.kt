@@ -90,8 +90,8 @@ class ComponentDownloadTest {
     fun retryAndProgressCopy() {
         assertEquals("连接超时，5 秒后自动重试（第 2/3 次）。已下载的部分会保留。",
             ComponentSetupText.retrying(RetryNotice(2, 3, 5_000, SocketTimeoutException(), switchesSource = false)))
-        assertEquals("下载源暂时不可用（HTTP 503），2 秒后自动重试（第 1/3 次），将改用备用下载源。已下载的部分会保留。",
-            ComponentSetupText.retrying(RetryNotice(1, 3, 2_000, DownloadInterrupted("下载源暂时不可用（HTTP 503）"), switchesSource = true)))
+        assertEquals("暂时无法下载（HTTP 503），2 秒后自动重试（第 1/3 次），自动切换线路。已下载的部分会保留。",
+            ComponentSetupText.retrying(RetryNotice(1, 3, 2_000, DownloadInterrupted(uiText(R.string.setup_http_error, 503)), switchesSource = true)))
         val mb = 1048576L
         assertEquals("已下载 1.0 MB / 2.0 MB（50%）", ComponentSetupText.progress(mb, 2 * mb, mb, 2 * mb, 1))
         assertEquals("本项已下载 1.0 MB / 2.0 MB（50%）\n总进度 3.0 MB / 4.0 MB（75%）",

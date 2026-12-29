@@ -53,6 +53,14 @@ private fun verifyFailedGuestStatus(test: Instrumentation) {
         check(!PlaySessionNative.setFrameGen(handle, 2))
         check(!PlaySessionNative.setPresentUpscale(handle, 1, 50))
         check(!PlaySessionNative.setFrameBudget(handle, 60, false))
+        check(PlaySessionNative.awaitGuestStop(LocalRuntimeState.STOP_TIMEOUT_MS))
+        val next = PlaySessionNative.start(spec.toString(), emptyArray(), null)
+        try {
+            check(next != 0L && next != handle)
+        } finally {
+            PlaySessionNative.stop(next)
+            check(PlaySessionNative.awaitGuestStop(LocalRuntimeState.STOP_TIMEOUT_MS))
+        }
     } finally {
         root.deleteRecursively()
     }

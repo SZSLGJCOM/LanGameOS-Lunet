@@ -172,6 +172,54 @@ class SteamStartupTest {
         assertNull(unrelated.takeSetup())
     }
 
+    @Test fun bothEntrypointsResumeOnlyTheFirstVerifiedDefaultSetup() {
+        val console = log("console_log")
+        val added = "Game process added : AppID 4321 '/opt/steam/steamapps/common/SteamLinuxRuntime_4-arm64'\n"
+        val exited = "Game process removed: AppID 4321 game\n"
+        console.writeText(added + exited)
+        for (game in listOf(null, "4321")) {
+            val checked = mutableListOf<String>()
+            val startup = SteamStartup(tmp.root, game) { checked.add(it) }
+            startup.dismiss()
+            startup.poll(0, present)
+            assertNull(startup.takeSetup())
+            console.appendText(added)
+            startup.poll(1200, present)
+            assertTrue(checked.isEmpty())
+            console.appendText(exited)
+            startup.poll(1500, present)
+            assertEquals(listOf("4321"), checked)
+            assertEquals(SteamStartup.Setup(tmp.root, "4321", SteamProtonTool.Mobile, inherited = true),
+                startup.takeSetup())
+            console.appendText(added + exited)
+            startup.poll(3000, present)
+            assertNull(startup.takeSetup())
+        }
+    }
+
+    @Test fun automaticSetupDoesNotRestartAnotherGameManualToolOrRenderedGame() {
+        val console = log("console_log")
+        val added = "Game process added : AppID 4321 SteamLinuxRuntime_4-arm64\n"
+        val exited = "Game process removed: AppID 4321 game\n"
+        fun start(game: String? = null) = SteamStartup(tmp.root, game) { error("Unexpected resume") }
+        val wrongGame = start("42")
+        val manual = SteamStartup(tmp.root) { false }
+        val rendered = start()
+        console.writeText(added)
+        rendered.poll(0, "$present running frames=2 path=host-export ok")
+        console.appendText(exited)
+        wrongGame.poll(500, present)
+        manual.poll(500, present)
+        rendered.poll(500, present)
+        val overlapping = start()
+        console.appendText(added + added.replace("4321", "123") + exited)
+        overlapping.poll(500, present)
+        val helper = start()
+        console.appendText(added.replace("4321", "0") + exited)
+        helper.poll(500, present)
+        for (startup in listOf(wrongGame, manual, rendered, overlapping, helper)) assertNull(startup.takeSetup())
+    }
+
     @Test fun aGameFrameRestoresGameKeysEvenIfSteamSkippedTheLoginResult() {
         val login = log("steamui_login")
         val startup = SteamStartup(tmp.root, "42")

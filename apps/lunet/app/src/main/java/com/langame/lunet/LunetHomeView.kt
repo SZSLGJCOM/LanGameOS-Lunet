@@ -1754,7 +1754,7 @@ internal class LunetHomeView(
             }
         }
         val start: () -> Unit = {
-            if (game != null && !useDirect) SteamProton.launch(activity, game, ::enterSteamBigPicture, dispatch)
+            if (!useDirect) SteamProton.launch(activity, game, clientDir, ::enterSteamBigPicture, dispatch)
             else dispatch(null)
         }
         if (action != null && desktopKind == HomeUiFormat.DesktopKind.Ready && sessionLive()) {

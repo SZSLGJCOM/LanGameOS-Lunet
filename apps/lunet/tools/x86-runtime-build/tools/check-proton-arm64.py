@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the real guest launcher against a temporary Steam library on Linux."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -109,27 +110,31 @@ print(json.dumps([sys.argv[1:], dict(os.environ)]))
         self.launch()
         self.assertEqual((save.parent.with_name("backup") / "cloud").read_text(), "existing")
 
-    def test_only_game_wine_waits_for_new_device_probe(self):
-        marker = "base directory: /opt/steam/shader_cache_temp_dir_d3d12_64/fozpipelinesv6\n"
-        log = self.real / "logs/shader_log.txt"
-        ticks = self.real / "ticks"
-        write(self.real / "bin/sleep", '''#!/bin/sh
-echo tick >> "$TEST_TICKS"
-if [ -n "$TEST_NEW" ]; then echo "$TEST_NEW" >> "$TEST_LOG"; fi
-''', 0o755)
+    def test_game_waits_only_for_a_live_device_probe(self):
+        probe = self.data.parent / "0"
+        probe.mkdir()
+        # Exercise the real lock with a zero timeout so the running probe can
+        # remain active throughout the first launch, without a 15-second test.
+        write(self.real / "bin/flock", """#!/bin/sh
+if [ "$1" = "-w" ]; then
+    shift 2
+    /usr/bin/flock -w 0 "$@" || { echo busy >> "$TEST_BUSY"; exit 1; }
+else
+    exec /usr/bin/flock "$@"
+fi
+""", 0o755)
+        busy = self.real / "busy"
         self.env.update(PATH=str(self.real / "bin") + ":" + os.defpath,
-                        TEST_TICKS=str(ticks), TEST_LOG=str(log),
-                        LUNET_STEAM_SHADER_BASE=str(len(marker)))
-        for game, fresh, expected in (("0", "", 0), (APP, "", 0), ("3478050", marker, 1),
-                                      ("4148240", "", 15)):
-            with self.subTest(game=game):
-                data = self.data.parent / game
-                data.mkdir(exist_ok=True)
-                self.env.update(STEAM_COMPAT_APP_ID=game, STEAM_COMPAT_DATA_PATH=str(data), TEST_NEW=fresh)
-                write(log, marker)
-                write(ticks, "")
-                self.assertNotIn("LUNET_STEAM_SHADER_BASE", self.launch())
-                self.assertEqual(len(ticks.read_text().splitlines()), expected)
+                        TEST_BUSY=str(busy), LUNET_STEAM_SHADER_BASE="0")
+        fd = os.open(probe, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            self.assertNotIn("LUNET_STEAM_SHADER_BASE", self.launch())
+            self.assertEqual(busy.read_text(), "busy\n")
+        finally:
+            os.close(fd)
+        self.launch()
+        self.assertEqual(busy.read_text(), "busy\n")
 
     def test_reject_unrelated_prefix_or_updated_proton(self):
         for key, value in (("STEAM_COMPAT_DATA_PATH", str(self.data.parent.parent / APP)),

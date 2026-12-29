@@ -67,10 +67,21 @@ internal object LunetUpdates {
             LunetSheet(activity, uiText(R.string.update_check_failed), compact = true).text(uiText(R.string.update_bad_config)).show()
             return
         }
+        center(activity, config)
+    }
+
+    private fun center(activity: Activity, config: UpdateConfig?, checked: UpdateRepository.Report? = null) {
         val version = version(activity)
-        val sheet = LunetSheet(activity, uiText(R.string.update_center), compact = true).text("LanGameOS Lunet  " + version.versionName)
+        val title = when {
+            checked == null -> R.string.update_center
+            checked.partial -> R.string.update_partial
+            else -> R.string.update_current
+        }
+        val sheet = LunetSheet(activity, uiText(title), compact = true).text("LanGameOS Lunet  " + version.versionName)
         if (config != null) {
-            sheet.action(uiText(R.string.update_check), description = uiText(R.string.update_scope), icon = R.drawable.ic_download) {
+            val retry = checked?.partial == true
+            sheet.action(uiText(if (retry) R.string.action_retry else R.string.update_check),
+                description = uiText(if (retry) R.string.update_partial_desc else R.string.update_scope), icon = R.drawable.ic_download) {
                 manual(activity, config)
             }
             steamSetup(activity, sheet)
@@ -117,36 +128,24 @@ internal object LunetUpdates {
     private fun present(activity: Activity, config: UpdateConfig, report: UpdateRepository.Report) {
         val release = report.release
         val app = release.newerThan(version(activity).longVersionCode)
-        val title = when {
-            app != null -> uiText(R.string.update_version_available, app.version)
-            report.newSetup -> uiText(R.string.update_components_available)
-            report.partial -> uiText(R.string.update_partial)
-            else -> uiText(R.string.update_current)
-        }
+        if (app == null && !report.newSetup) return center(activity, config, report)
+        val title = if (app != null) uiText(R.string.update_version_available, app.version)
+            else uiText(R.string.update_components_available)
         val sheet = LunetSheet(activity, title, compact = true)
-        if (app != null || report.newSetup) {
-            if ((app != null || release.app == null) && release.notes.isNotBlank()) sheet.text(release.notes)
-            if (app != null) {
-                val action = if (UpdateSources.folder(activity) == null) R.string.update_install else R.string.setup_install_offline
-                sheet.action(uiText(action), description = uiText(R.string.update_install_desc, StoragePolicy.size(app.file.size)),
-                    dismissBeforeAction = false) {
-                    requestInstall(activity, config, release)
-                }
+        if ((app != null || release.app == null) && release.notes.isNotBlank()) sheet.text(release.notes)
+        if (app != null) {
+            val action = if (UpdateSources.folder(activity) == null) R.string.update_install else R.string.setup_install_offline
+            sheet.action(uiText(action), description = uiText(R.string.update_install_desc, StoragePolicy.size(app.file.size)),
+                dismissBeforeAction = false) {
+                requestInstall(activity, config, release)
             }
-            if (report.newSetup) {
-                sheet.action(uiText(R.string.update_review), description = uiText(R.string.update_review_desc)) {
-                    review(activity, config, release)
-                }
-            }
-            sheet.action(uiText(R.string.update_later)) {}
-        } else {
-            if (report.partial) {
-                sheet.text(uiText(R.string.update_partial_desc))
-                    .action(uiText(R.string.action_retry)) { manual(activity, config) }
-            }
-            steamSetup(activity, sheet)
-            sheet.action(HomeUiText.components) { ComponentsSheet.showDetails(activity) }
         }
+        if (report.newSetup) {
+            sheet.action(uiText(R.string.update_review), description = uiText(R.string.update_review_desc)) {
+                review(activity, config, release)
+            }
+        }
+        sheet.action(uiText(R.string.update_later)) {}
         sheet.action(uiText(R.string.update_back)) { show(activity) }.show()
     }
 

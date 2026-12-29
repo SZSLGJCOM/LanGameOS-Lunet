@@ -78,6 +78,17 @@ private fun checkEdits(test: Instrumentation) = test.onMainChecked("Guest IME ed
     check(before() == "a" && edits() == listOf(backspace, backspace, GuestImeOp.Commit(1, 1, "a")))
     anchor.backspace()
     check(before().isEmpty() && edits().last() == backspace)
+    if (Build.VERSION.SDK_INT >= 34) {
+        events.clear()
+        check(input.replaceText(0, 0, "a🙂", 1, null))
+        check(!input.replaceText(2, 3, "x", 1, null) && before() == "a🙂")
+        check(input.replaceText(3, 1, "你", 1, null) && before() == "a你")
+        check(input.setComposingText("hao", 1))
+        check(input.replaceText(2, 5, "好", 1, null) && before() == "a你好")
+        check(edits() == listOf(
+            GuestImeOp.Commit(3, 2, "a🙂"), backspace, GuestImeOp.Commit(1, 1, "你"), GuestImeOp.Commit(1, 1, "好"),
+        ))
+    }
     checkLoginEdits(test)
     val count = edits().size
     anchor.keyboardVisibilityChanged(false)

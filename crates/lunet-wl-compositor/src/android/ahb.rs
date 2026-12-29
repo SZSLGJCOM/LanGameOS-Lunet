@@ -231,9 +231,14 @@ impl AhbFns {
                 request.usage
             ));
         }
-        let mut actual = AHardwareBufferDesc::default();
-        unsafe { (self.describe)(buf, &mut actual) };
-        Ok((buf, actual))
+        Ok((buf, unsafe { self.description(buf) }))
+    }
+
+    /// The caller must keep this hardware buffer alive during the query.
+    pub(super) unsafe fn description(&self, buf: *const AHardwareBuffer) -> AHardwareBufferDesc {
+        let mut desc = AHardwareBufferDesc::default();
+        unsafe { (self.describe)(buf, &mut desc) };
+        desc
     }
 
     /// Fill a BGRA hardware buffer from a linear dma-buf, downscaling if needed.

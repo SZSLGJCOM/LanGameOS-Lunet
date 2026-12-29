@@ -1,5 +1,9 @@
 use super::*;
 
+fn mapped_motion(axis: i32, value: f32) -> Vec<PadEvent> {
+    motion_events(axis, value).into_iter().collect()
+}
+
 #[test]
 fn face_shoulder_and_dpad_keys_map_to_guest_buttons() {
     assert_eq!(
@@ -67,35 +71,35 @@ fn non_pad_keys_are_left_to_the_activity() {
 #[test]
 fn sticks_flip_y_to_guest_up() {
     assert_eq!(
-        motion_events(0, 1.0),
+        mapped_motion(0, 1.0),
         vec![PadEvent::Axis {
             index: pad::AXIS_LX,
             value: 32_767
         }]
     );
     assert_eq!(
-        motion_events(1, 1.0),
+        mapped_motion(1, 1.0),
         vec![PadEvent::Axis {
             index: pad::AXIS_LY,
             value: -32_767
         }]
     );
     assert_eq!(
-        motion_events(14, -0.5),
+        mapped_motion(14, -0.5),
         vec![PadEvent::Axis {
             index: pad::AXIS_RY,
             value: 16_384
         }]
     );
     assert_eq!(
-        motion_events(11, 2.0),
+        mapped_motion(11, 2.0),
         vec![PadEvent::Axis {
             index: pad::AXIS_RX,
             value: 32_767
         }]
     );
     assert_eq!(
-        motion_events(0, f32::NAN),
+        mapped_motion(0, f32::NAN),
         vec![PadEvent::Axis {
             index: pad::AXIS_LX,
             value: 0
@@ -106,14 +110,14 @@ fn sticks_flip_y_to_guest_up() {
 #[test]
 fn triggers_are_one_sided() {
     assert_eq!(
-        motion_events(17, 1.0),
+        mapped_motion(17, 1.0),
         vec![PadEvent::Axis {
             index: pad::AXIS_LT,
             value: 32_767
         }]
     );
     assert_eq!(
-        motion_events(22, -1.0),
+        mapped_motion(22, -1.0),
         vec![PadEvent::Axis {
             index: pad::AXIS_RT,
             value: 0
@@ -124,7 +128,7 @@ fn triggers_are_one_sided() {
 #[test]
 fn hat_becomes_dpad_buttons_and_releases_on_center() {
     assert_eq!(
-        motion_events(15, -1.0),
+        mapped_motion(15, -1.0),
         vec![
             PadEvent::Button {
                 index: pad::DPAD_LEFT,
@@ -137,7 +141,7 @@ fn hat_becomes_dpad_buttons_and_releases_on_center() {
         ]
     );
     assert_eq!(
-        motion_events(16, 0.0),
+        mapped_motion(16, 0.0),
         vec![
             PadEvent::Button {
                 index: pad::DPAD_UP,
@@ -149,7 +153,7 @@ fn hat_becomes_dpad_buttons_and_releases_on_center() {
             },
         ]
     );
-    assert!(motion_events(99, 1.0).is_empty());
+    assert!(mapped_motion(99, 1.0).is_empty());
 }
 
 #[test]
@@ -184,7 +188,12 @@ fn replacing_a_surface_preserves_startup_time_and_restarts_the_redraw_budget() {
     assert_eq!(observe(84_999, Some(2), false), (9_999, None));
     assert_eq!(
         observe(85_000, Some(2), false),
-        (10_000, Some(SessionEvent::FallbackToStream(FailureKind::PresentationLost)))
+        (
+            10_000,
+            Some(SessionEvent::FallbackToStream(
+                FailureKind::PresentationLost
+            ))
+        )
     );
 }
 
@@ -198,6 +207,9 @@ fn stick_axis_pair_maps_left_and_right_sticks_with_inverted_y() {
         stick_axis_pair(11, -1.0, 14, 1.0),
         Some(((pad::AXIS_RX, -32_767), (pad::AXIS_RY, -32_767)))
     );
-    assert_eq!(stick_axis_pair(0, f32::NAN, 1, 2.0), Some(((pad::AXIS_LX, 0), (pad::AXIS_LY, -32_767))));
+    assert_eq!(
+        stick_axis_pair(0, f32::NAN, 1, 2.0),
+        Some(((pad::AXIS_LX, 0), (pad::AXIS_LY, -32_767)))
+    );
     assert_eq!(stick_axis_pair(17, 1.0, 18, 1.0), None);
 }

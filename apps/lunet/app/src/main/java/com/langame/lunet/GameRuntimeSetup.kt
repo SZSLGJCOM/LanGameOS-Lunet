@@ -141,7 +141,7 @@ internal fun steamToolPlan(status: JSONObject, tool: SteamProtonTool): SetupPlan
     val candidate = objects(slot?.optJSONArray("candidates")).firstOrNull { it.getString("id") == tool.id }
         ?: return SetupPlan.Blocked(listOf(SetupBlock("steamProton", "noCandidate")))
     if (candidate.optBoolean("installed")) return SetupPlan.Ready
-    if (status.optString("signature") != "verified" || !candidate.optBoolean("sourceConfigured")) {
+    if (candidate.optBoolean("held") || status.optString("signature") != "verified" || !candidate.optBoolean("sourceConfigured")) {
         return SetupPlan.Blocked(listOf(SetupBlock("steamProton", "noSource")))
     }
     return SetupPlan.Install(listOf(candidate.setupItem("steamProton")))

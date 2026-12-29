@@ -101,10 +101,24 @@ WRAP
 }
 
 step_dxvk() {
-  local src="$WORK/src/dxvk-3.1.1" t
+  local src="$WORK/src/dxvk-3.1.1" sm3="$RECIPE/patches/dxvk-sm3.patch" hash version t
   if [[ ! -d "$src" ]]; then
     mkdir -p "$src"
     tar -C "$DL/dxvk.git" --exclude=.git -cf - . | tar -C "$src" -xf -
+  fi
+  # Reuse existing work directories without patching the download cache.
+  if ! patch --force --reverse --dry-run --fuzz=0 -d "$src" -p1 < "$sm3" >/dev/null; then
+    patch --batch --forward --dry-run --fuzz=0 -d "$src" -p1 < "$sm3" >/dev/null ||
+      die "DXVK source conflicts with $sm3: $src"
+    patch --batch --forward --fuzz=0 -d "$src" -p1 < "$sm3"
+  fi
+  # DXVK keys its shader cache on the version string, not the linker build ID.
+  hash=$(sha256sum < "$sm3")
+  version="v3.1.1-lunet-${hash:0:12}"
+  if grep -qF '@VCS_TAG@' "$src/version.h.in"; then
+    sed -i "s/@VCS_TAG@/$version/" "$src/version.h.in"
+  elif ! grep -qF "\"$version\"" "$src/version.h.in"; then
+    die "DXVK version mismatch: $src/version.h.in"
   fi
   mkdir -p "$WORK/build"
   for t in x86_64 i686 arm64ec; do

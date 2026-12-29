@@ -17,8 +17,8 @@
     <string name="update_version_available">New version %1$s available</string>
     <string name="update_components_available">New component catalog available</string>
     <string name="update_current">No updates available</string>
-    <string name="update_partial">Update check incomplete</string>
-    <string name="update_partial_desc">No updates found so far. Try again later.</string>
+    <string name="update_partial">No updates found so far</string>
+    <string name="update_partial_desc">Some update services are unavailable. Try again later.</string>
     <string name="update_install">Install update</string>
     <string name="update_install_desc">%1$s · Confirm installation in Android</string>
     <string name="update_review">Review driver and component updates</string>
@@ -53,12 +53,8 @@
     <string name="update_method">Update method</string>
     <string name="update_online">Online</string>
     <string name="update_advanced">Advanced</string>
-    <string name="update_global">Prefer global downloads</string>
-    <string name="update_china">Prefer downloads in China</string>
-    <string name="update_route">Prefer route %1$d</string>
     <string name="update_custom">Custom mirror</string>
     <string name="update_folder">Offline folder</string>
-    <string name="update_auto">Choose automatically</string>
     <string name="update_automatic">Check automatically</string>
     <string name="update_automatic_paused">Paused while using an offline folder</string>
     <string name="update_automatic_enabled">On · Every four hours while the app is in use</string>
@@ -67,8 +63,8 @@
     <string name="update_stable">Stable</string>
     <string name="update_beta">Beta</string>
     <string name="update_channel_notice">If you switch back to Stable, the installed version stays in place until a newer stable version is available.</string>
-    <string name="update_auto_desc">Use the fastest connection and switch if interrupted</string>
-    <string name="update_folder_desc">Choose a folder with the signed catalog and installation files</string>
+    <string name="update_auto_desc">Adapt to your network and resume interrupted downloads</string>
+    <string name="update_folder_desc">Choose a folder containing the update and installation files</string>
     <string name="update_folder_picker_error">Can’t select a folder</string>
     <string name="update_enable_picker">Enable the system file picker.</string>
     <string name="update_mirror_address">HTTPS folder URL</string>

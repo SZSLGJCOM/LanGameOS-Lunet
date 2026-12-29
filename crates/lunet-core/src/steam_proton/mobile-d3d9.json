@@ -1,0 +1,14 @@
+[
+  {
+    "file": "dxvk-d3d9-arm64x.dll",
+    "arch": "aarch64-windows",
+    "size": 13422592,
+    "sha256": "74209ecca9f82d60d0dd4212aee082a5313fb943406df6180651bc7298bb1f53"
+  },
+  {
+    "file": "dxvk-d3d9-x32.dll",
+    "arch": "i386-windows",
+    "size": 7741440,
+    "sha256": "5bfc820a227a56d48dd78425cbb10004d502b2001e23432427b51867b7e45446"
+  }
+]

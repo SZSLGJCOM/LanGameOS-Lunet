@@ -158,7 +158,6 @@
     <string name="steam_installing_tool">正在安装兼容工具</string>
     <string name="steam_tool_installed">已安装 %1$s</string>
     <string name="steam_change_tool">可在各游戏的「启动方式」中切换或恢复原设置。</string>
-    <string name="steam_auto_tool">自动 · 通过 Steam 使用 %1$s</string>
     <string name="steam_auto_original">自动 · 按游戏选择运行方式</string>
     <string name="steam_use_tool">通过 Steam 使用 %1$s</string>
     <string name="steam_original">原启动方式</string>

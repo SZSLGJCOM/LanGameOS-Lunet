@@ -47,7 +47,7 @@ internal fun verifyKeyboardScrolling(instrumentation: Instrumentation) {
             }
             instrumentation.waitForIdleSync()
         }
-        toggleKeyboard("键盘", true)
+        toggleKeyboard(uiText(R.string.controls_keyboard), true)
         for (heightDp in listOf(280, 420)) {
             instrumentation.onMainChecked("Resize keyboard fixture to $heightDp dp") {
                 // Keep the whole dialog on the display. Only the keyboard content should scroll.
@@ -57,7 +57,7 @@ internal fun verifyKeyboardScrolling(instrumentation: Instrumentation) {
             }
             instrumentation.waitForIdleSync()
             // Traverse between bottom and top rows, including the old failing Ctrl/A/Ctrl/Tab path.
-            for (label in listOf("Enter", "Ctrl", "A", "Ctrl", "Tab", "退格", "←", "Enter")) {
+            for (label in listOf("Enter", "Ctrl", "A", "Ctrl", "Tab", uiText(R.string.stream_backspace), "←", "Enter")) {
                 lateinit var button: Button
                 instrumentation.onMainChecked("Reveal local keyboard $label") {
                     check(controls.keyboardVisible && controls.isShown)
@@ -94,7 +94,7 @@ internal fun verifyKeyboardScrolling(instrumentation: Instrumentation) {
                 check(events == expected) { "Scrolled keyboard changed key or modifier ownership: $events" }
             }
         }
-        toggleKeyboard("收起键盘", false)
+        toggleKeyboard(uiText(R.string.controls_hide_keyboard), false)
         check(releases > 0)
     } finally {
         instrumentation.onMainChecked("Release local keyboard fixture") {

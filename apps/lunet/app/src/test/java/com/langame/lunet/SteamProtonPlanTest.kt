@@ -21,18 +21,23 @@ class SteamProtonPlanTest {
         assertThrows(IllegalStateException::class.java) { direct.checkSelection(direct.missing, setup = true) }
     }
 
-    @Test fun mobileIsIndependentAndOnlyFollowsAnExplicitSelection() {
+    @Test fun autoResumesOnlyAnInterruptedPerGameSetupAndPreservesExplicitModes() {
+        assertNull(SteamProtonTool.forLaunch(SteamProtonMode.Auto, pendingSetup = false))
+        assertEquals(SteamProtonTool.Mobile, SteamProtonTool.forLaunch(SteamProtonMode.Auto, pendingSetup = true))
+        for (pending in listOf(false, true)) {
+            assertNull(SteamProtonTool.forLaunch(SteamProtonMode.Original, pending))
+            assertEquals(SteamProtonTool.Overlay, SteamProtonTool.forLaunch(SteamProtonMode.Enabled, pending))
+            assertEquals(SteamProtonTool.Mobile, SteamProtonTool.forLaunch(SteamProtonMode.Mobile, pending))
+        }
+        val waiting = SteamProtonPlan(true, true, "setup", listOf(SteamProtonPlan.PROTON), needsValveSetup = true)
+        assertEquals("setup", waiting.operation(manual = false))
+        val downloaded = waiting.copy(missing = emptyList(), needsValveSetup = false)
+        assertEquals("auto", downloaded.operation(manual = false))
+    }
+
+    @Test fun mobileHasSeparateCommandsAndRejectsUnexpectedDownloads() {
         val mobile = SteamProtonTool.Mobile
         val overlay = SteamProtonTool.Overlay
-        assertNull(SteamProtonPlan.selected(SteamProtonMode.Auto, null))
-        assertNull(SteamProtonPlan.selected(SteamProtonMode.Auto, "wine"))
-        assertEquals(overlay, SteamProtonPlan.selected(SteamProtonMode.Enabled, null))
-        assertEquals(overlay, SteamProtonPlan.selected(SteamProtonMode.Auto, overlay.id))
-        assertEquals(mobile, SteamProtonPlan.selected(SteamProtonMode.Mobile, overlay.id))
-        assertEquals(mobile, SteamProtonPlan.selected(SteamProtonMode.Auto, mobile.id))
-        assertEquals(overlay, SteamProtonPlan.selected(SteamProtonMode.Enabled, mobile.id))
-        assertNull(SteamProtonPlan.selected(SteamProtonMode.Original, mobile.id))
-        assertNull(SteamProtonPlan.selected(SteamProtonMode.Auto, mobile.id + "-other"))
         val plan = SteamProtonPlan(true, true, "managed", emptyList(), false)
         assertTrue(plan.ready)
         assertEquals("mobile-auto", mobile.operation(plan.operation(manual = false)))

@@ -184,30 +184,18 @@ fn plan_file_is_written_whole() {
 }
 
 #[test]
-fn only_a_game_request_starts_steam_in_the_background() {
+fn steam_client_profile_keeps_gamepad_ui_with_user_flags() {
     let root = scratch("game-ui");
     let args = root.join(USER_ARGS_FILE.trim_start_matches('/'));
     std::fs::create_dir_all(args.parent().unwrap()).unwrap();
     std::fs::write(args, "-gamepadui -BigPicture -tenfoot -steamdeck -dev").unwrap();
-    for (request, game) in [
-        (vec![], false),
-        (s(&["steam://install/4185400"]), false),
-        (s(&["steam://open/downloads"]), false),
-        (s(&["steam://controllerconfig/620/123"]), false),
-        (s(&["steam://rungameid/620"]), true),
-        (vec![], false),
-    ] {
-        let profile = SteamSessionProfile::prepare(&root, &root, Some("0"), &request).unwrap();
-        let plan = std::fs::read_to_string(root.join(PLAN_FILE_NAME)).unwrap();
-        assert_eq!(plan, profile.plan_text());
-        assert!(plan.contains("-cef-disable-gpu\n") && plan.contains("-dev\n"));
-        assert_eq!(plan.starts_with("-silent\n"), game);
-        assert_eq!(plan.contains("-gamepadui"), !game);
-        if game {
-            assert!(!plan.contains("-BigPicture") && !plan.contains("-tenfoot") && !plan.contains("-steamdeck"));
-            assert_eq!(profile.env(), [("STEAM_RUNTIME".to_owned(), "0".to_owned())]);
-        }
-    }
+    let profile = SteamSessionProfile::prepare(&root, &root, Some("0")).unwrap();
+    let plan = std::fs::read_to_string(root.join(PLAN_FILE_NAME)).unwrap();
+    assert_eq!(plan, profile.plan_text());
+    assert!(plan.contains("-cef-disable-gpu\n") && plan.contains("-dev\n"));
+    assert!(plan.starts_with("-gamepadui\n") && !plan.contains("-silent"));
+    assert_eq!(plan.matches("-gamepadui").count(), 1);
+    assert!(profile.env().contains(&("STEAMOS".to_owned(), "1".to_owned())));
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -222,12 +210,12 @@ fn session_preparation_preserves_the_previous_plan_on_write_failure() {
     let tmp = runtime.join(format!("{PLAN_FILE_NAME}.tmp"));
     std::fs::write(&plan, b"previous\n").unwrap();
     std::fs::create_dir(&tmp).unwrap();
-    assert!(SteamSessionProfile::prepare(&rootfs, &runtime, None, &[]).is_err());
+    assert!(SteamSessionProfile::prepare(&rootfs, &runtime, None).is_err());
     assert_eq!(std::fs::read(&plan).unwrap(), b"previous\n");
 
     std::fs::remove_dir(&tmp).unwrap();
     for (env, expected_gpu) in [(None, true), (Some("0"), false)] {
-        let profile = SteamSessionProfile::prepare(&rootfs, &runtime, env, &[]).unwrap();
+        let profile = SteamSessionProfile::prepare(&rootfs, &runtime, env).unwrap();
         assert_eq!(profile.overrides.cef_gpu, expected_gpu);
         assert_eq!(std::fs::read_to_string(&plan).unwrap(), profile.plan_text());
         assert!(!tmp.exists());
@@ -935,9 +923,9 @@ fn wayland_debug_log_is_reset_per_session() {
 }
 
 #[test]
-fn guest_uses_silent_for_games_even_with_a_missing_plan_or_conflicting_flags() {
+fn guest_uses_identical_client_ui_for_game_and_library_even_without_a_plan() {
     let script = LAUNCHER_SCRIPT;
-    let env = &script[script.find("GAME_LAUNCH=0").unwrap()..script.find("# Engineering-only optional env").unwrap()];
+    let env = &script[script.find("export STEAM_RUNTIME=0 STEAMOS=1").unwrap()..script.find("# Engineering-only optional env").unwrap()];
     let args = &script[script.find("\nARGS=()\n").unwrap()..script.find("# Plan or env may disagree").unwrap()];
     let dir = scratch("game-args");
     let runner = format!(r#"
@@ -951,17 +939,17 @@ launch() {{
   export STEAMOS=1 SteamDeck=1
   {env}
   {args}
+  [[ "${{ARGS[0]}}" == -gamepadui ]]
 }}
 echo '-gamepadui,-steamdeck' > "$USER_ARGS_FILE"
+for request in "" steam://open/downloads steam://install/4185400 steam://controllerconfig/620/123 steam://rungameid/620; do
+  launch "$request"
+  [[ "${{ARGS[*]}}" == '-gamepadui -cef-disable-gpu -cef-disable-gpu-compositing -steamdeck -console -BigPicture' ]]
+  [[ "$STEAMOS" == 1 && "$SteamDeck" == 1 && "$STEAM_RUNTIME" == 0 ]]
+done
+printf '%s\n' -gamepadui -language schinese > "$PLAN"
 launch steam://rungameid/620
-[[ "${{ARGS[*]}}" == '-silent -cef-disable-gpu -cef-disable-gpu-compositing -console' ]]
-[[ -z "${{STEAMOS+x}}" && -z "${{SteamDeck+x}}" && "$STEAM_RUNTIME" == 0 ]]
-printf '%s\n' -gamepadui -language schinese -silent > "$PLAN"
-launch steam://rungameid/620
-[[ "${{ARGS[*]}}" == '-language schinese -silent -console' ]]
-echo -gamepadui > "$PLAN"
-launch steam://open/downloads
-[[ "${{ARGS[0]}}" == -gamepadui && "$STEAMOS" == 1 && "$SteamDeck" == 1 ]]
+[[ "${{ARGS[*]}}" == '-gamepadui -language schinese -console -BigPicture' ]]
 "#);
     std::fs::write(dir.join("run.sh"), runner.replace("\r\n", "\n")).unwrap();
     let out = bash_command().arg("./run.sh").current_dir(&dir).output().unwrap();
@@ -1048,11 +1036,12 @@ fn launcher_routes_only_supported_client_requests_at_start_and_from_the_runtime_
     let watch = script.find("lunet_open_watch &").unwrap();
     let client = script.find("lunet_run_stderr_capped gamescope").unwrap();
     assert!(watch < client);
+    let log_bytes = script.find("steam_log_bytes() {").unwrap()..script.find("steam_update_since() {").unwrap();
     let start = script.find("lunet_steam_request_allowed() {").unwrap();
     let end = script.find("if ! lunet_steam_launch_request \"$@\"; then").unwrap();
     assert!(end < watch);
     let dir = scratch("client-requests");
-    let mut runner = script[start..end].replace("\r\n", "\n");
+    let mut runner = [&script[log_bytes], &script[start..end]].concat().replace("\r\n", "\n");
     runner.push_str(r#"
 set -eu
 trap 'echo "client request test failed at line $LINENO" >&2' ERR
@@ -1069,11 +1058,12 @@ for id in 620 12345678 4294967295; do
   LUNET_STEAM_COMPAT_TOOL=proton-lunet-arm64 lunet_steam_launch_request "$uri"
   [[ "$DEFERRED_STEAM_URI" == "$uri" && "${#LAUNCH_PASSTHROUGH_ARGS[@]}" == 0 && "$WAIT_LUNET_PROTON" == 1 ]]
   LUNET_STEAM_COMPAT_TOOL=proton-lunet-mobile-arm64 lunet_steam_launch_request "$uri"
-  [[ "$DEFERRED_STEAM_URI" == "$uri" && "$WAIT_LUNET_PROTON" == mobile ]]
+  [[ "$DEFERRED_STEAM_URI" == "$uri" && "$WAIT_LUNET_PROTON" == mobile && "$LUNET_STEAM_SHADER_BASE" == 0 ]]
   LUNET_VFS_ROOTFS="$PWD/root" LUNET_STEAM_COMPAT_TOOL=proton-lunet-mobile-arm64 lunet_steam_launch_request "$uri"
   [[ -z "$DEFERRED_STEAM_URI" && "${LAUNCH_PASSTHROUGH_ARGS[*]}" == "$uri" && -z "$WAIT_LUNET_PROTON" ]]
   for tool in proton_11-arm64 proton-lunet-arm64-custom proton-lunet-mobile-arm64-custom; do
     LUNET_STEAM_COMPAT_TOOL=$tool lunet_steam_launch_request "$uri"
+    [[ -z "${LUNET_STEAM_SHADER_BASE+x}" ]]
     [[ -z "$DEFERRED_STEAM_URI" && "${LAUNCH_PASSTHROUGH_ARGS[*]}" == "$uri" && -z "$WAIT_LUNET_PROTON" ]]
   done
 done
@@ -1095,16 +1085,19 @@ lunet_sleep() { :; }
   # markers are required. A mobile launch must not enter a 120/300s wait.
   export LUNET_STEAM_COMPAT_TOOL=proton-lunet-mobile-arm64
   echo "old" > "$S/logs/shader_log.txt"
-  lunet_steam_launch_request steam://rungameid/3478050
+  lunet_steam_launch_request steam://rungameid/730
   [[ "$LUNET_STEAM_SHADER_BASE" == 4 && "$WAIT_LUNET_PROTON" == mobile ]]
   echo "SetLoginState: Success - OK" > "$S/logs/steamui_login.txt"
   echo "async ControllerConfigInterstitialStore" > "$S/logs/webhelper_js.txt"
   lunet_arm64_runtime_ready() { exit 11; }
   lunet_arm64_probe_finished() { exit 12; }
   lunet_defer_uri_after_logon "$DEFERRED_STEAM_URI" 0 0 0 4
-  [[ "$(cat "$OPEN_URI")" == steam://rungameid/3478050 ]]
-  lunet_steam_launch_request steam://rungameid/570
-  [[ -z "${LUNET_STEAM_SHADER_BASE:-}" ]]
+  [[ "$(cat "$OPEN_URI")" == steam://rungameid/730 ]]
+  echo "new" >> "$S/logs/shader_log.txt"
+  LUNET_VFS_ROOTFS="$PWD/root" lunet_steam_launch_request steam://rungameid/620
+  [[ "$LUNET_STEAM_SHADER_BASE" == 8 && "${LAUNCH_PASSTHROUGH_ARGS[*]}" == steam://rungameid/620 ]]
+  lunet_steam_launch_request
+  [[ -z "${LUNET_STEAM_SHADER_BASE+x}" ]]
   rm "$OPEN_URI" "$S/logs/"{steamui_login.txt,webhelper_js.txt,shader_log.txt}
 )
 lunet_steam_launch_request

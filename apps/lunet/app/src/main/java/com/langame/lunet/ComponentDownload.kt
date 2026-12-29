@@ -164,7 +164,7 @@ internal object DownloadRetry {
         read()
     } catch (failure: IOException) {
         if (retryable(failure)) throw failure
-        throw DownloadInterrupted(uiText(R.string.setup_download_interrupted)).apply { initCause(failure) }
+        throw DownloadInterrupted(uiText(R.string.setup_interrupted)).apply { initCause(failure) }
     }
 
     fun retryable(error: Throwable): Boolean = when (error) {

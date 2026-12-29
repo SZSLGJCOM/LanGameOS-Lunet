@@ -98,11 +98,14 @@ internal fun maskedImeText(text: CharSequence): String = buildString(text.length
     })
 }
 
+internal fun CharSequence.splitsSurrogate(index: Int) =
+    index in 1 until length && Character.isSurrogatePair(this[index - 1], this[index])
+
 /** Android positions <= 0 are relative to the insertion start. Positive ones count from its end. */
 internal fun guestImeCursor(text: CharSequence, end: Int, inserted: Int, position: Int): Int {
     val origin = if (position > 0) end - 1 else end - inserted
     val target = (origin.toLong() + position).coerceIn(0L, text.length.toLong()).toInt()
-    if (target in 1 until text.length && Character.isSurrogatePair(text[target - 1], text[target])) {
+    if (text.splitsSurrogate(target)) {
         return if (target < end) target - 1 else target + 1
     }
     return target
@@ -134,8 +137,7 @@ internal fun guestImeDeletion(
     composingStart: Int = -1, composingEnd: Int = -1,
 ): GuestImeDeletion? {
     if (left !in 0..text.length || right !in left..text.length || before < 0 || after < 0) return null
-    fun splitsPair(i: Int) = i in 1 until text.length && Character.isSurrogatePair(text[i - 1], text[i])
-    if (splitsPair(left) || splitsPair(right)) return null
+    if (text.splitsSurrogate(left) || text.splitsSurrogate(right)) return null
     // Walk only available text, including when an IME passes Int.MAX_VALUE for "clear".
     // A UTF-16 request cutting through an emoji removes the entire pair, once.
     var start = left

@@ -25,29 +25,112 @@ fn fixture() -> (Temp, Store, CompatPaths) {
 }
 
 #[test]
-fn mobile_recommendation_requires_an_installed_windows_title() {
-    let (dir, store, _) = fixture();
-    let steam = dir.path().join("steam");
-    let apps = steam.join("steamapps");
-    let game = apps.join("common/TinyGame");
-    let route = || handle(&store, steam.to_str().unwrap(), Some("42"), "recommend", || Ok(None), || GpuTier::Other).unwrap();
-    fs::create_dir_all(&game).unwrap();
-    fs::write(apps.join("appmanifest_42.acf"),
-        r#""AppState" { "appid" "42" "StateFlags" "4" "installdir" "TinyGame" }"#).unwrap();
-    fs::write(game.join("TinyGame.exe"), b"not a PE").unwrap();
-    assert!(route()["tool"].is_null());
-    let mut header = [0u8; 128];
-    header[..2].copy_from_slice(b"MZ");
-    header[0x3c] = 64;
-    header[64..70].copy_from_slice(b"PE\0\0\x64\x86");
-    fs::write(game.join("TinyGame.exe"), header).unwrap();
-    assert_eq!(route()["tool"], mobile::TOOL);
-    fs::write(game.join("TinyGame"), b"\x7fELF").unwrap();
-    assert!(route()["tool"].is_null());
+fn mobile_d3d9_requires_a_complete_verified_pair_only_for_affected_tools() {
+    let (dir, _, _) = fixture();
+    let guest = dir.path().join("guest");
+    fs::create_dir_all(&guest).unwrap();
+    assert!(mobile::d3d9_binds(dir.path(), "11.0-3.3").unwrap().is_empty());
+    fs::write(guest.join("dxvk-d3d9-arm64x.dll"), b"truncated").unwrap();
+    assert!(mobile::d3d9_binds(dir.path(), "11.0-3.3").is_err());
+    fs::write(guest.join("dxvk-d3d9-x32.dll"), b"truncated").unwrap();
+    assert!(mobile::d3d9_binds(dir.path(), "11.0-3.1").is_err());
+    assert!(mobile::d3d9_binds(dir.path(), "11.0-3.4").unwrap().is_empty());
 }
 
 #[test]
-fn recommendations_and_manual_rollback_are_per_game() {
+#[ignore = "requires LUNET_MOBILE_D3D9 from mobile/export-d3d9.py"]
+fn mobile_d3d9_maps_real_binaries_without_replacing_the_tool() {
+    let (dir, _, _) = fixture();
+    let guest = dir.path().join("guest");
+    fs::create_dir_all(&guest).unwrap();
+    let source = std::path::PathBuf::from(std::env::var_os("LUNET_MOBILE_D3D9").unwrap());
+    let dlls = [("dxvk-d3d9-arm64x.dll", "aarch64-windows"), ("dxvk-d3d9-x32.dll", "i386-windows")];
+    for (file, _) in dlls {
+        fs::copy(source.join(file), guest.join(file)).unwrap();
+    }
+    let launch = |version: &str| SteamPlay {
+        default_tool: mobile::TOOL,
+        bridge: Some(std::array::from_fn(|_| ("library".into(), "bridge".into()))),
+        version: version.to_owned(),
+    }.mobile_binds(dir.path());
+    for version in ["11.0-3.1", "11.0-3.2", "11.0-3.3"] {
+        let binds = launch(version).unwrap().unwrap();
+        assert_eq!(binds.len(), 5);
+        for (file, arch) in dlls {
+            let target = format!("compatibilitytools.d/proton-lunet-mobile-arm64/files/lib/wine/dxvk/{arch}/d3d9.dll");
+            assert!(binds.contains(&(guest.join(file).to_string_lossy().into_owned(), target)));
+        }
+    }
+    assert!(!dir.path().join("steam/compatibilitytools.d").exists());
+    File::options().write(true).open(guest.join(dlls[1].0)).unwrap().write_all(b"bad").unwrap();
+    assert!(launch("11.0-3.3").is_err());
+}
+
+#[test]
+fn mobile_scripts_refresh_only_the_guest_copies() {
+    let (dir, _store, _) = fixture();
+    let runtime = dir.path().join("run");
+    fs::create_dir(&runtime).unwrap();
+    let scripts = mobile_scripts(&runtime).unwrap();
+    assert_eq!(scripts.len(), 2);
+    for name in ["lunet-proton", "lunet_bootstrap.py"] {
+        let path = runtime.join(name);
+        let target = format!("compatibilitytools.d/proton-lunet-mobile-arm64/{name}");
+        assert!(scripts.contains(&(path.to_string_lossy().into_owned(), target)));
+        let current = fs::read(&path).unwrap();
+        assert!(!current.is_empty());
+        fs::write(&path, b"obsolete").unwrap();
+        mobile_scripts(&runtime).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), current);
+    }
+    assert!(!dir.path().join("steam/compatibilitytools.d").exists());
+}
+
+#[test]
+fn pending_setup_requires_an_unmodified_per_game_selection() {
+    let (dir, store, paths) = fixture();
+    let steam = dir.path().join("steam");
+    let pending = || handle(&store, steam.to_str().unwrap(), Some("42"), "pending",
+        || panic!("no catalog needed"), || panic!("no GPU probe needed")).unwrap()["pending"] == true;
+    assert!(!pending());
+    change(&paths, 42, Tool::Mobile, "setup", &|| false).unwrap();
+    let managed = fs::read_to_string(&paths.config).unwrap();
+    assert!(pending());
+    let edited = managed.replace(VALVE_TOOL, "custom");
+    fs::write(&paths.config, &edited).unwrap();
+    assert!(!pending());
+    assert_eq!(fs::read_to_string(&paths.config).unwrap(), edited);
+    fs::write(&paths.config, &managed).unwrap();
+    change(&paths, 42, Tool::Mobile, "auto", &|| false).unwrap();
+    assert!(!pending());
+    assert_eq!(launch_tool(dir.path(), &steam, 42), Some(mobile::TOOL));
+}
+
+#[test]
+fn steam_play_does_not_resume_with_an_incomplete_installation() {
+    let (dir, store, paths) = fixture();
+    let steam = dir.path().join("steam");
+    let apps = steam.join("steamapps");
+    let resume = || handle(&store, steam.to_str().unwrap(), Some("42"), "resume", || Ok(None), || GpuTier::Other).unwrap();
+    fs::create_dir_all(apps.join("common/TinyGame")).unwrap();
+    fs::write(apps.join("appmanifest_42.acf"),
+        r#""AppState" { "appid" "42" "StateFlags" "4" "installdir" "TinyGame" }"#).unwrap();
+    let original = fs::read(&paths.config).unwrap();
+    prepare_config(&steam).unwrap();
+    assert_eq!(fs::read(&paths.config).unwrap(), original);
+    fs::remove_file(&paths.config).unwrap();
+    fs::remove_dir(steam.join("config")).unwrap();
+    prepare_config(&steam).unwrap();
+    crate::guest_components::ensure_steam_compat_mapping(
+        &steam, dir.path(), &dir.path().join("guest/steam-compat"), VALVE_TOOL,
+    ).unwrap();
+    assert!(mapping::inherits_managed_default(&paths, 42, VALVE_TOOL).unwrap());
+    assert_eq!(resume()["ready"], false);
+    assert_eq!(launch_tool(dir.path(), &steam, 42), None);
+}
+
+#[test]
+fn manual_rollback_is_per_game() {
     let (_dir, _, paths) = fixture();
     let original = fs::read(&paths.config).unwrap();
     assert_eq!(
@@ -181,8 +264,8 @@ fn an_untrusted_cache_or_steam_tree_cannot_replace_a_guest_driver() {
     assert!(tool_overlay(dir.path(), &steam).is_none());
     let other = dir.path().join("external");
     assert!(tool_overlay(dir.path(), &other).is_none());
-    assert!(mobile_bridge(dir.path(), &other).is_none());
-    assert!(mobile_bridge(dir.path(), &steam).is_none());
+    assert!(steam_play(dir.path(), &other).is_none());
+    assert!(steam_play(dir.path(), &steam).is_none());
     assert!(!steam.join("compatibilitytools.d").exists());
 }
 
@@ -292,6 +375,52 @@ fn mobile_update_preserves_an_intact_tree_without_reinstalling_the_old_archive()
     fs::remove_file(root.join("lunet-proton")).unwrap();
     assert!(mobile::status(&steam, true).is_err());
     assert_eq!(fs::read(paths.config).unwrap(), original);
+}
+
+#[test]
+#[ignore = "requires the locally built LUNET_PROTON_MOBILE_ARCHIVE and 2 GiB free"]
+fn steam_play_resumes_once_without_creating_a_title_override() {
+    let (dir, store, paths) = fixture();
+    let steam = dir.path().join("steam");
+    let guest = dir.path().join("guest");
+    fs::create_dir_all(&guest).unwrap();
+    let archive = std::env::var_os("LUNET_PROTON_MOBILE_ARCHIVE").unwrap();
+    fs::copy(archive, guest.join(format!("{}.tar.zst", mobile::TOOL))).unwrap();
+    let call = |op| handle(&store, steam.to_str().unwrap(), Some("42"), op, || Ok(None), || GpuTier::Other);
+    assert_eq!(call("mobile-install").unwrap()["installed"], true);
+    assert_eq!(steam_play(dir.path(), &steam).unwrap().default_tool, VALVE_TOOL);
+    // Simulate the two Steam sessions with the real signed Mobile installation.
+    let apps = steam.join("steamapps");
+    fs::create_dir_all(apps.join("common/Example")).unwrap();
+    fs::write(apps.join("appmanifest_42.acf"),
+        r#""AppState" { "appid" "42" "StateFlags" "4" "installdir" "Example" }"#).unwrap();
+    let state = guest.join("steam-compat");
+    let launch = || {
+        let plan = steam_play(dir.path(), &steam).unwrap();
+        crate::guest_components::ensure_steam_compat_mapping(
+            &steam, dir.path(), &state, plan.default_tool,
+        ).unwrap();
+        plan
+    };
+    fs::remove_file(&paths.config).unwrap();
+    prepare_config(&steam).unwrap();
+    assert!(launch().bridge.is_none());
+    assert_eq!(call("resume").unwrap()["ready"], false);
+    let valve = apps.join("common/Proton 11.0 (ARM64)");
+    fs::create_dir_all(&valve).unwrap();
+    fs::write(apps.join("appmanifest_4628740.acf"),
+        r#""AppState" { "appid" "4628740" "StateFlags" "4" "installdir" "Proton 11.0 (ARM64)" }"#).unwrap();
+    fs::write(valve.join("version"), "1795447101 proton-11.0-3-arm64").unwrap();
+    for file in ["aarch64-unix/lsteamclient.so", "aarch64-windows/lsteamclient.dll", "i386-windows/lsteamclient.dll"] {
+        let path = valve.join("files/lib/wine").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"fixture").unwrap();
+    }
+    assert_eq!(call("resume").unwrap()["ready"], true);
+    assert_eq!(launch().bridge.unwrap().len(), 3);
+    assert_eq!(call("resume").unwrap()["ready"], false);
+    assert_eq!(launch_tool(dir.path(), &steam, 42), Some(mobile::TOOL));
+    assert_eq!(selection(&paths, 42, Tool::Mobile).unwrap(), "missing");
 }
 
 #[test]

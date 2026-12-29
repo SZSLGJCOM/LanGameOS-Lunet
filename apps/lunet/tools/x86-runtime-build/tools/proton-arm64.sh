@@ -51,32 +51,6 @@ expected="$steam/steamapps/compatdata/$id"
 export STEAM_COMPAT_DATA_PATH="$expected"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH="$steam"
 
-# Steam starts Wine in compatdata/0 for its own D3D probes. Starting the
-# game's second wineserver in parallel can exceed Android's process budget.
-# Never delay the probe itself or count log lines from an earlier session.
-case "$id" in
-    3478050|4148240)
-        base=${LUNET_STEAM_SHADER_BASE:-}
-        case "$base" in
-            ''|*[!0-9]*) ;;
-            *)
-                log="$steam/logs/shader_log.txt"
-                waited=0
-                while [ "$waited" -lt 15 ]; do
-                    if [ -f "$log" ]; then
-                        # The minimal guest has coreutils but no grep.
-                        case $(tail -c "+$((base + 1))" "$log" 2>/dev/null) in
-                            *"base directory: /opt/steam/shader_cache_temp_dir_d3d12_64/fozpipelinesv"*) break ;;
-                        esac
-                    fi
-                    sleep 1
-                    waited=$((waited + 1))
-                done
-                echo "lunet-proton-arm64: D3D probe wait ${waited}s for $id" >&2
-                ;;
-        esac
-        ;;
-esac
 unset LUNET_STEAM_SHADER_BASE
 
 # Keep the official payload in place. No link may replace an existing file.
@@ -145,10 +119,33 @@ export PYTHONHOME="$rt" PATH="$PATH:$rt/bin"
 
 # Steam Cloud can populate an XP-style directory before the first launch.
 # Proton migrates it with copystat, including xattrs that the guest cannot remap.
+verb=$1 target=${2:-}
+entry="$tool/proton"
 user="$expected/pfx/drive_c/users/steamuser"
 for old in "Local Settings/Application Data" "Application Data" "My Documents"; do
     if [ -d "$user/$old" ] && [ ! -L "$user/$old" ]; then
-        exec "$rt/bin/python3.13" -Bs "$tool/proton-prefix.py" "$real/steamapps/compatdata/$id" "$@"
+        entry="$tool/proton-prefix.py"
+        set -- "$real/steamapps/compatdata/$id" "$@"
+        break
     fi
 done
-exec "$rt/bin/python3.13" -Bs "$tool/proton" "$@"
+set -- "$rt/bin/python3.13" -Bs "$entry" "$@"
+
+# Steam runs its D3D queries in compatdata/0. A shared lock follows each
+# query through exec and disappears on exit, even if the query crashes.
+probe="$steam/steamapps/compatdata/0"
+if [ -d "$probe" ] && [ ! -L "$probe" ] && command -v flock >/dev/null; then
+    case "$id/$verb" in
+        0/run)
+            case "${target##*/}" in
+                d3ddriverquery*.exe) set -- flock -s -F "$probe" "$@" ;;
+            esac
+            ;;
+        0/*) ;;
+        */run|*/waitforexitandrun)
+            # Only wait for probes that are running now. Never hold the lock in a game.
+            flock -w 15 9 9<"$probe" || echo "lunet-proton: continuing without waiting for the D3D probe" >&2
+            ;;
+    esac
+fi
+exec "$@"

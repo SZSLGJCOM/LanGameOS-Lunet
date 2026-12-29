@@ -41,6 +41,7 @@ internal fun verifyLinuxHotkeys(test: Instrumentation, activity: Activity, chrom
             !reachedGame
         } finally { event.recycle() }
     }
+    fun hotkey(label: String) = uiText(R.string.controls_hotkey, label)
     fun button(label: String) = lunetViews(activity).single { it.contentDescription == label }
     fun shortcut(label: String): Rect {
         val key = button(label)
@@ -63,24 +64,24 @@ internal fun verifyLinuxHotkeys(test: Instrumentation, activity: Activity, chrom
     }
 
     for ((label, scan) in listOf("Esc" to 0x01, "Tab" to 0x0f, "Enter" to 0x1c, "Space" to 0x39)) {
-        tapShortcut("快捷键 $label")
+        tapShortcut(hotkey(label))
         expectKey(scan, true)
         expectKey(scan, false)
         check(tapDuration >= 34L) { "$label was released within a single 30 Hz frame" }
     }
     test.onMainChecked("Tap Space while moving the stick") {
-        tapWhileMoving(chrome, shortcuts, shortcut("快捷键 Space"))
+        tapWhileMoving(chrome, shortcuts, shortcut(hotkey("Space")))
     }
     expectKey(0x39, true)
     expectKey(0x39, false)
     val esc = test.onMainChecked("Shortcut drag, cancellation and scroll ownership") {
-        val key = shortcut("快捷键 Esc")
+        val key = shortcut(hotkey("Esc"))
         val outside = Rect(key).apply { offset(0, height() * 2) }
         check(!touch(MotionEvent.ACTION_DOWN, outside))
         check(!touch(MotionEvent.ACTION_MOVE, key) && !touch(MotionEvent.ACTION_UP, key))
         check(touch(MotionEvent.ACTION_DOWN, key) && touch(MotionEvent.ACTION_CANCEL, key))
         val strip = shortcuts.getChildAt(0) as HorizontalScrollView
-        val start = shortcut("快捷键 Space")
+        val start = shortcut(hotkey("Space"))
         // Stop the drag before lifting. A fling consumes the next tap to brake,
         // and waitForIdleSync alone does not wait for scroll animations.
         val down = SystemClock.uptimeMillis() - 320
@@ -97,14 +98,14 @@ internal fun verifyLinuxHotkeys(test: Instrumentation, activity: Activity, chrom
     }
     test.waitForIdleSync()
     check(strokes.isEmpty()) { "A cancelled or scrolling touch sent $strokes" }
-    tapShortcut("快捷键 Ctrl+C")
+    tapShortcut(hotkey("Ctrl+C"))
     expectKey(0x1d, true, 1)
     expectKey(0x2e, true, 1)
     expectKey(0x2e, false, 1)
     expectKey(0x1d, false)
     test.onMainChecked("A failed chord releases Ctrl, back-to-back taps release in order") {
-        val copy = button("快捷键 Ctrl+C")
-        val paste = button("快捷键 Ctrl+V")
+        val copy = button(hotkey("Ctrl+C"))
+        val paste = button(hotkey("Ctrl+V"))
         rejectCopy = true
         check(copy.performClick())
         rejectCopy = false
@@ -121,7 +122,7 @@ internal fun verifyLinuxHotkeys(test: Instrumentation, activity: Activity, chrom
         expectKey(scan, false, 1)
         expectKey(0x1d, false)
     }
-    tapShortcut("隐藏快捷键栏")
+    tapShortcut(uiText(R.string.controls_hide_hotkeys))
     test.onMainChecked("Hidden shortcuts return touches to the game") {
         check(!shortcuts.isShown && strokes.isEmpty())
         check(!touch(MotionEvent.ACTION_DOWN, esc) && !touch(MotionEvent.ACTION_UP, esc))

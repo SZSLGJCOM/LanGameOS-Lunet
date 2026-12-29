@@ -29,6 +29,8 @@ object PlaySessionNative {
     /** Private launch configuration and recent compositor posts from the same live Wine session. */
     @JvmStatic external fun gameTrialWindow(handle: Long): String?
     @JvmStatic external fun stop(handle: Long)
+    /** Background preparation only. A stopped guest can still be releasing Steam's files. */
+    @JvmStatic external fun awaitGuestStop(timeoutMs: Long): Boolean
     /** Linux guest only: maps an Android gamepad key; true when it reached the guest pad. */
     @JvmStatic external fun linuxPadKey(handle: Long, keyCode: Int, pressed: Boolean): Boolean
     /** Linux guest only: one `MotionEvent.AXIS_*` value (sticks, triggers, hat). */

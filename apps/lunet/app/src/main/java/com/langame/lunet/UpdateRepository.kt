@@ -8,6 +8,15 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** An imported catalog always takes precedence, including when it differs from the APK. */
+internal fun UpdateFile.matchesSetup(installed: File, bundled: () -> String?): Boolean {
+    val bytes = if (installed.isFile) {
+        if (installed.length() != size) return false
+        installed.readBytes()
+    } else bundled()?.toByteArray() ?: return false
+    return bytes.size.toLong() == size && UpdateProtocol.sha(bytes) == sha256
+}
+
 internal class UpdateRepository(
     private val app: Context,
     private val config: UpdateConfig,
@@ -18,11 +27,14 @@ internal class UpdateRepository(
     private val abi = ComponentManager.abi(app)
     private val key = "$abi.$channel." + config.publicKey
     private val offline = UpdateSources.folder(app)
+    private val automatic = UpdateSources.mode(app) == UpdateSources.AUTO
+    private val useBundled = automatic && channel == "stable"
+    private val network = if (automatic) UpdateSources.network(app) else null
     private val transfer = UpdateTransfer({ UpdateSources.allowed(app, config, it) }, cancelled,
-        autoSwitch = UpdateSources.mode(app) == UpdateSources.AUTO)
+        autoSwitch = automatic)
     private val cache = File(app.cacheDir, "updates")
     private val endpoints = config.feeds.getValue(channel)
-    private val addresses = UpdateSources.order(app, endpoints)
+    private val addresses = UpdateSources.order(app, endpoints, network)
 
     private fun decode(text: String) = UpdateProtocol.release(text, config, channel, abi) { publicKey, manifest, signature ->
         val request = JSONObject().put("op", "verifyUpdate").put("root", ComponentManager.root(app).absolutePath)
@@ -92,10 +104,10 @@ internal class UpdateRepository(
             editor.putString("$key.setup", best.components?.sha256)
             editor.putString("$key.envelope", best.app?.let { results.first { it.release == best }.envelope })
             best.app?.let { editor.putLong("$key.code", it.code).putString("$key.apk", it.file.sha256) }
-            results.filter { it.index >= 0 && it.release == best }.minByOrNull { it.elapsed }?.let {
-                editor.putInt("fastest", it.index)
-            }
             check(editor.commit()) { uiText(R.string.update_record_failed) }
+            results.filter { it.index >= 0 && it.release == best }.minByOrNull { it.elapsed }?.let {
+                UpdateSources.routes.remember(network, endpoints[it.index], downloaded = false)
+            }
             return best
         }
     }
@@ -105,6 +117,9 @@ internal class UpdateRepository(
             release.fingerprint == preferences.getString("$key.digest", null)) { uiText(R.string.update_version_changed) }
     }
 
+    fun acceptsBundled(digest: String): Boolean = useBundled &&
+        (!preferences.contains(key) || preferences.getString("$key.setup", null) == digest)
+
     /** Only the APK's signed channel can provision a game without a source picker. */
     fun prepareGameCatalog(status: JSONObject): Boolean {
         val existing = status.optBoolean("catalogConfigured")
@@ -113,16 +128,15 @@ internal class UpdateRepository(
         if (existing && (status.optString("signature") != "verified" || !installed.isFile)) return false
         // The APK signs the initial catalog and both download locations. A known
         // newer catalog, an existing installation or a custom source always wins.
-        if (!existing && !installed.exists() && channel == "stable" && UpdateSources.mode(app) == UpdateSources.AUTO) {
+        if (!existing && !installed.exists() && useBundled) {
             val seed = DefaultSetupSource.bundledSetup(app)
             if (seed != null) {
                 val digest = UpdateProtocol.sha(seed.toByteArray())
-                val matches = { !preferences.contains(key) || preferences.getString("$key.setup", null) == digest }
-                if (matches()) {
+                if (acceptsBundled(digest)) {
                     verifyCatalog(seed)
                     if (cancelled()) throw DownloadCancelled()
                     synchronized(history) {
-                        if (matches() && UpdateSources.mode(app) == UpdateSources.AUTO && channel == UpdateSources.channel(app, config)) {
+                        if (acceptsBundled(digest) && UpdateSources.mode(app) == UpdateSources.AUTO && channel == UpdateSources.channel(app, config)) {
                             ComponentManager.importUpdate(app, seed)
                             return true
                         }
@@ -130,9 +144,8 @@ internal class UpdateRepository(
                 }
             }
         }
-        val report = checkUpdates()
-        if (!report.newSetup) return false
-        val release = report.release
+        val release = checkRelease()
+        if (release.components == null || (existing && !hasNewSetup(release))) return false
         val (bundle, _) = review(release)
         if (existing) {
             val old = installed.inputStream().use(SetupConfigInput::read)
@@ -147,13 +160,16 @@ internal class UpdateRepository(
     private fun hasNewSetup(release: UpdateRelease): Boolean {
         val spec = release.components ?: return false
         val active = File(ComponentManager.root(app), "setup.json")
-        return !active.isFile || active.length() != spec.size || UpdateProtocol.sha(active.readBytes()) != spec.sha256
+        return !spec.matchesSetup(active) {
+            if (useBundled && !ComponentManager.configured(app)) DefaultSetupSource.bundledSetup(app) else null
+        }
     }
 
     private fun obtain(spec: UpdateFile, progress: (Long) -> Unit): File {
         val file = spec.cachedIn(cache)
         val source = offline?.let { tree -> { UpdateSources.child(app, tree, spec.name) } }
-        transfer.obtain(spec, file, UpdateSources.order(app, spec.urls), progress, source)
+        val route = transfer.obtain(spec, file, UpdateSources.order(app, spec.urls, network), progress, source)
+        if (route != null && spec.name.endsWith(".apk")) UpdateSources.routes.remember(network, route, downloaded = true)
         return file
     }
 

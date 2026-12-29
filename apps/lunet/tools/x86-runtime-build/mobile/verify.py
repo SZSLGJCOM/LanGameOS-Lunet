@@ -45,7 +45,7 @@ def digest(path):
 
 
 def inputs():
-    paths = [RECIPE / name for name in ("sources.lock", "debs.lock", "dxvk.pins",
+    paths = [RECIPE / name for name in ("sources.lock", "debs.lock", "dxvk.pins", "patches/dxvk-sm3.patch",
              "cross/dxvk-arm64ec.ini", "cross/dxvk-i686.ini", "cross/dxvk-x86_64.ini")]
     paths += [HERE / name for name in ("build.sh", "source.py", "verify.py", "fex.patch", "dxvk.patch",
               "vkd3d.patch", "test-runtime.py", "test-fex.cpp", "test-dxvk.cpp", "test-vkd3d.c", "test-unixlib.cpp")]

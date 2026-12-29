@@ -31,6 +31,11 @@ The [packager](apps/lunet/build.ps1) expects `libproot.so`, `libproot-loader.so`
 
 The packager records bundled guest assets in `assets/guest/MANIFEST.sha256`. Android checks each file against this list before replacing the installed copy. The Mobile archive is a debug-only input. A release build strips debug sections from eligible library copies in the build directory and records both digests in `lunet-build.json`. The Gradle variant does not change the Rust profile. Supply a separately optimized JNI build for distribution.
 
+An ARM64 product build serving Proton Mobile 11.0-3.1 through 11.0-3.3 also needs the
+[verified D3D9 pair](apps/lunet/tools/x86-runtime-build/mobile/README.md#steam-已安装运行库)
+under `$runtime/mobile-d3d9`. The APK supplies those two libraries for the Steam
+session. The signed component, compatibility tool mapping and game launch options stay intact.
+
 For an emulator, build `lunet-core` for `x86_64-linux-android` with the x86_64 libxkbcommon directory. Select `-Abi x86_64`, use the matching JNI library and pass `-X86_64XkbcommonDir $env:LUNET_XKBCOMMON_LIB_DIR` in place of the ARM64 runtime directory. This checks the Android application and does not establish ARM64 game compatibility.
 
 Check an existing Steam image with `bash scripts/lunet-rootfs/verify-import.sh "$bundle"`. The device checks it again during import. See [interface checks](apps/lunet/design-qa.md) and [performance sampling](scripts/lunet-perf/README.md) for validation.

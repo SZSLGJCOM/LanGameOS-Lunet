@@ -4,14 +4,16 @@
 
 [GitHub 下载](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [GitCode 下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases) · [反馈问题](https://github.com/SZSLGJCOM/LanGameOS-Lunet/issues)
 
-**0.0.6 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
+**0.0.7 是早期版本。** 兼容性取决于游戏、芯片和系统。建议先备份存档，用一款小型游戏试跑。
 
 ### 在手机上玩 Steam 游戏
 
-1. 安装 [Lunet 0.0.6 安卓版](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.6/Lunet-0.0.6-arm64-v8a.apk)，也可用[国内下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.6/Lunet-0.0.6-arm64-v8a.apk)。
-2. 连接 Wi-Fi，进入 Steam 游戏库。首次使用点 **安装驱动并打开 Steam**，已有驱动时点 **打开 Steam**。Lunet 会自动匹配驱动并准备运行环境，约需下载 320 MiB。首次下载 Steam 启动器时，Lunet 会自动选择较快的官方线路。中途返回后，再点 **打开 Steam** 即可续传。随后 Steam 会自行更新客户端，另需数百 MB。
+1. 安装 [Lunet 0.0.7 安卓版](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.7/Lunet-0.0.7-arm64-v8a.apk)，也可用[国内下载](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases/download/v0.0.7/Lunet-0.0.7-arm64-v8a.apk)。
+2. 连接 Wi-Fi，进入 Steam 游戏库。首次使用点 **安装驱动并打开 Steam**，已有驱动时点 **打开 Steam**。Lunet 会匹配驱动并准备运行环境和 Windows 游戏所需的兼容工具，首次下载合计约 500 MB，实际大小以手机提示为准。中途返回后，再点 **打开 Steam** 即可续传。随后 Steam 会自行更新客户端，另需数百 MB。
 3. 在官方客户端登录，安装自己库里的游戏。下载完成后退出 Steam 会话，回到 Lunet 游戏库，选中游戏并启动。
-4. 对需要移动版 Proton 的 Windows 游戏，Lunet 会按需下载约 165 MB 的兼容工具。首次运行可能还会看到 Steam 的安装确认，按官方客户端的提示完成即可。
+4. 首次启动 Windows 游戏时，Steam 可能提示安装其他运行组件，按提示完成即可。已在 Steam 中为游戏指定的兼容工具会保留。
+
+下载游戏时，Steam 会自行选择内容服务器。若下载持续缓慢，可在 **Steam → 设置 → 下载** 中检查下载地区和带宽限制。网络速率降到零而磁盘仍在写入时，先等 Steam 完成解包。详见 [Steam 下载帮助](https://help.steampowered.com/zh-cn/faqs/view/5AC5-8056-E88F-F3FF)。
 
 无需手动解压镜像或配置 Wine。请为解压、Steam 更新和游戏留出空间。使用计费网络或空间不足时，先查看应用提示。游戏授权、反作弊和第三方启动器都可能影响兼容性。
 
@@ -27,7 +29,9 @@
 
 打开 **设置 → 更新中心** 即可检查更新、升级应用或提前准备 Steam 运行环境。升级正式版时请保留原应用，按系统提示确认安装。驱动只用于 Lunet，不会更换手机的系统驱动。
 
-0.0.6 沿用 0.0.2 的运行组件。首次安装可读取随应用签名的清单。联网更新会核对签名和文件摘要，下载中断时可切换线路续传。
+在 Redmi K50 Pro 上，从 0.0.5 或更早版本升级时，如果还没看到系统确认页就提示“安装已取消，当前版本已保留”，请从[发布页](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases)下载 0.0.6 或更新版本的 APK，用文件管理器打开并确认更新。**不要卸载旧版。** 这次覆盖安装完成后，后续升级可继续使用更新中心。
+
+0.0.7 沿用 0.0.2 的运行组件。首次安装可读取随应用签名的清单。联网更新会根据当前网络自动选择下载线路，核对签名和文件摘要。下载中断时可切换线路续传。
 
 离线更新时，把新版更新清单和安装包、0.0.2 的 `setup.json` 和所需组件包放到同一文件夹。组件可从 [GitHub](https://github.com/SZSLGJCOM/LanGameOS-Lunet/releases/tag/v0.0.2) 或 [GitCode](https://gitcode.com/SZSLGJCOM/LanGameOS-Lunet/releases/v0.0.2) 下载。Steam 客户端、官方依赖及游戏仍由 Steam 提供。
 

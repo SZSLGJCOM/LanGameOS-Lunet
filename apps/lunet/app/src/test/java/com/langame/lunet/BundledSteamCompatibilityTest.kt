@@ -4,7 +4,6 @@ import java.io.File
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -16,21 +15,13 @@ class BundledSteamCompatibilityTest {
         .inputStream().use { CommunityLibrary.read(it) }
     private val records = BundledSteamCompatibility.parse(asset)
 
-    @Test fun observationsAreBoundToVerifiedBuildsAndExistingLaunchChoices() {
+    @Test fun observationsAreBoundToVerifiedBuilds() {
         assertEquals(24532539L, records.getValue("3478050").buildId)
         assertEquals(26288945L, records.getValue("4148240").buildId)
         assertTrue(records.getValue("3478050").controls.contains("右摇杆"))
         assertTrue(records.getValue("4148240").controls.contains("方向键"))
-        val table = MiniJson.parse(File(main, "res/raw/steam_compatibility.json").readText(), strict = true) as Map<*, *>
-        val tools = table["games"] as Map<*, *>
-        assertEquals(SteamProtonTool.Mobile.id, tools["2445690"])
-        for (id in records.keys) {
-            val tool = tools[id] as String?
-            assertNotNull(SteamProtonPlan.selected(SteamProtonMode.Auto, tool))
-            assertNull(SteamProtonPlan.selected(SteamProtonMode.Original, tool))
-        }
-        // A Proton recommendation alone is not an observation of a particular game build.
-        assertEquals(SteamProtonTool.Mobile.id, tools["1384160"])
+        assertEquals(27646781L, records.getValue("2445690").buildId)
+        assertTrue(records.values.all { it.buildId > 0 })
         assertNull(records["1384160"])
         assertNull(records["570"])
     }

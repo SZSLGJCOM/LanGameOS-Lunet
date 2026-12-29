@@ -15,6 +15,7 @@ internal class SteamStartup(
     private val steamDir: File,
     private val game: String? = null,
     setupTool: SteamProtonTool? = null,
+    resumeDefault: ((String) -> Boolean)? = null,
 ) {
     // Only a client-only session accepts new commands from the library.
     val clientDir = steamDir.takeIf { game == null }
@@ -48,13 +49,15 @@ internal class SteamStartup(
     private val bootstrap = LogCursor(File(steamDir, "logs/bootstrap_log.txt"))
     private val login = LogCursor(File(steamDir, "logs/steamui_login.txt"))
     private val html = clientDir?.let { LogCursor(File(it, "logs/steamui_html.txt")) }
-    private val console = game?.let { LogCursor(File(steamDir, "logs/console_log.txt")) }
+    private val console = LogCursor(File(steamDir, "logs/console_log.txt"))
+    private var resume = resumeDefault.takeIf { setupTool == null }
+    private var nextCheck = 0L
     private var progress: Progress? = null
     private var lastChange = 0L
     private var firstPicture: Long? = null
     private var gameActionSeen = false
     @Volatile private var finished = setupTool != null
-    data class Setup(val dir: File, val game: String, val tool: SteamProtonTool)
+    data class Setup(val dir: File, val game: String, val tool: SteamProtonTool, val inherited: Boolean = false)
     private var setup = setupTool?.let { Setup(steamDir, requireNotNull(game), it) }
     private var setupStarted: Long? = null
     private var setupComplete = false
@@ -73,34 +76,23 @@ internal class SteamStartup(
     /** Called by the session I/O poll. A login prompt or unfamiliar state belongs to Steam. */
     @Synchronized
     fun poll(now: Long, status: String?): Progress? {
-        if (finished && signedIn && setup == null) return null
+        if (finished && signedIn && setup == null && resume == null) return null
         val presented = GuestLaunchStatus.firstPresent(status)
         if (presented && firstPicture == null) firstPicture = now
         // lunet-steam disables host export for the client. lunet-proton restores it
         // for the game. The compositor reports this path only after a successful post.
         if (presented && gameFrame(status)) {
             setup = null
+            resume = null
             waitingForCredentials = false
             signedIn = true
             dismiss()
             return null
         }
         if (finished) {
-            // Steam resolves both depots as part of this game launch. Its stock
-            // container can exit immediately on Android. Never restart a game
-            // that reached a frame, another title, or a later manual launch.
-            if (setup != null && !setupComplete) {
-                console?.read { line ->
-                    when {
-                        "Game process added : AppID $game " in line && "SteamLinuxRuntime_4-arm64" in line ->
-                            setupStarted = now
-                        "Game process added : AppID " in line -> setup = null
-                        "Game process removed: AppID $game " in line -> {
-                            setupComplete = setupStarted?.let { now - it < Phase.GameProcess.timeoutMs } == true
-                            if (!setupComplete) setup = null
-                        }
-                    }
-                }
+            if (!setupComplete && (setup != null || resume != null && now >= nextCheck)) {
+                nextCheck = now + 1000
+                console.read { observeProcess(it, now) }
             }
             // Steam can show the form after the player has dismissed the loading screen.
             readLogin { }
@@ -129,7 +121,9 @@ internal class SteamStartup(
         html?.read { line ->
             if ("CreateMainWindow:" in line) dismiss()
         }
-        console?.read { line ->
+        if (game != null || resume != null) console.read { line ->
+            observeProcess(line, now)
+            if (game == null) return@read
             if ("Game process removed: AppID $game " in line) dismiss()
             if ("GameAction [AppID $game," in line && " : LaunchApp " in line) {
                 gameActionSeen = true
@@ -157,6 +151,31 @@ internal class SteamStartup(
         if (finished) return null
         if (current?.phase == Phase.Login && now - lastChange >= 5_000L) return Progress(Phase.Server)
         return current ?: Progress(Phase.Starting)
+    }
+
+    // The stock runtime can exit before a frame on Android. Only the first
+    // launch in a session may complete setup. Ignore helpers and stale exits.
+    private fun observeProcess(line: String, now: Long) {
+        val added = "Game process added : AppID "
+        if (added in line) {
+            val id = line.substringAfter(added).substringBefore(' ')
+            if (setupStarted != null || game != null && id != game ||
+                !SteamClientAction.validAppId(id) || "SteamLinuxRuntime_4-arm64" !in line) {
+                setup = null
+                resume = null
+                return
+            }
+            if (resume != null) setup = Setup(steamDir, id, SteamProtonTool.Mobile, inherited = true)
+            if (setup != null) setupStarted = now
+            return
+        }
+        val candidate = setup ?: return
+        val start = setupStarted ?: return
+        if ("Game process removed: AppID ${candidate.game} " !in line || setupComplete) return
+        setupComplete = now - start < Phase.GameProcess.timeoutMs &&
+            (!candidate.inherited || resume?.invoke(candidate.game) == true)
+        resume = null
+        if (!setupComplete) setup = null
     }
 
     private fun readLogin(report: (Phase) -> Unit) {

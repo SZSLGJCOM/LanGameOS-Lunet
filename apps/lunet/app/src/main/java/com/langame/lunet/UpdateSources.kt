@@ -1,6 +1,7 @@
 package com.langame.lunet
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
@@ -10,15 +11,48 @@ import java.net.URI
 import java.net.URL
 import java.util.Locale
 
+/** A completed package is better evidence than a small feed response on the same network. */
+internal class DownloadRoutes {
+    private var network: Long? = null
+    private var provider: String? = null
+    private var fromPackage = false
+
+    @Synchronized
+    fun remember(network: Long?, url: String, downloaded: Boolean) {
+        if (network == null || !UpdateProtocol.https(url)) return
+        if (this.network == network && fromPackage && !downloaded) return
+        this.network = network
+        provider = UpdateProtocol.provider(url)
+        fromPackage = downloaded
+    }
+
+    @Synchronized
+    fun order(urls: List<String>, network: Long?, country: String): List<String> {
+        val preferred = provider.takeIf { network == this.network }
+        val regional = if (country == "CN") "gitcode.com" else "github.com"
+        val first = preferred?.let { name -> urls.firstOrNull { UpdateProtocol.provider(it) == name } }
+            ?: urls.firstOrNull { UpdateProtocol.provider(it) == regional }
+        if (first == null || first == urls.firstOrNull()) return urls
+        return listOf(first) + (urls - first)
+    }
+}
+
 internal object UpdateSources {
     const val AUTO = "auto"
     const val CUSTOM = "custom"
     const val FOLDER = "folder"
     const val CONFIG = "lunet-update/config.json"
+    val routes = DownloadRoutes()
+
+    fun network(context: Context) = context.getSystemService(ConnectivityManager::class.java)?.activeNetwork?.networkHandle
 
     fun prefs(context: Context) = context.getSharedPreferences("lunet.updates", Context.MODE_PRIVATE)
     fun channel(context: Context, config: UpdateConfig) = config.channel(prefs(context).getString("channel", null))
-    fun mode(context: Context) = prefs(context).getString("source", null) ?: AUTO
+    fun mode(context: Context) = when (prefs(context).getString("source", null)) {
+        FOLDER -> FOLDER
+        CUSTOM -> CUSTOM
+        else -> AUTO
+    }
     fun folder(context: Context) = if (mode(context) == FOLDER) prefs(context).getString(FOLDER, null)?.let(Uri::parse) else null
 
     fun config(context: Context): UpdateConfig? {
@@ -49,26 +83,14 @@ internal object UpdateSources {
         }
     }
 
-    fun order(context: Context, urls: List<String>): List<String> {
+    fun order(context: Context, urls: List<String>, network: Long?): List<String> {
         if (urls.isEmpty() || !urls.all { UpdateProtocol.https(it) }) return urls
-        val mode = mode(context)
-        val preferences = prefs(context)
-        if (mode == CUSTOM) {
-            val custom = preferences.getString(CUSTOM, null) ?: return urls
+        if (mode(context) == CUSTOM) {
+            val custom = prefs(context).getString(CUSTOM, null) ?: return urls
             val name = runCatching { UpdateProtocol.fileName(urls.first()) }.getOrNull() ?: return urls
             return (listOf("$custom/$name") + urls).distinct()
         }
-        val preference = mode.toIntOrNull() ?: preferences.getInt("fastest", -1)
-        return prioritize(urls, preference, Locale.getDefault().country)
-    }
-
-    /** Region only breaks the tie before the first successful timed check. */
-    internal fun prioritize(urls: List<String>, preference: Int, country: String): List<String> {
-        val first = urls.getOrNull(preference) ?: if (country == "CN") {
-            urls.firstOrNull { UpdateProtocol.provider(it) == "gitcode.com" }
-        } else null
-        if (first == null || first == urls.firstOrNull()) return urls
-        return listOf(first) + (urls - first)
+        return routes.order(urls, network, Locale.getDefault().country)
     }
 
     fun allowed(context: Context, config: UpdateConfig, address: String): Boolean {

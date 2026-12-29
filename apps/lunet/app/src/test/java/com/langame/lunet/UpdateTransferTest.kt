@@ -35,6 +35,20 @@ class UpdateTransferTest {
         }
     }
 
+    @Test fun bundledCatalogAvoidsAFalseUpdateButNeverMasksAnImportedCatalog() {
+        val active = root.root.resolve("setup.json")
+        val seed = """{"catalog":"初始配置"}"""
+        val bytes = seed.toByteArray()
+        val setup = UpdateFile(bytes.size.toLong(), UpdateProtocol.sha(bytes), emptyList())
+        assertTrue(setup.matchesSetup(active) { seed })
+        assertFalse(setup.matchesSetup(active) { null })
+        assertFalse(setup.matchesSetup(active) { seed + "\n" })
+        active.writeText(seed.replace("初始", "其他"))
+        assertFalse(setup.matchesSetup(active) { error("Must use installed bytes") })
+        active.writeBytes(bytes)
+        assertTrue(setup.matchesSetup(active) { error("Must use installed bytes") })
+    }
+
     @Test fun anUnavailableFeedOnlyAllowsAnIntactNewerDownload() {
         val release = UpdateRelease("stable", 5, "signed", "", AppRelease("0.0.5", 15, spec), null)
         val job = UpdateTransfer({ false }, { false }) { error("Must not use the network") }
@@ -58,11 +72,11 @@ class UpdateTransferTest {
             requests++
             Response(it, data = payload)
         }
-        job.obtain(spec, file, sources, {})
+        assertNull(job.obtain(spec, file, sources, {}))
         assertEquals(0, requests)
 
         file.writeBytes(ByteArray(payload.size))
-        job.obtain(spec, file, sources, {})
+        assertEquals(first, job.obtain(spec, file, sources, {}))
         assertEquals(1, requests)
         assertArrayEquals(payload, file.readBytes())
     }
@@ -74,7 +88,7 @@ class UpdateTransferTest {
             else Response(it, 206, payload.drop(3).toByteArray(), "bytes 3-7/8").also(requests::add)
         }
         val file = root.newFile()
-        job.obtain(spec, file, sources, {})
+        assertEquals(second, job.obtain(spec, file, sources, {}))
         assertArrayEquals(payload, file.readBytes())
         assertEquals("bytes=3-", requests.last().getRequestProperty("Range"))
         assertTrue(requests.all { it.closed })
@@ -96,7 +110,8 @@ class UpdateTransferTest {
                     else Response(url, 206, data.copyOfRange(offset, data.size), "bytes $offset-${data.lastIndex}/${data.size}")
                 reply.also(requests::add)
             }
-            job.obtain(release, file, sources, { now += 8_000_000_000L })
+            val route = job.obtain(release, file, sources, { now += 8_000_000_000L })
+            assertEquals(if (missing) first else second, route)
             assertEquals(if (missing) listOf(first, second, first) else sources, requests.map { it.url.toString() })
             assertTrue(resume in (prefix + 1) until data.size)
             assertEquals("bytes=$resume-", requests[1].getRequestProperty("Range"))
@@ -163,7 +178,7 @@ class UpdateTransferTest {
         fun open() = object : ByteArrayInputStream(payload) {
             override fun skip(n: Long): Long = super.skip(n).also(skipped::add)
         }.also { opens++ }
-        job.obtain(spec, file, sources, {}, ::open)
+        assertNull(job.obtain(spec, file, sources, {}, ::open))
         assertEquals(1, opens)
         assertEquals(listOf(3L), skipped)
         assertArrayEquals(payload, file.readBytes())

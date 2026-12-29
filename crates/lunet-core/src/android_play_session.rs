@@ -159,6 +159,18 @@ pub extern "system" fn Java_com_langame_lunet_PlaySessionNative_stop(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_langame_lunet_PlaySessionNative_awaitGuestStop(
+    unowned_env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    timeout_ms: jlong,
+) -> jboolean {
+    native_entry(unowned_env, |_env| {
+        u64::try_from(timeout_ms)
+            .is_ok_and(|ms| guest::await_stop(std::time::Duration::from_millis(ms)))
+    })
+}
+
 /// Desktop sessions only: asks KDE Plasma to log out (`plasma-quit`) and records that the app
 /// asked, so the end reads `session_end=host_stop`. False for any other or closed session, or
 /// when the request cannot be written; the app then stops the session.

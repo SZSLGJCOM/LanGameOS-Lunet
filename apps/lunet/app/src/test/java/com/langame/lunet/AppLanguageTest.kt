@@ -24,12 +24,11 @@ class AppLanguageTest {
     }
 
     @Test
-    fun updateChoicesDescribeRoutesWithoutShowingHosts() {
-        val urls = listOf("api.gitcode.com", "raw.githubusercontent.com", "mirror.example.org")
-        fun labels() = urls.mapIndexed { index, host -> UpdateOptions.routeLabel(index, "https://$host/updates.json") }
-        assertEquals(listOf("国内线路优先", "海外线路优先", "优先使用线路 3"), labels())
+    fun updateMethodNamesDescribeHowFilesAreObtainedWithoutShowingHosts() {
+        val modes = listOf(UpdateSources.AUTO, UpdateSources.FOLDER, UpdateSources.CUSTOM)
+        assertEquals(listOf("在线更新", "离线目录", "自定义镜像"), modes.map(UpdateOptions::methodLabel))
         withUiStrings(XmlUiStrings(AppLanguage.English)) {
-            assertEquals(listOf("Prefer downloads in China", "Prefer global downloads", "Prefer route 3"), labels())
+            assertEquals(listOf("Online", "Offline folder", "Custom mirror"), modes.map(UpdateOptions::methodLabel))
         }
     }
 

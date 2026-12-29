@@ -253,6 +253,30 @@ try {
                 'wine-media-arm64ec.tar.zst'   = $GuestWineMedia
                 'dxvk-sarek-arm64ec.tar.zst'   = $GuestDxvkSarek
             }
+            # Existing signed Steam tools are immutable. Supply the reviewed
+            # ARM64X + WoW64 pair together for Mobile, including old installs.
+            $mobileDxvk = Join-Path $GuestRuntimeLibraryDir 'mobile-d3d9'
+            $setup = if ($env:LUNET_SETUP_ASSETS) { Join-Path $env:LUNET_SETUP_ASSETS 'lunet-setup\default-setup.json' }
+            $shipsMobile = $setup -and (Test-Path -LiteralPath $setup -PathType Leaf) -and
+                (Select-String -LiteralPath $setup -SimpleMatch 'proton-lunet-mobile-arm64' -Quiet)
+            if ((Test-Path -LiteralPath $mobileDxvk) -or ($shipsMobile -and $Variant -ceq 'Release')) {
+                $receipt = Join-Path $lunetRoot '..\..\crates\lunet-core\src\steam_proton\mobile-d3d9.json'
+                foreach ($entry in (Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json)) {
+                    $source = Join-Path $mobileDxvk $entry.file
+                    if (!(Test-Path -LiteralPath $source -PathType Leaf) -or
+                        (Get-Item -LiteralPath $source).Length -ne $entry.size -or
+                        (Get-FileHash -LiteralPath $source).Hash.ToLowerInvariant() -cne $entry.sha256) {
+                        throw "Missing or mismatched Mobile D3D9 file: $source. Run mobile/export-d3d9.py."
+                    }
+                    $assets[$entry.file] = $source
+                }
+                $name = 'dxvk-d3d9-notices.txt'
+                $source = Join-Path $mobileDxvk $name
+                if (!(Test-Path -LiteralPath $source -PathType Leaf) -or !(Get-Item -LiteralPath $source).Length) {
+                    throw "Mobile D3D9 notices are missing: $source"
+                }
+                $guestInputs[$name] = @{ Path = $source; Sha256 = (Get-FileHash -LiteralPath $source).Hash.ToLowerInvariant() }
+            }
             foreach ($name in $assets.Keys) {
                 $override = $assets[$name]
                 $source = if ($override) { $override } else { Join-Path $GuestRuntimeLibraryDir $name }

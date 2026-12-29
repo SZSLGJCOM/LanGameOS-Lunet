@@ -270,6 +270,32 @@ pub enum HostPoolError {
     ModifierUnknown,
 }
 
+/// Turnip's fdl6_layout reserves a complete four-row GPU tile at the end
+/// of the last mip, even for linear images. Gralloc may already provide
+/// those bytes. Only grow a short *linear* allocation, never AFBC geometry.
+pub fn scanout_storage_height(image: &HostExportImage) -> Result<u32, HostPoolError> {
+    if image.modifier != crate::present_transfer::DRM_FORMAT_MOD_LINEAR {
+        return Ok(image.height);
+    }
+    let [plane] = image.planes.as_slice() else {
+        return Err(HostPoolError::ExportFailed);
+    };
+    if image.width == 0 || image.height == 0 || image.layers != 1 || plane.offset != 0
+        || plane.stride < u64::from(image.width) * 4
+    {
+        return Err(HostPoolError::BadSize);
+    }
+    let rows = image.height.checked_next_multiple_of(4).ok_or(HostPoolError::BadSize)?;
+    let bytes = plane.stride.checked_mul(u64::from(rows)).ok_or(HostPoolError::BadSize)?;
+    if image.alloc_size >= bytes {
+        Ok(image.height)
+    } else if rows > image.height {
+        Ok(rows)
+    } else {
+        Err(HostPoolError::BadSize)
+    }
+}
+
 /// The guest WSI imports one plane at offset zero. Only AFBC uses the
 /// separate header alignment and body offset fields.
 pub(crate) fn scanout_layout_ok(
@@ -933,6 +959,29 @@ mod tests {
         );
         assert_eq!(requests, [AHB_FORMAT_B8G8R8A8_UNORM]);
         assert_eq!(chosen, Ok(bgra));
+    }
+
+    #[test]
+    fn linear_storage_uses_measured_pitch_and_capacity() {
+        let mut image = k50_image();
+        image.height = 698;
+        assert_eq!(scanout_storage_height(&image), Ok(698)); // AFBC
+        image.modifier = crate::present_transfer::DRM_FORMAT_MOD_LINEAR;
+        image.width = 1280;
+        image.planes[0].stride = 5120;
+        image.alloc_size = 3_575_808;
+        assert_eq!(scanout_storage_height(&image), Ok(700));
+        image.alloc_size = 3_584_000;
+        assert_eq!(scanout_storage_height(&image), Ok(698));
+        image.planes[0].stride = 5376;
+        assert_eq!(scanout_storage_height(&image), Ok(700));
+        image.height = 700;
+        assert_eq!(scanout_storage_height(&image), Err(HostPoolError::BadSize));
+        image.planes[0].stride = u64::MAX;
+        assert_eq!(scanout_storage_height(&image), Err(HostPoolError::BadSize));
+        image.height = u32::MAX;
+        image.planes[0].stride = 5120;
+        assert_eq!(scanout_storage_height(&image), Err(HostPoolError::BadSize));
     }
 
     #[test]

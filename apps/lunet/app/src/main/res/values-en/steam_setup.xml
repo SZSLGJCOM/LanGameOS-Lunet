@@ -160,7 +160,6 @@
     <string name="steam_installing_tool">Installing compatibility tool</string>
     <string name="steam_tool_installed">Installed %1$s</string>
     <string name="steam_change_tool">Change or restore this setting under “Launch method” for each game.</string>
-    <string name="steam_auto_tool">Auto · Use %1$s via Steam</string>
     <string name="steam_auto_original">Auto · Choose for each game</string>
     <string name="steam_use_tool">Use %1$s via Steam</string>
     <string name="steam_original">Original launch method</string>

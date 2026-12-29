@@ -209,8 +209,9 @@ class ComponentSetupImportFragment : android.app.Fragment() {
         ) {
             val summary = preview.summary
             val signed = summary.getString("signature") == "verified"
-            val sheet = if (preview.fromUpdate) {
-                val note = if (UpdateSources.folder(activity) == null) R.string.setup_online_selection else R.string.setup_offline_selection
+            val sheet = if (preview.managed) {
+                val offline = summary.optBoolean("offline") || UpdateSources.folder(activity) != null
+                val note = if (offline) R.string.setup_offline_selection else R.string.setup_online_selection
                 LunetSheet(activity, ComponentSetupText.title).text(uiText(note))
             } else {
                 // A stand-alone catalog signature does not cover the supplied hosts or proxy.

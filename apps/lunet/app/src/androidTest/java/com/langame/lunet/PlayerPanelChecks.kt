@@ -37,7 +37,7 @@ internal fun checkSteamSetup(test: Instrumentation, activity: Activity, shot: (S
         shot("14a-steam-download")
         test.onMainChecked("Show interrupted Steam download") {
             overlay.render(SteamSetupUiModel.failed(SteamBootstrap.Phase.Download,
-                "网络连接中断。请检查网络后重试。", 42 * mb, 100 * mb))
+                uiText(R.string.steam_interrupted), 42 * mb, 100 * mb))
         }
         test.waitForIdleSync()
         SystemClock.sleep(350)
@@ -47,7 +47,7 @@ internal fun checkSteamSetup(test: Instrumentation, activity: Activity, shot: (S
             check(actions.size == 3)
             checkHomeActions(actions, allowLabel = true)
             val retry = actions.first() as Button
-            check(retry.text == "继续下载" && retry.performClick() && retries == 1 && cancels == 0)
+            check(retry.text == uiText(R.string.steam_resume) && retry.performClick() && retries == 1 && cancels == 0)
             overlay.render(SteamSetupUiModel.fromProgress(SteamBootstrap.Progress(SteamBootstrap.Phase.Download)))
             val cancel = controls().filterIsInstance<ImageButton>().single()
             check(cancel.contentDescription == HomeUiText.takeoverCancel && cancel.performClick() && cancels == 1)
@@ -95,24 +95,31 @@ internal fun checkPlayerSheets(test: Instrumentation, activity: Activity) {
         fun rows(sheet: LunetSheet) = descendants(requireNotNull(sheet.dialog.window).decorView).filter {
             it.isClickable && it.contentDescription != null && it.contentDescription != HomeUiText.close
         }
-        fun labels(sheet: LunetSheet) = rows(sheet).map { it.contentDescription.toString().substringBefore('，') }
+        fun labels(sheet: LunetSheet) = rows(sheet).map { it.contentDescription.toString() }
+        fun action(label: String, description: String) = uiText(R.string.label_and_description, label, description)
         val sources = LunetSheet(activity, ComponentSetupText.title)
         sources.setupSources(fetchDefault = { choices += "fetch" }, pickLocal = { choices += "pick" })
         sources.show()
         check(choices.isEmpty())
-        check(labels(sources) == listOf(ComponentSetupText.acquireDefault, ComponentSetupText.pickSetup))
+        check(labels(sources) == listOf(
+            action(ComponentSetupText.acquireDefault, ComponentSetupText.acquireDefaultDesc),
+            action(ComponentSetupText.pickSetup, ComponentSetupText.pickSetupDesc),
+        ))
         check(rows(sources).last().performClick() && choices == listOf("pick"))
         val local = LunetSheet(activity, ComponentSetupText.title)
         local.setupSources(fetchDefault = null) { choices += "retry" }
         local.show()
-        check(labels(local) == listOf("重新选择文件"))
+        check(labels(local) == listOf(uiText(R.string.setup_pick_again)))
         local.dialog.dismiss()
         val failed = LunetSheet(activity, ComponentSetupText.unavailableTitle)
         failed.setupFailureActions(SetupOfferCase.Unsupported, { choices += "retry" },
             { choices += "stream" }, { choices += "details" })
         failed.show()
         check(choices == listOf("pick"))
-        check(labels(failed) == listOf(ComponentSetupText.openStream, ComponentSetupText.details))
+        check(labels(failed) == listOf(
+            action(ComponentSetupText.openStream, ComponentSetupText.openStreamDesc),
+            action(ComponentSetupText.details, ComponentSetupText.detailsDesc),
+        ))
         check(rows(failed).first().performClick() && choices == listOf("pick", "stream"))
     }
     val unpin = uiText(R.string.setup_unpin, "DXVK")
@@ -135,7 +142,7 @@ internal fun checkPlayerSheets(test: Instrumentation, activity: Activity) {
         SelfRepairScreen.sharedPrefixReset(activity, "vkcube", {}, { deleted = true }).show()
     }
     test.awaitUi("Cancel is focused before deleting shared saves") {
-        reset.currentFocus?.contentDescription == "取消"
+        reset.currentFocus?.contentDescription == uiText(R.string.action_cancel)
     }
     back(reset)
     check(!deleted)
@@ -162,14 +169,16 @@ internal fun checkPlayerSheets(test: Instrumentation, activity: Activity) {
     shot("game-performance")
     test.onMainChecked("Performance choices retain space for text and touch") {
         val choices = descendants(requireNotNull(settings.window).decorView).filterIsInstance<Button>()
-        val positions = choices.filter { it.text == "顶部" || it.text == "底部" }
+        val positions = choices.filter { it.text == uiText(R.string.hud_top) || it.text == uiText(R.string.hud_bottom) }
         check(positions.size == 2 && positions.all { it.width < activity.dp(120) })
         check(choices.all { it.height >= activity.dp(48) && it.layout.getEllipsisCount(0) == 0 })
     }
     back(settings)
 
     val roomHint = "房间码不正确，请核对房主显示的六位数字"
-    check(playerMessage(roomHint) == roomHint)
+    // Native Chinese hints stay in Details when the player uses English.
+    val chinese = activity.resources.configuration.locales[0].language == AppLanguage.Chinese.locale.language
+    check(playerMessage(roomHint) == if (chinese) roomHint else null)
     check(playerMessage("无法写入街机存档：No space left (os error 28)") == null)
     check(playerMessage("无法读取 /data/user/0/example") == null)
     val hide = PadAutoHide().apply { onGamepadInput(SystemClock.uptimeMillis()) }

@@ -5,13 +5,12 @@
     <string name="setup_download_invalid_redirect">The source returned an invalid redirect URL.</string>
     <string name="setup_download_untrusted_redirect">The source redirected to an unapproved URL.</string>
     <string name="setup_download_redirects">Too many redirects.</string>
-    <string name="setup_download_interrupted">The connection to the download source was interrupted</string>
     <string name="setup_desktop_first">Finish installing the desktop on the Linux tab first.</string>
     <string name="setup_offline_excluded">Online updates are unavailable for this offline test configuration.</string>
     <string name="setup_source_changed">The component source differs from the verified configuration.</string>
     <string name="setup_missing_sha">The offline component has no SHA-256 digest.</string>
     <string name="setup_no_mirrors">No component download source is available.</string>
-    <string name="setup_http_error">Download source temporarily unavailable (HTTP %1$d)</string>
+    <string name="setup_http_error">Download temporarily unavailable (HTTP %1$d)</string>
     <string name="setup_volume_invalid_response">Invalid response for the component download.</string>
     <string name="setup_volume_bad_length">The file size reported by the source differs from the catalog</string>
     <string name="setup_volume_progress_changed">Download progress changed. Try again.</string>
@@ -23,7 +22,7 @@
     <string name="setup_default_too_large">The configuration exceeds 1 MiB.</string>
     <string name="setup_default_length_mismatch">Configuration size differs from the server response</string>
     <string name="setup_default_failed">Can’t get the default configuration. Check your network or proxy settings and try again.</string>
-    <string name="setup_default_missing">No component catalog is included in this offline build.</string>
+    <string name="setup_default_missing">This release does not include the required component catalog.</string>
     <string name="setup_offline_size_error">The offline component size differs from the catalog. Check your app package.</string>
     <string name="setup_offline_invalid_source">An offline configuration can only use bundled components. Other sources and proxies are not supported.</string>
     <string name="setup_offline_invalid_fingerprint">Invalid fingerprint for the previous offline configuration.</string>

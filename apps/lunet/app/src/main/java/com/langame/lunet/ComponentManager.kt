@@ -350,6 +350,16 @@ internal object ComponentManager {
     private fun libraryRequest(context: Context, op: String): JSONObject =
         JSONObject().put("root", root(context).absolutePath).put("op", op)
 
+    private fun steamSetupState(context: Context, dir: File, game: String, scope: String): JSONObject =
+        call(libraryRequest(context, "steamProton").put("scope", scope)
+            .put("steamDir", dir.absolutePath).put("game", game))
+
+    fun hasPendingSteamSetup(context: Context, dir: File, game: String): Boolean =
+        steamSetupState(context, dir, game, "pending").getBoolean("pending")
+
+    fun canResumeSteam(context: Context, dir: File, game: String): Boolean =
+        steamSetupState(context, dir, game, "resume").getBoolean("ready")
+
     fun steamLibrary(context: Context, dir: File, transfersOnly: Boolean = false): SteamClientSnapshot {
         val op = if (transfersOnly) "steamTransfers" else "library"
         val data = call(libraryRequest(context, op).put("steamDir", dir.absolutePath))
@@ -481,6 +491,7 @@ internal object ComponentManager {
         cancelled = false
         request(context, "recover", desktop = desktop)
         var mirrors: ComponentMirrors? = null
+        var network: Long? = null
         while (true) {
             if (cancelled) throw DownloadCancelled()
             val plan = request(context, "offset", id, desktop = desktop)
@@ -505,9 +516,11 @@ internal object ComponentManager {
                         if (plan.isNull("partSize")) null else plan.getLong("partSize"),
                         { cancelled }, progress,
                     )) break
-                val ordered = if (verified) UpdateSources.order(context, primary) else primary
+                val automatic = verified && UpdateSources.mode(context) == UpdateSources.AUTO
+                if (automatic && primary.size > 1) network = UpdateSources.network(context)
+                val ordered = if (verified) UpdateSources.order(context, primary, network) else primary
                 check(ordered.isNotEmpty()) { uiText(R.string.setup_no_mirrors) }
-                mirrors = ComponentMirrors(ordered, verified && UpdateSources.mode(context) == UpdateSources.AUTO)
+                mirrors = ComponentMirrors(ordered, automatic)
             }
             try {
                 transfer(context, id, plan, mirrors, verified, progress)
@@ -523,6 +536,7 @@ internal object ComponentManager {
         if (cancelled) throw DownloadCancelled()
         installing()
         request(context, "install", id, desktop = desktop)
+        mirrors?.let { UpdateSources.routes.remember(network, it.urls[it.index], downloaded = true) }
     }
 
     /** Fetch one volume. Rust derives the URL suffix and validates ranges relative to this volume. */

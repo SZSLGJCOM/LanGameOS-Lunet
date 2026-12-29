@@ -8,6 +8,11 @@ internal enum class SteamProtonTool(val id: String, val label: String, val mode:
     Mobile("proton-lunet-mobile-arm64", "Lunet Proton Mobile 11 (ARM64)", SteamProtonMode.Mobile, "mobile");
 
     fun operation(op: String): String = if (this == Mobile) "mobile-$op" else op
+
+    companion object {
+        fun forLaunch(mode: SteamProtonMode, pendingSetup: Boolean): SteamProtonTool? =
+            if (mode == SteamProtonMode.Auto && pendingSetup) Mobile else entries.firstOrNull { it.mode == mode }
+    }
 }
 
 internal data class SteamProtonPlan(
@@ -35,13 +40,6 @@ internal data class SteamProtonPlan(
     companion object {
         const val PROTON = "4628740"
         const val RUNTIME = "4185400"
-
-        fun selected(mode: SteamProtonMode, recommendation: String?): SteamProtonTool? = when (mode) {
-            SteamProtonMode.Auto -> SteamProtonTool.entries.firstOrNull { it.id == recommendation }
-            SteamProtonMode.Enabled -> SteamProtonTool.Overlay
-            SteamProtonMode.Mobile -> SteamProtonTool.Mobile
-            SteamProtonMode.Original -> null
-        }
 
         fun dependencyName(id: String): String = when (id) {
             PROTON -> "Proton 11.0 (ARM64)"

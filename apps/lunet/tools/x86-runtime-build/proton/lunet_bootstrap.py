@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 import default_pfx
@@ -43,6 +44,106 @@ def link_steam_bridge(compatdata, env):
     for dst, src in missing:
         dst.symlink_to(os.path.relpath(src, dst.parent))
     env["WINEDLLPATH"] += ":" + str(bridge)
+    bind_steam_compilers(steam, windows, env)
+
+
+# Steamworks Shared, DirectX End-User Runtimes (June 2010). Only the 32-bit
+# compiler is needed for FX 2.0. Keep Wine's D3DX and the selected D3D driver.
+_COMPILERS = (
+    ("Aug2009_D3DCompiler_42_x86.cab", "d3dcompiler_42.dll",
+     "36c9be8c55f721c38110d56a6ccada672e7566d89f77c738c94fcdf1a584ecf4",
+     "6c976311406c23aa71018d274da0ecdef43b6e3a3b0b01e941a5e8e4e974386c"),
+    ("Jun2010_D3DCompiler_43_x86.cab", "d3dcompiler_43.dll",
+     "417eebd5b19f45c67c94c2d2ba8b774c0fc6d958b896d7b1ac12cf5a0ea06e0e",
+     "2f23182ec6f4889397ac4bf03d62536136c5bdba825c7d2c4ef08c827f3a8a1c"),
+)
+
+
+def _compiler_bytes(cabinet, dll):
+    """Read the first entry of a pinned cabinet using the Steam rootfs's libarchive."""
+    import ctypes as c
+
+    lib = c.CDLL("libarchive.so.13")
+    ptr = c.c_void_p
+    lib.archive_read_new.restype = ptr
+    lib.archive_read_support_format_cab.argtypes = [ptr]
+    lib.archive_read_open_memory.argtypes = [ptr, ptr, c.c_size_t]
+    lib.archive_read_next_header.argtypes = [ptr, c.POINTER(ptr)]
+    lib.archive_entry_pathname.argtypes = [ptr]
+    lib.archive_entry_pathname.restype = c.c_char_p
+    lib.archive_read_data.argtypes = [ptr, ptr, c.c_size_t]
+    lib.archive_read_data.restype = c.c_ssize_t
+    lib.archive_read_free.argtypes = [ptr]
+
+    archive = lib.archive_read_new()
+    if not archive:
+        raise OSError("cannot allocate CAB reader")
+    try:
+        entry = ptr()
+        if (lib.archive_read_support_format_cab(archive) != 0
+                or lib.archive_read_open_memory(archive, cabinet, len(cabinet)) != 0
+                or lib.archive_read_next_header(archive, c.byref(entry)) != 0
+                or (lib.archive_entry_pathname(entry) or b"").lower() != dll.encode("ascii")):
+            raise OSError("unexpected compiler cabinet")
+        buf = c.create_string_buffer(3 << 20)
+        size = lib.archive_read_data(archive, buf, len(buf))
+        if size <= 0:
+            raise OSError("cannot extract compiler")
+        return buf[:size]
+    finally:
+        lib.archive_read_free(archive)
+
+
+def _cache_compiler(source, dest, cab_hash, dll_hash):
+    if source.is_symlink() or not source.is_file() or dest.parent.is_symlink():
+        return False
+    if not dest.is_symlink() and dest.is_file():
+        with dest.open("rb") as stream:
+            if hashlib.sha256(stream.read(3 << 20)).hexdigest() == dll_hash:
+                return True
+
+    # Authenticate the same bytes passed to the decoder. Never run DXSETUP
+    # or unpack arbitrary cabinet paths into the prefix.
+    with source.open("rb") as stream:
+        cabinet = stream.read(1 << 20)
+    if hashlib.sha256(cabinet).hexdigest() != cab_hash:
+        return False
+    data = _compiler_bytes(cabinet, dest.name)
+    if hashlib.sha256(data).hexdigest() != dll_hash:
+        raise OSError("unexpected compiler digest")
+    dest.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
+        file = Path(staging) / dest.name
+        file.write_bytes(data)
+        os.replace(file, dest)
+    return True
+
+
+def bind_steam_compilers(steam, windows, env):
+    """Use the shared redistributable only in this game's native VFS view."""
+    binds = env.get("LUNET_VFS_BINDS", "")
+    cache = Path("/opt/lunet/cache")
+    host = next((s.split("=", 1)[0] for s in binds.split(";") if s.endswith(f"={cache}")), None)
+    if not host:
+        return
+    redist = steam / "steamapps/common/Steamworks Shared/_CommonRedist/DirectX/Jun2010"
+    overrides = env.get("WINEDLLOVERRIDES", "").lower()
+    for name, dll, cab_hash, dll_hash in _COMPILERS:
+        target = windows / "syswow64" / dll
+        if dll.removesuffix(".dll") in overrides or f"={target};" in binds + ";":
+            continue
+        if target.is_symlink() or not target.is_file():
+            continue
+        try:
+            with target.open("rb") as stream:
+                stream.seek(0x40)
+                if not stream.read(20).startswith((b"Wine builtin DLL", b"Wine placeholder DLL")):
+                    continue
+            if _cache_compiler(redist / name, cache / "directx" / dll, cab_hash, dll_hash):
+                binds += f";{host}/directx/{dll}={target}"
+        except (ImportError, OSError, AttributeError) as error:
+            print(f"lunet-proton: {dll} unavailable ({error}), keeping Wine's compiler", file=sys.stderr)
+    env["LUNET_VFS_BINDS"] = binds
 
 
 def configure_fex_directory(proton, compatdata, env):

@@ -17,6 +17,7 @@ pub(super) fn apply(
     game: Option<&GameConfig>,
     host_freqs: &[(u32, u64)],
     host_total_ram_mib: Option<u64>,
+    can_open_dma_heap: impl FnOnce(&str) -> bool,
 ) {
     let (cache_size, sysmem) = match tier {
         GpuTier::AdrenoA6xx => ("1G", true),
@@ -31,6 +32,13 @@ pub(super) fn apply(
     if tier == GpuTier::Mali {
         // PanVK's software WSI fallback otherwise reads uncached memory on Mali-G710.
         insert_env_if_absent(env, "PANVK_WSI_SW_CACHED", "1");
+        // Steam can start bundled Proton without separate Wine or VKD3D components.
+        // Cached kbase imports can expose stale geometry to the GPU during motion.
+        const HEAP: &str = "/dev/dma_heap/system-uncached";
+        const KEY: &str = "PANVK_KBASE_DMA_HEAP";
+        if !env.iter().any(|(key, _)| key == KEY) && can_open_dma_heap(HEAP) {
+            env.push((KEY.into(), HEAP.into()));
+        }
     }
 
     let has_wine = env.iter().any(|(k, _)| k == WINE_ENV);
@@ -106,7 +114,6 @@ fn panvk(env: &mut Vec<(String, String)>, has_wine: bool, host_total_ram_mib: Op
     // The G710 driver lacks the tiled-resource bits used by VKD3D's feature-level check.
     insert_env_if_absent(env, "VKD3D_FEATURE_LEVEL", "12_0");
     insert_env_if_absent(env, "PANVK_KBASE_EVICTABLE", "1");
-    insert_env_if_absent(env, "PANVK_KBASE_DMA_HEAP", "/dev/dma_heap/system-uncached");
     // Wine selects the workload after launch. Keep an explicit "lowmem"
     // distinguishable from the identical default until then.
     if !env.iter().any(|(key, _)| key == "PANVK_BC_MODE") {

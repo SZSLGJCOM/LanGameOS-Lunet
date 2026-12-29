@@ -8,22 +8,10 @@ import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
 
-/** All decisions happen in the home process, before dispatching a guest session. */
+/** Prepare the client before dispatch. Steam resolves automatic choices inside the session. */
 internal object SteamProton {
     const val PREFS = "steam-proton"
     private val main = Handler(Looper.getMainLooper())
-    private var games: JSONObject? = null
-
-    private fun recommendation(context: Context, game: String): String? {
-        val table = games ?: context.resources.openRawResource(R.raw.steam_compatibility)
-            .bufferedReader().use { input ->
-                val data = JSONObject(input.readText())
-                check(data.getInt("schema") == 1)
-                data.getJSONObject("games").also { games = it }
-            }
-        return table.optString(game).takeIf { it.isNotEmpty() }
-    }
-
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun mode(context: Context, id: String) = when (prefs(context).getString(id, null)) {
         "proton" -> SteamProtonMode.Enabled
@@ -51,6 +39,7 @@ internal object SteamProton {
     private fun provision(activity: Activity, dir: File, tool: SteamProtonTool, done: () -> Unit) {
         val unpack = {
             work(activity, uiText(R.string.steam_installing_tool), {
+                if (dir == File(activity.filesDir, "steam")) check(dir.isDirectory || dir.mkdir())
                 if (assets(activity, tool)) stageLocalTool(activity, tool)
                 check(ComponentManager.steamProton(activity, dir, null, tool.operation("install")).getBoolean("installed"))
             }) { done() }
@@ -112,9 +101,8 @@ internal object SteamProton {
         activity: Activity, sheet: LunetSheet, id: String, path: String?,
         compatibility: BundledSteamCompatibility.Review?, reload: () -> Unit,
     ) {
-        val recommended = SteamProtonPlan.selected(SteamProtonMode.Auto, recommendation(activity, id))
         val mode = mode(activity, id)
-        val automatic = recommended?.let { uiText(R.string.steam_auto_tool, it.label) } ?: uiText(R.string.steam_auto_original)
+        val automatic = uiText(R.string.steam_auto_original)
         val current = when (mode) {
             SteamProtonMode.Enabled -> uiText(R.string.steam_use_tool, SteamProtonTool.Overlay.label)
             SteamProtonMode.Mobile -> uiText(R.string.steam_use_tool, SteamProtonTool.Mobile.label)
@@ -137,9 +125,8 @@ internal object SteamProton {
                 }
                 picker.action(automatic, selected = mode == SteamProtonMode.Auto,
                         description = uiText(R.string.steam_keep_tools)) {
-                        if (recommended != null && (mode == recommended.mode || mode == SteamProtonMode.Auto)) save(null)
-                        else work(activity, task = { ComponentManager.steamProton(activity, dir, id, "restore") }) { save(null) }
-                    }
+                    work(activity, task = { ComponentManager.steamProton(activity, dir, id, "restore") }) { save(null) }
+                }
                 for (tool in tools) {
                     val detail = when (tool) {
                         SteamProtonTool.Overlay -> uiText(R.string.steam_overlay_details)
@@ -157,19 +144,49 @@ internal object SteamProton {
         }
     }
 
-    fun launch(activity: Activity, game: SteamGame, openSteam: () -> Unit, start: (SteamProtonTool?) -> Unit) {
-        val dir = directory(activity, game.steamDir)
-        val mode = mode(activity, game.appId)
-        val recommended = recommendation(activity, game.appId)
-        fun route(tool: SteamProtonTool?) {
-            if (tool == null) start(null)
-            else prepare(activity, game.appId, dir, tool, false, openSteam, start)
+    fun launch(
+        activity: Activity, game: SteamGame?, clientDir: String?, openSteam: () -> Unit,
+        start: (SteamProtonTool?) -> Unit,
+    ) {
+        if (game == null) return prepareClient(activity, clientDir) { start(null) }
+        val choice = mode(activity, game.appId)
+        val dir = directory(activity, game.steamDir ?: clientDir)
+        fun route(pendingSetup: Boolean) {
+            val tool = SteamProtonTool.forLaunch(choice, pendingSetup)
+            when {
+                tool != null -> prepare(activity, game.appId, dir, tool, false, openSteam, start)
+                choice == SteamProtonMode.Original -> start(null)
+                else -> prepareClient(activity, dir.path) { start(null) }
+            }
         }
-        if (mode == SteamProtonMode.Auto && recommended == null && dir == File(activity.filesDir, "steam")) {
-            work(activity, task = {
-                ComponentManager.steamProton(activity, dir, game.appId, "recommend").optString("tool")
-            }) { route(SteamProtonPlan.selected(mode, it)) }
-        } else route(SteamProtonPlan.selected(mode, recommended))
+        if (choice != SteamProtonMode.Auto || dir != File(activity.filesDir, "steam") ||
+            ComponentSetupFlow.installing() || sessionLive()) return route(false)
+
+        // An interrupted download can leave this game on a temporary Valve tool.
+        // Only a matching entry in Lunet's journal permits finishing that switch.
+        work(activity, task = {
+            dir.isDirectory && ComponentManager.hasPendingSteamSetup(activity, dir, game.appId)
+        }) { pending ->
+            if (mode(activity, game.appId) != choice || ComponentSetupFlow.installing() || sessionLive()) return@work
+            route(pending)
+        }
+    }
+
+    fun prepareClient(activity: Activity, path: String? = null, start: () -> Unit) {
+        val dir = directory(activity, path)
+        val tool = SteamProtonTool.Mobile
+        if (dir != File(activity.filesDir, "steam") || File(dir, "compatibilitytools.d/${tool.id}").exists() ||
+            ComponentSetupFlow.installing() || sessionLive()) {
+            start()
+            return
+        }
+        work(activity, task = {
+            val plan = steamToolPlan(ComponentManager.status(activity), tool)
+            plan == SetupPlan.Ready || plan is SetupPlan.Install || assets(activity, tool)
+        }) { available ->
+            if (available && !ComponentSetupFlow.installing() && !sessionLive()) provision(activity, dir, tool, start)
+            else start()
+        }
     }
 
     private fun prepare(

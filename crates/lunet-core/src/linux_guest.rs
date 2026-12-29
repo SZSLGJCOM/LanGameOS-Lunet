@@ -100,50 +100,59 @@ pub(crate) fn key_event(key_code: i32, pressed: bool) -> Option<PadEvent> {
     }
 }
 
-/// One `MotionEvent` axis value (`-1.0..=1.0`, triggers `0.0..=1.0`, Android Y down).
-/// Sticks become guest axes in ±32767 with Y up; the hat becomes two d-pad buttons.
-pub(crate) fn motion_events(axis: i32, value: f32) -> Vec<PadEvent> {
-    use android::*;
-    let value = if value.is_finite() {
+fn normalized_axis(value: f32) -> f32 {
+    if value.is_finite() {
         value.clamp(-1.0, 1.0)
     } else {
         0.0
-    };
-    let stick = |index, v: f32| {
-        vec![PadEvent::Axis {
-            index,
-            value: (v * AXIS_MAX as f32).round() as i32,
-        }]
-    };
-    let trigger = |index| {
-        vec![PadEvent::Axis {
-            index,
-            value: (value.max(0.0) * AXIS_MAX as f32).round() as i32,
-        }]
-    };
+    }
+}
+
+fn stick_axis(axis: i32, value: f32) -> Option<(i32, i32)> {
+    use android::*;
+    let v = (value * AXIS_MAX as f32).round() as i32;
+    Some(match axis {
+        AXIS_X => (pad::AXIS_LX, v),
+        AXIS_Y => (pad::AXIS_LY, -v),
+        AXIS_Z => (pad::AXIS_RX, v),
+        AXIS_RZ => (pad::AXIS_RY, -v),
+        _ => return None,
+    })
+}
+
+/// A single Android axis produces at most two events, both stack-resident.
+pub(crate) fn motion_events(axis: i32, value: f32) -> impl IntoIterator<Item = PadEvent> {
+    use android::*;
+    let value = normalized_axis(value);
     let hat = |negative, positive| {
-        vec![
-            PadEvent::Button {
+        [
+            Some(PadEvent::Button {
                 index: negative,
                 pressed: value < -HAT_THRESHOLD,
-            },
-            PadEvent::Button {
+            }),
+            Some(PadEvent::Button {
                 index: positive,
                 pressed: value > HAT_THRESHOLD,
-            },
+            }),
         ]
     };
-    match axis {
-        AXIS_X => stick(pad::AXIS_LX, value),
-        AXIS_Y => stick(pad::AXIS_LY, -value),
-        AXIS_Z => stick(pad::AXIS_RX, value),
-        AXIS_RZ => stick(pad::AXIS_RY, -value),
-        AXIS_LTRIGGER | AXIS_BRAKE => trigger(pad::AXIS_LT),
-        AXIS_RTRIGGER | AXIS_GAS => trigger(pad::AXIS_RT),
+    let events = match axis {
         AXIS_HAT_X => hat(pad::DPAD_LEFT, pad::DPAD_RIGHT),
         AXIS_HAT_Y => hat(pad::DPAD_UP, pad::DPAD_DOWN),
-        _ => Vec::new(),
-    }
+        _ => {
+            let trigger = || (value.max(0.0) * AXIS_MAX as f32).round() as i32;
+            let axis = match axis {
+                AXIS_LTRIGGER | AXIS_BRAKE => Some((pad::AXIS_LT, trigger())),
+                AXIS_RTRIGGER | AXIS_GAS => Some((pad::AXIS_RT, trigger())),
+                _ => stick_axis(axis, value),
+            };
+            [
+                axis.map(|(index, value)| PadEvent::Axis { index, value }),
+                None,
+            ]
+        }
+    };
+    events.into_iter().flatten()
 }
 
 /// Map an Android stick axis pair (`axis_x`, `axis_y`) directly to guest axis `(index, value)`
@@ -154,23 +163,10 @@ pub(crate) fn stick_axis_pair(
     axis_y: i32,
     value_y: f32,
 ) -> Option<((i32, i32), (i32, i32))> {
-    use android::*;
-    let map_one = |axis: i32, raw: f32| -> Option<(i32, i32)> {
-        let v = if raw.is_finite() {
-            raw.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
-        let (idx, signed) = match axis {
-            AXIS_X => (pad::AXIS_LX, v),
-            AXIS_Y => (pad::AXIS_LY, -v),
-            AXIS_Z => (pad::AXIS_RX, v),
-            AXIS_RZ => (pad::AXIS_RY, -v),
-            _ => return None,
-        };
-        Some((idx, (signed * AXIS_MAX as f32).round() as i32))
-    };
-    Some((map_one(axis_x, value_x)?, map_one(axis_y, value_y)?))
+    Some((
+        stick_axis(axis_x, normalized_axis(value_x))?,
+        stick_axis(axis_y, normalized_axis(value_y))?,
+    ))
 }
 
 /// Session clock for first-frame and stall budgets: time without a Surface does not count,
